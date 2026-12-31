@@ -203,7 +203,7 @@ Sothoth is the research agent, registered in `config.toml` on `openai` `gpt-6-lu
 | `quiz`                     | Skill      |           | Says how to write a quiz or check question from the sources read, and mark the user's answers (see [Quizzes](#quizzes))                                                             |
 | `write_quiz`               | Skill tool |           | Keeps a quiz once it is sound and shows its questions without the answers (see [Quizzes](#quizzes))                                                                                 |
 | `mark_quiz`                | Skill tool |           | Marks the user's answers, reviews the topic's card and keeps the result in Hindsight (see [Quizzes](#quizzes))                                                                      |
-| `draw_diagram`             | Skill tool |           | Has the diagrammer subagent draw a diagram spec as an editable draw.io file in the wiki (see [Diagrams](#diagrams))                                                                 |
+| `draw_diagram`             | Skill tool |           | Has the diagrammer draw a diagram spec as an editable draw.io file in the wiki (see [Diagrams](#diagrams))                                                                          |
 | `tell_subject`             | Middleware |           | Tells the model which wiki subject a subject chat is about (see [Subject chats](#subject-chats))                                                                                    |
 | `tell_earlier_answer`      | Middleware |           | Gives the model, as untrusted data, an earlier answer the user asked to save (see [Saving an answer](#saving-an-answer))                                                            |
 
@@ -1246,7 +1246,7 @@ What notes don't cover yet:
 
 ### Diagrams
 
-The research agent draws the diagrams of a note, such as an architecture, as draw.io files the user can open and edit, through a diagrammer subagent that draws, checks and repairs each one in its own context and hands back only the file (#52).
+The research agent draws the diagrams of a note, such as an architecture, as draw.io files the user can open and edit, through a diagrammer that draws, checks and repairs each one in its own context and hands back only the file (#52).
 
 #### The spec
 
@@ -1256,7 +1256,7 @@ The research agent draws the diagrams of a note, such as an architecture, as dra
 
 #### The diagrammer
 
-The diagrammer is an agent of its own, `src/agents/diagrammer/`, registered in `config.toml` as `diagrammer`. `draw_diagram` builds it for each call with LangChain's `create_agent`, on a new chat model, the spec as JSON as its only message, and two tools:
+The diagrammer is part of Sothoth, not an agent of its own: its prompt is `src/agents/sothoth/subagents/diagrammer/prompts/system.md`, its state `DiagrammerState` in `src/agents/sothoth/subagents/diagrammer/agent.py`, and its tools sit in `src/agents/sothoth/subagents/diagrammer/tools/`. `draw_diagram` builds it for each call with LangChain's `create_agent`, on a new chat model of Sothoth's and with Sothoth's recursion limit, the spec as JSON as its only message, and two tools:
 
 - `render_diagram`, which takes draw.io XML, an `mxGraphModel` the model writes with its own coordinates, draws it in the draw sandbox, and answers with the picture and every check it fails. It keeps the drawing in the diagrammer's state as `drawing` when it passes every check, else none, and counts its renders; after `[diagrams] max_renders` it draws no more. When the sandbox can't draw the XML, such as when it takes longer than `[diagrams] render_timeout_s` or the drawing is bigger than `[diagrams] max_bytes`, `render_diagram` answers with why and says to fix the XML and render again; the render counts, so the diagrammer's run goes on to repair it within `max_renders`. Both are LangGraph reducers, so the diagrammer may render several in one turn: `drawing` keeps the last call's, in the order the model made the calls, `renders` adds them up, and each call counts the turn's calls before it, so a turn never renders past `max_renders`.
 - `ask_about_spec`, which ends the diagrammer's run with a question about one item and the readings it sees. It is offered only while the diagrammer has asked fewer than `[diagrams] max_questions` (2) questions about that path in this run. Without it, the prompt says to draw its best reading and say in one line what it guessed, which `draw_diagram` passes on, and `write-notes` says to put under the drawing.
