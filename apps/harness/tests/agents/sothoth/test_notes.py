@@ -315,7 +315,7 @@ def test_a_normal_turn_after_a_research_turn_sends_no_notes(
                 ]
             )
 
-    assert types == [["STATE_SNAPSHOT"], []]
+    assert types == [["STATE_SNAPSHOT", "STATE_DELTA"], []]
 
 
 class _StuckChatModel(ScriptedChatModel):
