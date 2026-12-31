@@ -31,6 +31,7 @@ from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
     CompletionGateSettings,
     DeepResearchSettings,
+    ResearchLimitSettings,
     WikiSettings,
     get_settings,
 )
@@ -152,7 +153,7 @@ def _graph(
                 researcher or ScriptedChatModel(replies=[]),
                 tools,
                 [SnippetsMiddleware(reader)],
-                DeepResearchSettings(),
+                ResearchLimitSettings(),
                 3,
             )
         ],
@@ -718,13 +719,6 @@ async def test_deep_research_writes_its_report_into_its_note_from_a_plan(
                 subagent_type="researcher",
             ),
             _call(
-                "mark_sub_question",
-                "call-mark",
-                number=1,
-                status="answered",
-                citation=f"[{PODS}:2]",
-            ),
-            _call(
                 "plan_note",
                 "call-plan",
                 path="k8s/pods.md",
@@ -814,13 +808,6 @@ async def test_a_deep_research_report_left_out_of_its_note_is_sent_to_plan_it(
                 note="k8s/pods.md",
             ),
             FETCH_PODS,
-            _call(
-                "mark_sub_question",
-                "call-mark",
-                number=1,
-                status="answered",
-                citation=f"[{PODS}:2]",
-            ),
             AIMessage(RUNS_TEXT),
             AIMessage(RUNS_TEXT),
         ]
@@ -835,7 +822,7 @@ async def test_a_deep_research_report_left_out_of_its_note_is_sent_to_plan_it(
     )
     await graph.ainvoke(Command(resume={"type": "approve"}), CONFIG)
 
-    told = model.requests[4][-1]
+    told = model.requests[3][-1]
     assert isinstance(told, HumanMessage)
     assert (
         "The report isn't written into the plan's note: plan /wiki/k8s/pods.md with "
