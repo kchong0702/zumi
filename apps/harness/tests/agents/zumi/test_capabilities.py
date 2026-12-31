@@ -3,13 +3,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from langchain.agents import create_agent
+from httpx import Response
 from langchain_core.messages import AIMessage, HumanMessage
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from sqlalchemy import Engine, text
 
-from src.agents.middlewares.research_off import RESEARCH_OFF, ResearchOffMiddleware
 from src.app.container.zumi import MARKETPLACE_ITEM
 from src.core.config import BrowserServer
 from src.features.runs.usage import SPEND_REACHED
@@ -18,7 +17,6 @@ from tests.agents.zumi.test_approvals import _answer, _cards, _streamed
 from tests.agents.zumi.test_async_tasks import (
     RESEARCH_MAY_ANSWER,
     WRITE_PLAN,
-    _decide,
     _HeldChatModel,
     _settled,
 )
@@ -37,7 +35,7 @@ from tests.agents.zumi.test_zumi import (
 )
 from tests.clients.test_zumi_api import RUN_ID, ZumiApiStandIn, _serve
 from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
-from tests.features.conftest import _events, _rows, _text, _thread
+from tests.features.conftest import _rows, _text, _thread
 
 pytestmark = [
     pytest.mark.postgres,
@@ -52,6 +50,10 @@ mcp = test_zumi.mcp
 held = test_async_tasks.held
 
 CALENDAR_TOOLS = {"google_calendar_list_events", "google_calendar_notes_find"}
+
+RESEARCH_OFF = (
+    "Research is switched off, so I can't do this. You can turn it on in Capabilities."
+)
 
 
 @pytest.fixture
@@ -212,22 +214,45 @@ def test_with_research_off_zumi_has_no_research_tools_and_its_prompt_claims_none
         assert tool not in _system(zumi, 0)
 
 
-@pytest.mark.parametrize("mode", ["research", "deep_research"])
-def test_a_research_mode_turn_with_research_off_ends_before_any_model_call(
-    database: Engine, realm: Realm, browser: BrowserServer, mode: str
+def _refused(response: Response) -> bool:
+    """Whether the run was refused for Research being off"""
+    return response.status_code == 409 and response.json()["detail"] == RESEARCH_OFF
+
+
+@pytest.mark.parametrize(
+    ("kind", "subject", "mode"),
+    [
+        ("general", None, "research"),
+        ("general", None, "deep_research"),
+        ("note", "ai", "normal"),
+        ("research", None, "normal"),
+    ],
+)
+def test_a_run_that_needs_research_is_refused_with_research_off(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    kind: str,
+    subject: str | None,
+    mode: str,
 ):
     uncalled = UncallableChatModel(replies=[])
 
     with _app(uncalled, uncalled, browser, tagger=uncalled) as client:
         _prefer(client, realm, capabilitiesOff=["research"])
-        events = _run(client, realm, "Who wrote the first program?", mode=mode)
+        response = client.post(
+            "/runs",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm, kind, subject),
+                "runId": RUN_ID,
+                "messages": [{"id": "m", "role": "user", "content": "Explain this"}],
+                "forwardedProps": {"mode": mode},
+            },
+        )
 
-    assert events[-1]["type"] == "RUN_FINISHED"
-    assert _text(events) == RESEARCH_OFF
-    assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
-        {"content": RESEARCH_OFF}
-    ]
-    assert _rows(database, "SELECT kind FROM threads") == [{"kind": "general"}]
+    assert _refused(response)
+    assert _rows(database, "SELECT id FROM runs") == []
 
 
 def test_an_answer_is_not_saved_to_the_wiki_with_research_off(
@@ -241,55 +266,21 @@ def test_an_answer_is_not_saved_to_the_wiki_with_research_off(
             e["messageId"] for e in asked if e["type"] == "TEXT_MESSAGE_START"
         )
         _prefer(client, realm, capabilitiesOff=["research"])
-        saved = _run(
-            client,
-            realm,
-            "Save to wiki",
-            save={"runId": asked[0]["runId"], "messageId": answer},
-        )
-
-    assert _text(saved) == RESEARCH_OFF
-    assert len(research.requests) == 1
-
-
-@pytest.mark.parametrize(("kind", "subject"), [("note", "ai"), ("research", None)])
-def test_a_note_or_research_thread_answers_nothing_with_research_off(
-    database: Engine,
-    realm: Realm,
-    browser: BrowserServer,
-    kind: str,
-    subject: str | None,
-):
-    uncalled = UncallableChatModel(replies=[])
-
-    with _app(uncalled, uncalled, browser, tagger=uncalled) as client:
-        _prefer(client, realm, capabilitiesOff=["research"])
-        response = client.post(
+        saved = client.post(
             "/runs",
             headers=realm.headers(),
             json={
-                "threadId": _thread(client, realm, kind, subject),
-                "runId": RUN_ID,
-                "messages": [{"id": "m", "role": "user", "content": "Explain this"}],
+                "threadId": _thread(client, realm),
+                "runId": str(uuid4()),
+                "messages": [{"id": "s", "role": "user", "content": "Save to wiki"}],
+                "forwardedProps": {
+                    "save": {"runId": asked[0]["runId"], "messageId": answer}
+                },
             },
         )
 
-    events = [event for _, event in _events(response)]
-    assert events[-1]["type"] == "RUN_FINISHED"
-    assert _text(events) == RESEARCH_OFF
-
-
-async def test_a_refresh_run_goes_on_with_research_off():
-    graph = create_agent(
-        ScriptedChatModel(replies=[AIMessage("Refreshed.")]),
-        middleware=[ResearchOffMiddleware()],
-    )
-
-    state = await graph.ainvoke(
-        {"messages": [HumanMessage("Refresh it")], "refresh": "src_0"}
-    )
-
-    assert state["messages"][-1].text == "Refreshed."
+    assert _refused(saved)
+    assert len(research.requests) == 1
 
 
 def test_a_running_task_goes_on_with_research_off_but_its_plan_does_not_start(
@@ -304,13 +295,11 @@ def test_a_running_task_goes_on_with_research_off_but_its_plan_does_not_start(
         RESEARCH_MAY_ANSWER.set()
         _settled(client, 3)
         planned = zumi.requests[0][-1]
-        started = _decide(client, realm, database, {"type": "approve"})
-        _settled(client, 5)
+        started = test_async_tasks._answer(client, realm, database, {"type": "approve"})
 
     assert isinstance(planned, HumanMessage)
     assert "<status>waiting</status>" in planned.text
-    assert _text(started) == RESEARCH_OFF
-    assert started[-1]["type"] == "RUN_FINISHED"
+    assert _refused(started)
     assert len(research.requests) == 1
 
 
