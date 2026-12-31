@@ -49,6 +49,14 @@ export const http = {
     (
       await request(path, { method: "POST", body: JSON.stringify(body) })
     ).json() as Promise<T>,
+  upload: async <T>(path: string, file: File) =>
+    (
+      await request(path, {
+        method: "POST",
+        body: file,
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+      })
+    ).json() as Promise<T>,
   put: async <T>(path: string, body: unknown) =>
     (
       await request(path, { method: "PUT", body: JSON.stringify(body) })

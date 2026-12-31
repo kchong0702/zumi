@@ -11,6 +11,7 @@ import RunReply from "./RunReply";
 import RunStatus from "./RunStatus";
 import ScheduledMessage from "./ScheduledMessage";
 import UserMessage from "./UserMessage";
+import UserText from "./UserText";
 import ZumiAnswer from "./ZumiAnswer";
 import {
   useConversation,
@@ -127,7 +128,7 @@ export default function Conversation({
                 at={entry.message.createdAt}
               >
                 {entry.message.role === "user" ? (
-                  entry.message.content
+                  <UserText content={partsOf(entry.message.content)} />
                 ) : (
                   <Answer>{textOf(entry.message.content)}</Answer>
                 )}

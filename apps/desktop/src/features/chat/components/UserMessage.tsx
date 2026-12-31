@@ -3,9 +3,11 @@ import { useTranslation } from "react-i18next";
 import button from "@/shared/components/button.module.css";
 import { MAX_TEXT_LENGTH } from "../api/socket";
 import { useChatStore, type Run } from "../state/chatStore";
+import { contentOf, filesOf, textOf } from "../lib/attachments";
 import { deleteQueued, editQueued, sendNow } from "../state/connection";
 import Bubble from "./Bubble";
 import styles from "./UserMessage.module.css";
+import UserText from "./UserText";
 
 export default function UserMessage({ run }: { run: Run }) {
   const { t } = useTranslation();
@@ -16,7 +18,7 @@ export default function UserMessage({ run }: { run: Run }) {
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!draft?.trim()) return;
-    editQueued(run.id, draft.trim());
+    editQueued(run.id, contentOf(draft.trim(), filesOf(run.content)));
     setDraft(null);
   };
 
@@ -73,7 +75,7 @@ export default function UserMessage({ run }: { run: Run }) {
                 type="button"
                 className={styles.action}
                 disabled={!connected}
-                onClick={() => setDraft(run.text)}
+                onClick={() => setDraft(textOf(run.content))}
               >
                 {t("chat.edit")}
               </button>
@@ -98,7 +100,7 @@ export default function UserMessage({ run }: { run: Run }) {
         </>
       }
     >
-      {run.text}
+      <UserText content={run.content} />
     </Bubble>
   );
 }

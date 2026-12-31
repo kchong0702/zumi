@@ -134,6 +134,19 @@
     "messagePlaceholder": "Message Zumi...",
     "askAbout": "Ask about {{subject}}",
     "send": "Send message",
+    "attachments": {
+      "attach": "Attach files",
+      "label": "Attached files",
+      "yourFile": "your file",
+      "uploading": "Uploading…",
+      "remove": "Remove {{name}}",
+      "problems": {
+        "too_many": "A message can have up to 10 files. Remove this one.",
+        "file_too_large": "This file is over 20 MB.",
+        "unsupported_file": "Zumi can't read this kind of file. Try a PDF or a text file.",
+        "failed": "This file couldn't be uploaded. Remove it and attach it again."
+      }
+    },
     "stop": "Stop",
     "working": "Zumi is working…",
     "connecting": "Connecting…",
