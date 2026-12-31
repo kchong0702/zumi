@@ -250,19 +250,43 @@ def unmarked(answer: str) -> str:
     return kept + _WRITTEN.sub("", answer[end:])
 
 
-def marked(text: str, failing: Sequence[Claim]) -> str:
-    """text with UNVERIFIED after each failing claim but a fenced code block and each
-    bidirectional control written as its code point, such as U+202E"""
+def _marks(text: str, failing: Sequence[Claim]) -> list[tuple[int, int, str]]:
+    """Where UNVERIFIED goes after each failing claim of text but a fenced code block
+    and one UNVERIFIED already follows"""
     blocks = fenced(text)
+    return [
+        (claim.end, claim.end, f" {UNVERIFIED}")
+        for claim in failing
+        if not any(first < claim.end <= last for first, last in blocks)
+        and not text.startswith(f" {UNVERIFIED}", claim.end)
+    ]
+
+
+def marked(text: str, failing: Sequence[Claim]) -> str:
+    """text with UNVERIFIED after each failing claim but a fenced code block, once, and
+    each bidirectional control written as its code point, such as U+202E"""
+    return _edited(text, [*_marks(text, failing), *controls(text)])
+
+
+def marked_lines(page: str, failing: Sequence[Claim]) -> str:
+    """page with UNVERIFIED after each failing claim, as marked has it, and each
+    bidirectional control on those claims' lines written as its code point"""
+    lines = [
+        (
+            page.rfind("\n", 0, claim.end) + 1,
+            end if (end := page.find("\n", claim.end)) >= 0 else len(page),
+        )
+        for claim in failing
+    ]
     return _edited(
-        text,
+        page,
         [
+            *_marks(page, failing),
             *(
-                (claim.end, claim.end, f" {UNVERIFIED}")
-                for claim in failing
-                if not any(first < claim.end <= last for first, last in blocks)
+                control
+                for control in controls(page)
+                if any(first <= control[0] < last for first, last in lines)
             ),
-            *controls(text),
         ],
     )
 

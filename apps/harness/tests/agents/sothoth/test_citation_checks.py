@@ -919,3 +919,86 @@ async def test_a_tool_limit_holds_across_repairs_and_starts_again_each_turn(
     assert first["repairs"] == 1
     assert result(first, "call-again").status == "error"
     assert result(second, "call-next").status == "success"
+
+
+async def _marked_page(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    wiki: Path,
+    committed: str,
+    page: str,
+) -> tuple[str, str]:
+    """The pods page, committed by the user as committed and then changed by the run
+    to page, as the wiki saves it after a run answering with CONTAINERS, and the run's
+    answer"""
+    model = ScriptedChatModel(replies=[FETCH_PODS, AIMessage(CONTAINERS)])
+    saved: list[str] = []
+
+    async def save() -> None:
+        saved.append((wiki / "k8s/pods.md").read_text())
+
+    graph = _graph(
+        sessions,
+        run_id,
+        wiki,
+        model,
+        Support(),
+        CompletionGateSettings(max_repairs=0),
+        save,
+    )
+    (wiki / "k8s").mkdir()
+    (wiki / "k8s/pods.md").write_text(committed)
+    for command in (
+        ["add", "k8s/pods.md"],
+        [
+            "-c",
+            "user.name=Ada",
+            "-c",
+            "user.email=ada@example.org",
+            "commit",
+            "--quiet",
+            "--message",
+            "Mine",
+        ],
+    ):
+        await asyncio.to_thread(
+            subprocess.run, ["git", "-C", str(wiki), *command], check=True
+        )
+    (wiki / "k8s/pods.md").write_text(page)
+
+    state = await _ask(graph, "What is a pod?")
+
+    return saved[0], without_source_list(state["messages"][-1].text)
+
+
+async def test_a_failing_claim_on_the_users_line_is_listed_but_never_marked(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    wrong = f"A pod runs one or more containers [{PODS}:40]."
+
+    page, answer = await _marked_page(
+        sessions, run_id, tmp_path, f"# Pods\n\n{wrong}\n", f"# Pods\n\n{wrong}\n"
+    )
+
+    assert page == f"# Pods\n\n{wrong}\n"
+    assert answer == f"Couldn't verify: ` {wrong} `\n\n{CONTAINERS}"
+
+
+async def test_a_page_mark_rewrites_only_the_claims_line_and_never_stacks(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    wrong = f"A pod runs one or more \u202econtainers [{PODS}:40]."
+    marked_before = f"The first pod ran on Mars [{PODS}:41]. [unverified]"
+
+    page, _ = await _marked_page(
+        sessions,
+        run_id,
+        tmp_path,
+        "# Pods \u202e\n",
+        f"# Pods \u202e\n\n{wrong}\n\n{marked_before}\n",
+    )
+
+    assert page == (
+        f"# Pods \u202e\n\n{wrong.replace(chr(0x202E), 'U+202E')} [unverified]\n\n"
+        f"{marked_before}\n"
+    )
