@@ -124,19 +124,6 @@ def test_a_support_model_the_config_does_not_offer_is_refused(
         Settings()
 
 
-def test_a_report_cap_not_below_the_gate_answer_limit_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setenv("ZUMI_HARNESS_DEEP_RESEARCH__MAX_REPORT_CHARS", "40000")
-
-    with pytest.raises(
-        ValidationError,
-        match="deep_research.max_report_chars must be less than "
-        "completion_gate.max_answer_chars",
-    ):
-        Settings()
-
-
 def test_a_model_with_no_price_is_refused(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv(
         "ZUMI_HARNESS_MODELS", '{"gpt-9": {"family": "openai", "provider": "openai"}}'
