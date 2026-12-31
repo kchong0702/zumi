@@ -201,6 +201,7 @@ pub struct Script {
     pub texts: Vec<&'static str>,
     pub cancelled: bool,
     pub post_status: Option<StatusCode>,
+    pub post_detail: Option<Value>,
     pub post_sends: Option<usize>,
     pub post_then: Vec<Chunk>,
     pub events_failures: usize,
@@ -311,13 +312,18 @@ async fn post_run(
         let sends = script.post_sends.unwrap_or(harness.events.len());
         let mut chunks = harness.events_from(0, sends);
         chunks.extend(script.post_then.iter().cloned());
-        (script.post_status, chunks)
+        (
+            script
+                .post_status
+                .map(|status| (status, script.post_detail.clone())),
+            chunks,
+        )
     };
 
     match status {
-        Some(status) => (
+        Some((status, detail)) => (
             status,
-            Json(json!({ "detail": { "message": "Another run is running on this thread", "runId": null } })),
+            Json(json!({ "detail": detail.unwrap_or_else(|| json!({ "message": "Another run is running on this thread", "runId": null })) })),
         )
             .into_response(),
         None => sse(&harness, chunks),

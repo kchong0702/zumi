@@ -23,10 +23,18 @@ pub(crate) enum Error {
 impl Error {
     pub(crate) fn reply(&self) -> (ErrorCode, String) {
         let code = match self {
-            Self::Harness(harness::Error::Refused { status, message }) => {
+            Self::Harness(harness::Error::Refused {
+                status,
+                code,
+                message,
+            }) => {
                 let code = match *status {
                     StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ErrorCode::Unauthorized,
                     StatusCode::NOT_FOUND => ErrorCode::NotFound,
+                    StatusCode::PAYMENT_REQUIRED => ErrorCode::DailyLimitReached,
+                    StatusCode::CONFLICT if code.as_deref() == Some("research_off") => {
+                        ErrorCode::ResearchOff
+                    }
                     StatusCode::CONFLICT => ErrorCode::RunInProgress,
                     StatusCode::UNPROCESSABLE_ENTITY => ErrorCode::BadRequest,
                     _ => ErrorCode::HarnessError,

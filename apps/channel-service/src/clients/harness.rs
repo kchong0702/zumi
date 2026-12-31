@@ -38,8 +38,13 @@ impl Events {
 }
 
 #[derive(Deserialize)]
-struct Detail {
-    message: String,
+#[serde(untagged)]
+enum Detail {
+    Text(String),
+    Coded {
+        code: Option<String>,
+        message: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -55,13 +60,27 @@ async fn send(request: RequestBuilder) -> Result<Response, Error> {
         return Ok(response);
     }
 
-    let message = serde_json::from_slice::<Refusal>(&response.bytes().await?)
-        .ok()
-        .map(|refusal| refusal.detail.message)
-        .filter(|message| !message.is_empty())
-        .unwrap_or_else(|| status.canonical_reason().unwrap_or_default().to_owned());
+    let (code, message) = match serde_json::from_slice::<Refusal>(&response.bytes().await?) {
+        Ok(Refusal {
+            detail: Detail::Text(message),
+        }) => (None, message),
+        Ok(Refusal {
+            detail: Detail::Coded { code, message },
+        }) => (code, message),
+        Err(_) => (None, String::new()),
+    };
 
-    Err(Error::Refused { status, message })
+    let message = if message.is_empty() {
+        status.canonical_reason().unwrap_or_default().to_owned()
+    } else {
+        message
+    };
+
+    Err(Error::Refused {
+        status,
+        code,
+        message,
+    })
 }
 
 pub(crate) struct Harness {

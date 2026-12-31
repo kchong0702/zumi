@@ -3,7 +3,11 @@ use reqwest::StatusCode;
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     #[error("the harness answered {status}: {message}")]
-    Refused { status: StatusCode, message: String },
+    Refused {
+        status: StatusCode,
+        code: Option<String>,
+        message: String,
+    },
     #[error("could not reach the harness: {0}")]
     Http(#[from] reqwest::Error),
     #[error("the run's stream failed: {0}")]
