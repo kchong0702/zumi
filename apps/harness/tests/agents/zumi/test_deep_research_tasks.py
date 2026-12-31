@@ -217,7 +217,11 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     assert [
         e["toolCallName"] for e in researched if e["type"] == "TOOL_CALL_START"
     ] == ["write_research_plan", "write_todos", "write_todos"]
-    assert _todo_statuses(researched) == [["completed", "completed"]]
+    assert _todo_statuses(researched) == [
+        ["pending", "pending"],
+        ["completed", "pending"],
+        ["completed", "completed"],
+    ]
     assert _text(researched) == SHOWN
     assert runs == [
         {"client_id": "zumi-channel", "status": "success"},
