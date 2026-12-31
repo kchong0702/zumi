@@ -34,12 +34,13 @@ from src.app.agui.executable import Executable
 from src.app.agui.run_registry import RunRegistry
 from src.app.preferences import get_preferences
 from src.auth.schemas import User
+from src.core.config import SpendSettings
 from src.core.exceptions import Conflict, InvalidInput, NotFound
 from src.core.runners.runner import Runner
 from src.features.approvals.service import ApprovalService
 from src.features.runs.constants import SCHEDULE
 from src.features.runs.enums import Delivery
-from src.features.runs.errors import InvalidAnswer, RunRefused
+from src.features.runs.errors import DailyLimitReached, InvalidAnswer, RunRefused
 from src.features.runs.repository import delete_run_message, update_queued_message
 from src.features.runs.schemas import (
     Allow,
@@ -51,6 +52,7 @@ from src.features.runs.schemas import (
     RunRead,
     user_text,
 )
+from src.features.runs.usage import daily_limit_answer
 from src.features.threads.enums import ThreadKind
 from src.features.threads.schemas import ThreadRead
 from src.features.threads.service import ThreadService
@@ -82,15 +84,18 @@ class RunService:
         agents: dict[ThreadKind, Executable],
         threads: ThreadService,
         approvals: ApprovalService,
+        spend: SpendSettings,
     ) -> None:
         """Holds the sessions, the runner, the run registry, the agent of each thread
-        kind, the thread and approval services and users' preferences"""
+        kind, the thread and approval services, users' preferences and the spend
+        settings"""
         self._sessions = sessions
         self._runner = runner
         self._registry = registry
         self._agents = agents
         self._threads = threads
         self._approvals = approvals
+        self._spend = spend
 
     async def _answer_to_save(
         self,
@@ -250,6 +255,13 @@ class RunService:
             if paused is None or paused.status != ThreadStatus.interrupted:
                 raise RunRefused("The action no longer waits for an answer", None)
             interrupted_by = paused.interrupted_by
+        preferences = await get_preferences(self._store(), user.id)
+        refusal = await daily_limit_answer(
+            self._sessions, user.id, preferences.limited(self._spend)
+        )
+        if refusal is not None:
+            raise DailyLimitReached(refusal)
+
         mode = props.mode if saving is None else Mode.research
         scheduled = props.source == SCHEDULE
         turn = RunAgentInput(
@@ -296,9 +308,7 @@ class RunService:
                     registered=registered,
                 ),
                 multitask_strategy=MultitaskStrategy.steer
-                if not scheduled
-                and (await get_preferences(self._store(), user.id)).follow_up
-                == Delivery.steer
+                if not scheduled and preferences.follow_up == Delivery.steer
                 else MultitaskStrategy.enqueue,
                 yields=scheduled,
                 interrupted_by=interrupted_by,
