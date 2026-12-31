@@ -482,6 +482,47 @@ async fn always_allows_nothing_when_the_harness_refuses_the_answer(
 }
 
 #[sqlx::test(migrations = false)]
+async fn shows_the_harness_reason_for_a_run_it_refused_to_start(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    for (status, detail, code, message) in [
+        (
+            StatusCode::PAYMENT_REQUIRED,
+            json!("You've reached your daily limit of $5.00."),
+            "daily_limit_reached",
+            "You've reached your daily limit of $5.00.",
+        ),
+        (
+            StatusCode::CONFLICT,
+            json!({ "code": "research_off", "message": "Research is switched off." }),
+            "research_off",
+            "Research is switched off.",
+        ),
+    ] {
+        let harness = FakeHarness::start(Script {
+            post_status: Some(status),
+            post_detail: Some(detail),
+            ..Script::default()
+        })
+        .await;
+
+        let env = Env::start(options.clone(), harness, |_| {}).await;
+        let run_id = Uuid::new_v4();
+        let mut client = env.connect(Uuid::new_v4()).await;
+
+        client.send(user_message(run_id, "Hi")).await;
+
+        let error = client.expect("error").await;
+
+        assert_eq!(
+            (&error["code"], &error["runId"], &error["message"]),
+            (&json!(code), &json!(run_id), &json!(message))
+        );
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn starts_no_run_when_the_users_settings_cannot_be_read(
     _: PgPoolOptions,
     options: PgConnectOptions,
