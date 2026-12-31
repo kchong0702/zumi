@@ -144,15 +144,13 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
 The harness is the only store of threads, messages and deep research. The Zumi API keeps no copy: each request is checked, exchanged and sent on.
 
-| Route                                   | Query or body                        | Harness route                       |
-| --------------------------------------- | ------------------------------------ | ----------------------------------- |
-| `GET /api/threads`                      | `kind`, `subject`, `limit`, `offset` | `GET /threads`                      |
-| `POST /api/threads`                     | `{"kind","subject"}`                 | `POST /threads`                     |
-| `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit` | `GET /threads/{thread_id}/messages` |
-| `GET /api/deep-research`                | none                                 | `GET /deep-research`                |
-
-| `PUT /api/preferences` | Any of the fields under Preferences below | `PUT /preferences` |
-| `GET /health` | none; answers `{"status":"ok","version"}` | none |
+| Route                                   | Query or body                             | Harness route                       |
+| --------------------------------------- | ----------------------------------------- | ----------------------------------- |
+| `GET /api/threads`                      | `kind`, `subject`, `limit`, `offset`      | `GET /threads`                      |
+| `POST /api/threads`                     | `{"kind","subject"}`                      | `POST /threads`                     |
+| `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit`      | `GET /threads/{thread_id}/messages` |
+| `GET /api/deep-research`                | none                                      | `GET /deep-research`                |
+| `GET /health`                           | none; answers `{"status":"ok","version"}` | none                                |
 
 - **Threads.** A page of the user's threads, newest first: `[{"id","kind","subject","createdAt"}]`, where `kind` is one of the harness's thread kinds: `general` (the user's one chat with Zumi), `note` (their one chat about a wiki folder, its `subject`), `research` (one deep research job) or `background` (a hidden thread for work done without them, its `subject`, such as `source_refresh`). `subject` is null on the other kinds. The harness pages with `limit` (default 50, 1 to 100) and `offset`.
 - **Opening a thread.** `POST` with `{"kind":"general"}` or `{"kind":"note","subject":"Kubernetes"}` answers 200 with the thread, `{"id","kind","subject","createdAt"}`, made on first use. Asking again for `general` or the same subject answers the same thread. The `id` is the `threadId` the app sends the channel service with each message.
