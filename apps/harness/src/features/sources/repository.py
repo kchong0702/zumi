@@ -125,12 +125,12 @@ def _newest_text(source_id: UUID) -> Select:
     )
 
 
-def _outdated_users(source_id: UUID) -> Select:
-    """A query for the users whose cited reads point to a text version of source_id
-    older than its newest, with other text"""
+def _outdated_versions(source_id: UUID) -> Select:
+    """A query for the text versions of source_id older than its newest, with other
+    text"""
     versions = models.ResearchSourceVersion
     newest = _newest_text(source_id).subquery()
-    outdated = (
+    return (
         select(versions.version)
         .join(
             newest,
@@ -147,6 +147,11 @@ def _outdated_users(source_id: UUID) -> Select:
             models.ResearchSnapshot.kind.not_in(_NOT_TEXT),
         )
     )
+
+
+def _outdated_users(source_id: UUID) -> Select:
+    """A query for the users whose cited reads point to a text version of source_id
+    older than its newest, with other text"""
     return (
         select(Thread.user_id)
         .join(Run, Run.thread_id == Thread.id)
@@ -154,42 +159,53 @@ def _outdated_users(source_id: UUID) -> Select:
         .where(
             models.ResearchRead.source_id == source_id,
             models.ResearchRead.cited,
-            models.ResearchRead.version.in_(outdated),
+            models.ResearchRead.version.in_(_outdated_versions(source_id)),
         )
         .distinct()
     )
 
 
 async def _create_refreshes(session: AsyncSession, source_id: UUID) -> None:
-    """Adds a citations.refresh message to the outbox for each user whose cited reads
-    point to an older text version of source_id with other text than its newest, and
-    records that user's citation as outdated, tried again from the next midnight UTC"""
+    """Records as outdated, tried again from the next midnight UTC, the citation of
+    source_id by each user whose cited reads point to an older text version of it with
+    other text than its newest, adding a citations.refresh message to the outbox for
+    each user who had no refresh of it pending"""
     users = list(await session.scalars(_outdated_users(source_id)))
     if not users:
         return
-    await create_outbox_messages(
-        session,
-        [CitationRefreshPayload(user_id=user, source_id=source_id) for user in users],
-    )
-    outdated = upsert(models.OutdatedCitation).values(
-        [
-            {"user_id": user, "source_id": source_id, "next_attempt_at": NEXT_MIDNIGHT}
-            for user in users
-        ]
+    created = set(
+        await session.scalars(
+            upsert(models.OutdatedCitation)
+            .values(
+                [
+                    {
+                        "user_id": user,
+                        "source_id": source_id,
+                        "next_attempt_at": NEXT_MIDNIGHT,
+                    }
+                    for user in users
+                ]
+            )
+            .on_conflict_do_nothing()
+            .returning(models.OutdatedCitation.user_id)
+        )
     )
     await session.execute(
-        outdated.on_conflict_do_update(
-            index_elements=[
-                models.OutdatedCitation.user_id,
-                models.OutdatedCitation.source_id,
-            ],
-            set_={
-                "attempts": 0,
-                "next_attempt_at": outdated.excluded.next_attempt_at,
-                "updated_at": func.now(),
-                "updated_by": current_actor(),
-            },
+        update(models.OutdatedCitation)
+        .where(
+            models.OutdatedCitation.source_id == source_id,
+            models.OutdatedCitation.user_id.in_(set(users) - created),
         )
+        .values(
+            attempts=0,
+            next_attempt_at=NEXT_MIDNIGHT,
+            updated_at=func.now(),
+            updated_by=current_actor(),
+        )
+    )
+    await create_outbox_messages(
+        session,
+        [CitationRefreshPayload(user_id=user, source_id=source_id) for user in created],
     )
 
 
@@ -590,9 +606,10 @@ async def update_cited_reads(
     run_id: UUID,
     snapshot_ids: Collection[str],
 ) -> None:
-    """Marks cited run_id's reads of snapshot_ids"""
+    """Marks cited run_id's reads of snapshot_ids, refreshing each source with newer
+    text than the run read"""
     async with sessions.begin() as session:
-        await session.execute(
+        cited = await session.execute(
             update(models.ResearchRead)
             .where(
                 models.ResearchRead.run_id == run_id,
@@ -600,7 +617,11 @@ async def update_cited_reads(
                 models.ResearchSourceVersion.snapshot_id.in_(snapshot_ids),
             )
             .values(cited=True)
+            .returning(models.ResearchRead.source_id, models.ResearchRead.version)
         )
+        for source_id, version in set(cited):
+            if version in set(await session.scalars(_outdated_versions(source_id))):
+                await _create_refreshes(session, source_id)
 
 
 async def create_research_source_checks(
@@ -758,13 +779,15 @@ async def delete_outdated_citation(
 async def delete_run_outdated_citation(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID, source_id: UUID
 ) -> None:
-    """Deletes run_id's user's outdated citation of source_id, so no refresh is sent
-    again"""
+    """Deletes run_id's user's outdated citation of source_id, unless it was recorded
+    again after run_id was sent, so no refresh is sent again"""
     async with sessions.begin() as session:
         await session.execute(
             delete(models.OutdatedCitation).where(
                 models.OutdatedCitation.user_id == _run_user(run_id),
                 models.OutdatedCitation.source_id == source_id,
+                models.OutdatedCitation.updated_at
+                < select(Run.created_at).where(Run.id == run_id).scalar_subquery(),
             )
         )
 
