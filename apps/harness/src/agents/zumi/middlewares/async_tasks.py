@@ -39,7 +39,7 @@ from src.core.runners.runner import Runner
 from src.features.runs.constants import HARNESS_CLIENT
 from src.features.runs.enums import RunErrorCode
 from src.features.runs.repository import list_runs
-from src.features.runs.schemas import RunInputWrite, RunRead
+from src.features.runs.schemas import RunInputWrite, RunRead, UserSettings
 from src.features.threads.enums import ThreadKind
 from src.features.threads.repository import get_or_create_thread, get_thread_user
 
@@ -172,9 +172,11 @@ async def start_research_task(
     description: str,
     pasted_links: list[str],
     key: str,
+    settings: UserSettings,
 ) -> AsyncTask:
     """Queues the research agent on description, given pasted_links as the user's, as a
-    task of parent_thread_id, once per key; pending until a worker starts its run"""
+    task of parent_thread_id with the user's settings, once per key; pending until a
+    worker starts its run"""
     user_id = await get_thread_user(sessions, parent_thread_id)
     thread = await get_or_create_thread(
         sessions,
@@ -184,7 +186,13 @@ async def start_research_task(
         parent_thread_id,
         uuid5(parent_thread_id, key),
     )
-    turn = _turn(thread.id, description, str(thread.id), pasted_links=pasted_links)
+    turn = _turn(
+        thread.id,
+        description,
+        str(thread.id),
+        pasted_links=pasted_links,
+        **settings.model_dump(mode="json"),
+    )
     await _start(runner, user_id, turn, description)
     now = _now()
     return AsyncTask(
@@ -361,6 +369,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
             description,
             user_links(runtime.state["messages"]),
             f"{runtime.config['metadata']['run_id']}/{runtime.tool_call_id}",
+            UserSettings.model_validate(runtime.config["configurable"]),
         )
         return _told(runtime, started_text(task), {task["task_id"]: task})
 
@@ -408,7 +417,14 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
                 {task_id: seen},
             )
         thread_id = UUID(task["thread_id"])
-        turn = _turn(thread_id, message, str(uuid7()))
+        turn = _turn(
+            thread_id,
+            message,
+            str(uuid7()),
+            **UserSettings.model_validate(runtime.config["configurable"]).model_dump(
+                mode="json"
+            ),
+        )
         await _start(
             self._runner,
             await get_thread_user(self._sessions, thread_id),
