@@ -937,6 +937,7 @@
         "acr",
         "address",
         "profile",
+        "zumi-api-audience",
         "zumi-harness-audience",
         "basic",
         "email"
