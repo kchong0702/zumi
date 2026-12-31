@@ -22,23 +22,28 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import SecretStr
 from sqlalchemy import Engine
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth import graph as graph_module
 from src.agents.sothoth.agent import Models
 from src.agents.sothoth.graph import make_graph
-from src.agents.sothoth.middlewares.wiki_middleware import WikiMiddleware
 from src.agents.sothoth.tools import animate_maths_tool, draw_plot_tool
 from src.app.agui import steered_messages
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
-from src.core.config import BrowserServer, SandboxSettings, WikiSettings, get_settings
+from src.core.config import (
+    BrowserServer,
+    CompletionGateSettings,
+    SandboxSettings,
+    WikiSettings,
+    get_settings,
+)
 from src.core.wiki import WIKI_PERMISSIONS
 from src.db import create_engine
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.visuals import ScenePlan
 from src.infrastructure.wiki import open_checkout, page_checks, save_checkout
-from tests.agents.sothoth.test_sources import _saved_nothing
+from tests.agents.sothoth.test_sources import _reader, _wrapped
 from tests.agents.sothoth.test_wiki import (
     RUN_ID,
     WikiApi,
@@ -141,7 +146,10 @@ def _started(sandbox: ScriptedSandbox):
 @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs is not installed")
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
 async def test_an_overlapping_scene_is_repaired_and_an_equation_and_plot_land_in_a_note(
-    wiki_repo: WikiAccess, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    wiki_repo: WikiAccess,
+    tmp_path: Path,
 ):
     settings = get_settings()
     wiki = WikiSettings(dir=tmp_path / "runs")
@@ -209,43 +217,45 @@ async def test_an_overlapping_scene_is_repaired_and_an_equation_and_plot_land_in
     async with open_checkout(wiki, access) as checkout:
         (checkout.path / "maths").mkdir()
         (checkout.path / "maths/power-rule.md").write_text(SECTION)
-        await build_agent(
-            load_agents(settings.agents, settings.models)["sothoth"],
-            model=model,
-            recursion_limit=load_agents(settings.agents, settings.models)[
-                "sothoth"
-            ].profile.recursion_limit,
-            skill_tools=[
-                draw_plot_tool(
-                    _started(sandbox), checkout.path, settings.visuals, written
-                ),
-                animate_maths_tool(
-                    _started(sandbox),
-                    checkout.path,
-                    settings.visuals,
-                    settings.maths,
-                    written,
-                ),
-            ],
-            middleware=[
-                WikiMiddleware(
-                    lambda: save_checkout(
-                        checkout,
-                        wiki,
-                        access,
-                        page_checks(settings.maths),
-                        "edits",
+        await _wrapped(
+            build_agent(
+                load_agents(settings.agents, settings.models)["sothoth"],
+                model=model,
+                recursion_limit=load_agents(settings.agents, settings.models)[
+                    "sothoth"
+                ].profile.recursion_limit,
+                skill_tools=[
+                    draw_plot_tool(
+                        _started(sandbox), checkout.path, settings.visuals, written
                     ),
-                    wiki.max_save_repairs,
-                    _saved_nothing,
-                    _saved_nothing,
-                )
-            ],
-            routes={
-                "/wiki/": FilesystemBackend(root_dir=checkout.path, virtual_mode=True)
-            },
-            permissions=WIKI_PERMISSIONS,
-        ).ainvoke({"messages": [HumanMessage("Note the power rule.")]})
+                    animate_maths_tool(
+                        _started(sandbox),
+                        checkout.path,
+                        settings.visuals,
+                        settings.maths,
+                        written,
+                    ),
+                ],
+                routes={
+                    "/wiki/": FilesystemBackend(
+                        root_dir=checkout.path, virtual_mode=True
+                    )
+                },
+                permissions=WIKI_PERMISSIONS,
+            ),
+            sessions,
+            run_id,
+            checkout.path,
+            _reader(sessions, run_id, checkout.path),
+            lambda: save_checkout(
+                checkout, wiki, access, page_checks(settings.maths), "edits"
+            ),
+            CompletionGateSettings(),
+            checkout=checkout,
+        ).ainvoke(
+            {"messages": [HumanMessage("Note the power rule.")]},
+            {"configurable": {"thread_id": "t"}},
+        )
 
     overlapped = model.requests[2][-1]
     assert isinstance(overlapped, ToolMessage)
