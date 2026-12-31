@@ -10,7 +10,7 @@ from langgraph.store.base import BaseStore
 from pydantic import ConfigDict, Field, create_model
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.agents.sothoth.checks.completion_gate import code_failures
+from src.agents.sothoth.checks.citation_checker import code_failures
 from src.agents.sothoth.tools.mark_answer import mark_answer
 from src.core.config import LearnerSettings, QuizSettings
 from src.features.quizzes.enums import QuestionFormat, QuizType
@@ -65,7 +65,7 @@ async def _write_quiz(
         failures += [
             f"Question {number}: {failure['reason']}"
             for claim in question_claims
-            for failure in code_failures(claim, snapshots, {}, max_cited_lines, {})
+            for failure in code_failures(claim, snapshots, {}, max_cited_lines)
         ]
     if failures:
         raise ToolException(
