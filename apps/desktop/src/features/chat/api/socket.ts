@@ -7,6 +7,7 @@ import {
 } from "@/shared/api/session";
 import { CHANNEL_SERVICE_URL } from "@/shared/config";
 
+import type { ContentPart } from "../lib/attachments";
 import type { ApprovalDecision } from "./approvals";
 
 export type Mode = "normal" | "research" | "deep_research";

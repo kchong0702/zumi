@@ -190,7 +190,7 @@ interface ChatState {
       Run,
       | "id"
       | "threadId"
-      | "text"
+      | "content"
       | "mode"
       | "answer"
       | "approval"

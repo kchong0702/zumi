@@ -11,7 +11,7 @@ test("an action that still waits for the user isn't shown as a finished step", (
       run: {
         id: "run-1",
         threadId: "thread-1",
-        text: "Delete my brief",
+        content: [{ type: "text", text: "Delete my brief" }],
         mode: null,
         sentAt: "2026-12-24T09:00:00Z",
         parts: [
@@ -21,7 +21,7 @@ test("an action that still waits for the user isn't shown as a finished step", (
         state: { status: "waiting" },
         lastEventId: 2,
         reconnecting: false,
-        textBeforeEdit: null,
+        contentBeforeEdit: null,
         notice: null,
       },
       Answer: ZumiAnswer,

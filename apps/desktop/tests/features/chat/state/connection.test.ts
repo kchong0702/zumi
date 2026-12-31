@@ -278,10 +278,16 @@ test("an answer to an action names it, and so does a message sent while it waits
     decision: { type: "edit", args: { to: "ali@example.com" } },
   });
 
-  sendMessage("thread-1", "yes", "normal", undefined, "approval-1");
+  sendMessage(
+    "thread-1",
+    [{ type: "text", text: "yes" }],
+    "normal",
+    undefined,
+    "approval-1",
+  );
   expect(socket.received.at(-1)).toMatchObject({
     type: "message",
-    text: "yes",
+    content: [{ type: "text", text: "yes" }],
     interruptId: "approval-1",
   });
 });

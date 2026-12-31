@@ -6,6 +6,7 @@ import {
   type Mode,
   type PlanDecision,
 } from "../api/socket";
+import { partsOf, type ContentPart } from "../lib/attachments";
 import { isOpen, useChatStore, type Run } from "./chatStore";
 
 let socket: ReturnType<typeof openSocket> | null = null;
@@ -18,7 +19,7 @@ const resume = ({ id, lastEventId }: Pick<Run, "id" | "lastEventId">) =>
   send({ type: "resume", runId: id, lastEventId });
 
 function post(run: Run) {
-  const { id, threadId, text, mode, openNote, answer, approval } = run;
+  const { id, threadId, content, mode, openNote, answer, approval } = run;
   if (answer) send({ type: "decide_plan", id, threadId, ...answer });
   else if (approval)
     send({
@@ -31,7 +32,7 @@ function post(run: Run) {
     send({
       type: "message",
       id,
-      text,
+      content,
       threadId,
       mode: mode ?? "normal",
       openNote,
@@ -71,7 +72,7 @@ function start(
   run: Pick<
     Run,
     | "threadId"
-    | "text"
+    | "content"
     | "mode"
     | "openNote"
     | "answer"
@@ -98,7 +99,7 @@ export const sendMessage = (
   mode: Mode,
   openNote?: string,
   waitingFor?: string,
-) => start({ threadId, text, mode, openNote, waitingFor });
+) => start({ threadId, content, mode, openNote, waitingFor });
 
 export const decideApproval = (
   threadId: string,
@@ -107,7 +108,7 @@ export const decideApproval = (
 ) =>
   start({
     threadId,
-    text: "",
+    content: [],
     mode: null,
     approval: { interruptId, decision },
   });

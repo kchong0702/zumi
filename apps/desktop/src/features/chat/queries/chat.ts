@@ -1,6 +1,7 @@
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import { openThread } from "../api/chat";
 import type { Mode } from "../api/socket";
+import type { ContentPart } from "../lib/attachments";
 import { isBusy, useChatStore } from "../state/chatStore";
 import { sendMessage } from "../state/connection";
 import { approvalsQueryOptions } from "./approvals";
