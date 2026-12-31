@@ -23,7 +23,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from sqlalchemy import Engine, text
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from src.agents import build_agent, load_agents
@@ -31,11 +31,16 @@ from src.agents.sothoth import graph as graph_module
 from src.agents.sothoth.agent import Models
 from src.agents.sothoth.backend import WikiFilesystemBackend
 from src.agents.sothoth.graph import make_graph
-from src.agents.sothoth.middlewares.wiki_middleware import NOTES_UNSAVED, WikiMiddleware
+from src.agents.sothoth.nodes import NOTES_UNSAVED
 from src.app.agui import steered_messages
 from src.clients.errors import WikiAccessUnavailable
 from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
-from src.core.config import BrowserServer, WikiSettings, get_settings
+from src.core.config import (
+    BrowserServer,
+    CompletionGateSettings,
+    WikiSettings,
+    get_settings,
+)
 from src.core.wiki import WIKI_PERMISSIONS
 from src.db import create_engine
 from src.infrastructure.experiments import ExperimentSlots
@@ -47,7 +52,7 @@ from src.infrastructure.wiki import (
     open_checkout,
     save_checkout,
 )
-from tests.agents.sothoth.test_sources import PAGES, _saved_nothing
+from tests.agents.sothoth.test_sources import PAGES, _reader, _wrapped
 from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_zumi import _ActingChatModel, _app
 from tests.clients import test_zumi_api
@@ -385,7 +390,7 @@ async def test_sothoth_finds_pages_and_saves_its_edits_as_the_research_agent(
 @pytest.mark.skipif(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
-async def test_a_sothoth_run_editing_a_line_another_run_changed_lands_nothing(
+async def test_a_sothoth_run_editing_a_line_another_run_changed_is_sent_back_to_edit_it_again(
     database: Engine, wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
@@ -431,8 +436,13 @@ async def test_a_sothoth_run_editing_a_line_another_run_changed_lands_nothing(
             for graph in (first_graph, second_graph)
         ]
 
-    assert answers[0] == "Done."
-    assert answers[1].startswith(f"Done.\n\n{NOTES_UNSAVED} These pages changed")
+    assert answers == ["Done.", "Done."]
+    assert second.requests[-1][-1].text == (
+        "None of your wiki edits were saved, because other edits changed the same "
+        "lines of these pages while you edited them: k8s/pods.md. Read each of them "
+        "again and write your edits into it as it is now, then end with your whole "
+        "answer again, since only your last message is kept as it."
+    )
     landed = _landed(wiki_api.access, tmp_path)
     assert (landed / "k8s/pods.md").read_text() == PODS.replace(
         "A pod runs containers.", "A pod runs containers. (first run)"
@@ -787,7 +797,10 @@ async def test_a_run_whose_wiki_save_fails_keeps_its_answer_saying_the_notes_wer
 
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
 async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
-    wiki_repo: WikiAccess, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    wiki_repo: WikiAccess,
+    tmp_path: Path,
 ):
     settings = get_settings()
     wiki = WikiSettings(dir=tmp_path / "runs")
@@ -825,31 +838,31 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
     )
 
     async with open_checkout(wiki, access) as checkout:
-        result = await build_agent(
-            load_agents(settings.agents, settings.models)["sothoth"],
-            model=model,
-            recursion_limit=load_agents(settings.agents, settings.models)[
-                "sothoth"
-            ].profile.recursion_limit,
-            middleware=[
-                WikiMiddleware(
-                    lambda: save_checkout(
-                        checkout,
-                        wiki,
-                        access,
-                        [no_todo],
-                        "edits",
-                    ),
-                    wiki.max_save_repairs,
-                    _saved_nothing,
-                    _saved_nothing,
-                )
-            ],
-            routes={
-                "/wiki/": FilesystemBackend(root_dir=checkout.path, virtual_mode=True)
-            },
-            permissions=WIKI_PERMISSIONS,
-        ).ainvoke({"messages": [HumanMessage("What is A?")]})
+        result = await _wrapped(
+            build_agent(
+                load_agents(settings.agents, settings.models)["sothoth"],
+                model=model,
+                recursion_limit=load_agents(settings.agents, settings.models)[
+                    "sothoth"
+                ].profile.recursion_limit,
+                routes={
+                    "/wiki/": FilesystemBackend(
+                        root_dir=checkout.path, virtual_mode=True
+                    )
+                },
+                permissions=WIKI_PERMISSIONS,
+            ),
+            sessions,
+            run_id,
+            checkout.path,
+            _reader(sessions, run_id, checkout.path),
+            lambda: save_checkout(checkout, wiki, access, [no_todo], "edits"),
+            CompletionGateSettings(),
+            checkout=checkout,
+        ).ainvoke(
+            {"messages": [HumanMessage("What is A?")]},
+            {"configurable": {"thread_id": "t"}},
+        )
 
     told = model.requests[2][-1]
     assert isinstance(told, HumanMessage)
@@ -862,10 +875,13 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
 
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
 async def test_a_page_that_keeps_failing_a_check_keeps_the_answer_saying_the_notes_werent_saved(
-    wiki_repo: WikiAccess, tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    wiki_repo: WikiAccess,
+    tmp_path: Path,
 ):
     settings = get_settings()
-    wiki = WikiSettings(dir=tmp_path / "runs", max_save_repairs=1)
+    wiki = WikiSettings(dir=tmp_path / "runs")
 
     async def access() -> WikiAccess:
         return wiki_repo
@@ -885,25 +901,31 @@ async def test_a_page_that_keeps_failing_a_check_keeps_the_answer_saying_the_not
     )
 
     async with open_checkout(wiki, access) as checkout:
-        result = await build_agent(
-            load_agents(settings.agents, settings.models)["sothoth"],
-            model=model,
-            recursion_limit=load_agents(settings.agents, settings.models)[
-                "sothoth"
-            ].profile.recursion_limit,
-            middleware=[
-                WikiMiddleware(
-                    lambda: save_checkout(checkout, wiki, access, [never], "edits"),
-                    wiki.max_save_repairs,
-                    _saved_nothing,
-                    _saved_nothing,
-                )
-            ],
-            routes={
-                "/wiki/": FilesystemBackend(root_dir=checkout.path, virtual_mode=True)
-            },
-            permissions=WIKI_PERMISSIONS,
-        ).ainvoke({"messages": [HumanMessage("What is A?")]})
+        result = await _wrapped(
+            build_agent(
+                load_agents(settings.agents, settings.models)["sothoth"],
+                model=model,
+                recursion_limit=load_agents(settings.agents, settings.models)[
+                    "sothoth"
+                ].profile.recursion_limit,
+                routes={
+                    "/wiki/": FilesystemBackend(
+                        root_dir=checkout.path, virtual_mode=True
+                    )
+                },
+                permissions=WIKI_PERMISSIONS,
+            ),
+            sessions,
+            run_id,
+            checkout.path,
+            _reader(sessions, run_id, checkout.path),
+            lambda: save_checkout(checkout, wiki, access, [never], "edits"),
+            CompletionGateSettings(max_repairs=1),
+            checkout=checkout,
+        ).ainvoke(
+            {"messages": [HumanMessage("What is A?")]},
+            {"configurable": {"thread_id": "t"}},
+        )
 
     assert len(model.requests) == 3
     assert result["messages"][-1].text == (
@@ -912,6 +934,8 @@ async def test_a_page_that_keeps_failing_a_check_keeps_the_answer_saying_the_not
 
 
 async def test_a_page_whose_name_isnt_utf8_failing_a_check_sends_sothoth_back(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
     tmp_path: Path,
 ):
     settings = get_settings()
@@ -926,22 +950,25 @@ async def test_a_page_whose_name_isnt_utf8_failing_a_check_sends_sothoth_back(
         replies=[AIMessage("A is a letter."), AIMessage("A is the first letter.")]
     )
 
-    result = (
-        await build_agent(
+    result = await _wrapped(
+        build_agent(
             load_agents(settings.agents, settings.models)["sothoth"],
             model=model,
             recursion_limit=load_agents(settings.agents, settings.models)[
                 "sothoth"
             ].profile.recursion_limit,
-            middleware=[WikiMiddleware(save, 1, _saved_nothing, _saved_nothing)],
             routes={"/wiki/": FilesystemBackend(root_dir=tmp_path, virtual_mode=True)},
             permissions=WIKI_PERMISSIONS,
-        )
-        .copy(update={"checkpointer": InMemorySaver()})
-        .ainvoke(
-            {"messages": [HumanMessage("What is A?")]},
-            {"configurable": {"thread_id": "t"}},
-        )
+        ),
+        sessions,
+        run_id,
+        tmp_path,
+        _reader(sessions, run_id, tmp_path),
+        save,
+        CompletionGateSettings(max_repairs=1),
+    ).ainvoke(
+        {"messages": [HumanMessage("What is A?")]},
+        {"configurable": {"thread_id": "t"}},
     )
 
     told = model.requests[1][-1]
