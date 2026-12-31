@@ -60,6 +60,7 @@ impl AppState {
             sources,
             uploads,
             preferences,
+            hindsight,
             ..
         } = config;
 
