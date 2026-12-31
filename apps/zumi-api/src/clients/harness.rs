@@ -103,12 +103,10 @@ impl Harness {
         let request = self.request(Method::POST, "threads").json(thread);
         let thread: Thread = self.send(user, request).await?;
 
-        let mut props = json!(settings);
+        let mut props = forwarded_props;
 
-        if let (Some(props), Value::Object(forwarded_props)) =
-            (props.as_object_mut(), forwarded_props)
-        {
-            props.extend(forwarded_props);
+        if let (Some(props), Value::Object(settings)) = (props.as_object_mut(), json!(settings)) {
+            props.extend(settings);
         }
 
         let request = self.request(Method::POST, "runs").json(&json!({
