@@ -397,7 +397,7 @@ def test_a_call_whose_usage_cannot_be_saved_is_logged_and_the_reply_goes_on(
 
     with TestClient(_app(model)) as client:
         with database.begin() as connection:
-            connection.execute(text("DROP TABLE run_model_usage"))
+            connection.execute(text("ALTER TABLE run_model_usage DROP input_tokens"))
         with capture_logs() as logs:
             events = _run(client, realm, "Greet Lovelace")
 
