@@ -47,10 +47,3 @@ path = "src/agents/zumi/profile.yaml"
 family = "openai"
 model = "gpt-6-luna"
 reasoning_effort = "low"
-
-[[agents]]
-name = "drawer"
-path = "src/agents/drawer/profile.yaml"
-family = "openai"
-model = "gpt-6-luna"
-reasoning_effort = "low"
