@@ -14,6 +14,7 @@ use crate::{
     connections::{Connections, Provider},
     marketplace::{Catalog, Marketplace},
     mcp::{self, ConnectedTools},
+    preferences::Preferences,
     schedules::Schedules,
     search::{Reranker, Search},
     vault::Vault,

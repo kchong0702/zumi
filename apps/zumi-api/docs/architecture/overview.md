@@ -45,7 +45,7 @@ flowchart LR
   wiki -- "admin API: repos, accounts, tokens, files" --> gitea[(Gitea: one private repo per user)]
   harness -- "git with the run's wiki token" --> gitea
   sources -- "signed PUT and HEAD" --> bucket[(private S3 bucket, R2)]
-  auth --> schema[(zumi_api schema: offline_tokens, sessions, run_grants, tool_idempotency_keys, schedules, schedule_runs, marketplace_installs, connected_accounts)]
+  auth --> schema[(zumi_api schema: offline_tokens, sessions, run_grants, tool_idempotency_keys, schedules, schedule_runs, marketplace_installs, connected_accounts, preferences)]
   mcp --> schema
   schedules --> schema
   marketplace --> schema
@@ -696,7 +696,7 @@ On SIGINT or SIGTERM the service stops accepting connections and waits for open 
 
 ## Postgres
 
-The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: `tool_idempotency_keys` (see [Rerun dedupe](#rerun-dedupe)), then the `auth` module's three tables, then `schedules` and `schedule_runs`, then `marketplace_installs`, then `connected_accounts`.
+The service owns the `zumi_api` schema. `migrate` creates the schema and sqlx's `_sqlx_migrations` table, then applies the migrations: `tool_idempotency_keys` (see [Rerun dedupe](#rerun-dedupe)), then the `auth` module's three tables, then `schedules` and `schedule_runs`, then `marketplace_installs`, then `connected_accounts`, then `preferences`.
 
 | Table                  | Columns                                                                                                                                                    | Holds                                                                          |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
