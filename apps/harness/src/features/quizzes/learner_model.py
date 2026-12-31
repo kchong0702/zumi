@@ -7,7 +7,6 @@ from fsrs import Card, Rating, Scheduler
 from langgraph.store.base import BaseStore
 from pydantic import BaseModel, ConfigDict
 
-from src.agents.memory import MemoryStore
 from src.core.config import LearnerSettings
 
 
@@ -212,7 +211,6 @@ async def record_quiz(
     passed: bool,
     at: datetime,
     settings: LearnerSettings,
-    memory: MemoryStore | None,
 ) -> None:
     """Reviews the topic's FSRS card with the user's quiz or check answer, marks its
     earlier repeats passed after on a pass, and gives memory a one-line copy"""
@@ -238,13 +236,6 @@ async def record_quiz(
             }
         ),
     )
-    if memory is not None:
-        await memory.retain(
-            user_id,
-            f"quiz:{_key(topic)}:{at.isoformat()}",
-            f"Quiz result: the user {'passed' if passed else 'failed'} a question "
-            f"on {record.topic} on {at.date().isoformat()}.",
-        )
 
 
 async def record_seen(

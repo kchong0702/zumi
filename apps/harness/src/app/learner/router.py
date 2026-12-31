@@ -75,7 +75,6 @@ async def answer_quiz(
             datetime.now(UTC),
             request.app.state.quiz.pass_share,
             request.app.state.learner,
-            request.app.state.memory,
         )
     except QuizNotFound as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error

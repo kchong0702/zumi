@@ -10,7 +10,6 @@ from langgraph.store.base import BaseStore
 from pydantic import ConfigDict, Field, create_model
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.agents.memory import MemoryStore
 from src.agents.sothoth.checks.completion_gate import code_failures
 from src.agents.sothoth.tools.mark_answer import mark_answer
 from src.core.config import LearnerSettings, QuizSettings
@@ -174,7 +173,6 @@ async def _mark_quiz(
     mark_model: Callable[[], BaseChatModel],
     pass_share: float,
     learner: LearnerSettings,
-    memory: MemoryStore | None,
     quiz_id: str,
     answers: list[Answer],
 ) -> str:
@@ -215,7 +213,6 @@ async def _mark_quiz(
             datetime.now(UTC),
             pass_share,
             learner,
-            memory,
         )
     except (QuizNotFound, QuizAlreadyMarked, QuizAnswersInvalid) as error:
         raise ToolException(str(error)) from error
@@ -237,7 +234,6 @@ def mark_quiz_tool(
     mark_model: Callable[[], BaseChatModel],
     settings: QuizSettings,
     learner: LearnerSettings,
-    memory: MemoryStore | None,
 ) -> BaseTool:
     """mark_quiz, which marks user_id's answers to a stored quiz, choice answers
     by code and open ones with mark_model, keeps them once per quiz and records the
@@ -252,7 +248,6 @@ def mark_quiz_tool(
                 mark_model,
                 settings.pass_share,
                 learner,
-                memory,
             ),
             _mark_quiz,
         ),

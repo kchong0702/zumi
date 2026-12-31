@@ -17,7 +17,7 @@ from src.features.quizzes.learner_model import Level, get_levels
 from src.features.sources.enums import SourceKind
 from src.features.sources.schemas import SourceRead
 from src.shared.author.enums import Author
-from tests.conftest import DATABASE_URL, USER, RememberingStore, ScriptedChatModel
+from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
 
 pytestmark = [
     pytest.mark.postgres,
@@ -114,7 +114,6 @@ def _graph(
     model: ScriptedChatModel,
     marker: ScriptedChatModel,
     store: InMemoryStore,
-    memory: RememberingStore,
 ):
     return create_agent(
         model,
@@ -127,7 +126,6 @@ def _graph(
                 lambda: marker,
                 QuizSettings(),
                 LearnerSettings(),
-                memory,
             ),
         ],
         state_schema=SourcesState,
@@ -144,7 +142,6 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
     sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
     store = InMemoryStore()
-    memory = RememberingStore()
     model = ScriptedChatModel(
         replies=[
             _call(
@@ -163,7 +160,7 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
     marker = ScriptedChatModel(
         replies=[_call("AnswerMark", reason="It says the pod gets an IP.", right=True)]
     )
-    graph = _graph(sessions, run_id, model, marker, store, memory)
+    graph = _graph(sessions, run_id, model, marker, store)
     config = {"configurable": {"thread_id": "t"}}
 
     first = await graph.ainvoke({"messages": [HumanMessage("Quiz me on pods")]}, config)
@@ -214,9 +211,6 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
         thread_id=None,
     )
     assert level.level == Level.known
-    assert memory.retained[0][1].startswith(
-        "Quiz result: the user passed a question on Pods"
-    )
 
     model.replies.extend(
         [
@@ -254,7 +248,6 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
         model,
         ScriptedChatModel(replies=[]),
         store,
-        RememberingStore(),
     )
     config = {"configurable": {"thread_id": "t"}}
     first = await graph.ainvoke({"messages": [HumanMessage("What is a pod?")]}, config)
