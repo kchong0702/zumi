@@ -228,7 +228,7 @@ async def agent_events(
                 finished = True
                 yield RunFinishedEvent(thread_id=turn.thread_id, run_id=turn.run_id)
                 return
-            if served.asks_approval and not turn.resume and goes_on is turn:
+            if not turn.resume and goes_on is turn:
                 await _turn_down(graph, config)
             if turn.resume and not resumed:
                 state = await graph.aget_state(config)
@@ -313,10 +313,8 @@ async def agent_events(
                         )
                     ):
                         continue
-                    if (
-                        served.asks_approval
-                        and isinstance(event, RunFinishedEvent)
-                        and isinstance(event.outcome, RunFinishedInterruptOutcome)
+                    if isinstance(event, RunFinishedEvent) and isinstance(
+                        event.outcome, RunFinishedInterruptOutcome
                     ):
                         for interrupt in event.outcome.interrupts:
                             interrupt.reason = "tool_call"

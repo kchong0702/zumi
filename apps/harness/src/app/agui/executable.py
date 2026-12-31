@@ -37,10 +37,6 @@ class Executable(BaseModel):
     """The tool the agent's first model call of a run must call, by the message's mode;
     a mode not listed leaves the model free"""
 
-    asks_approval: bool = False
-    """Whether the agent stops to ask the user before some of its tools run, which a new
-    message from the user turns down"""
-
     open_graph: Callable[
         [UUID, RunTokenAuth | None, UUID, Collection[str]],
         AbstractAsyncContextManager[CompiledStateGraph],

@@ -86,7 +86,8 @@ async def thread_approvals(
 ) -> list[ShownApproval]:
     """The actions Zumi asked the caller about or ran without asking, oldest first, of
     the page of the thread's messages before and limit name; 404 when it isn't theirs"""
-    if await get_thread(request.app.state.sessions, user.id, thread_id) is None:
+    thread = await get_thread(request.app.state.sessions, user.id, thread_id)
+    if thread is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No thread {thread_id}")
     asks_all = await get_approval_mode(request.app.state.store, user.id) == Mode.ask
     return [

@@ -31,29 +31,51 @@ def _asked(
         ran = any(channel not in (INTERRUPT, RESUME, ERROR) for channel in writes)
         for interrupt in writes.get(INTERRUPT, ()):
             action = interrupt.value
-            if action.get("type") != "tool_approval":
-                continue
             answer = answers.get(interrupt.id)
+            responses = (answer or {}).get("responses", {})
             if answer is not None:
                 status = (
                     ApprovalStatus.denied
-                    if answer["type"] == "reject"
+                    if answer.get("type") == "reject"
+                    or any(r["action"] != "accept" for r in responses.values())
                     else ApprovalStatus.allowed
                 )
             elif waits_until is not None and not ran:
                 status = ApprovalStatus.waiting
             else:
                 status = ApprovalStatus.expired
+            details = (
+                {
+                    "tool_call_id": action["tool_call_id"],
+                    "tool": action["name"],
+                    "args": answer["edited_action"]["args"]
+                    if answer is not None and answer["type"] == "edit"
+                    else action["args"],
+                    **load_shown(action["description"])._asdict(),
+                }
+                if action["type"] == "tool_approval"
+                else {
+                    "tool_call_id": None,
+                    "tool": action["tool_name"],
+                    "args": {
+                        key: response.get("content")
+                        for key, response in responses.items()
+                    },
+                    "target": None,
+                    "reason": None,
+                    "requests": {
+                        request["key"]: {
+                            key: value for key, value in request.items() if key != "key"
+                        }
+                        for request in action["requests"]
+                    },
+                }
+            )
             approvals.append(
                 Approval(
                     id=interrupt.id,
                     run_id=UUID(str(checkpoint.metadata["run_id"])),
-                    tool_call_id=action["tool_call_id"],
-                    tool=action["name"],
-                    args=answer["edited_action"]["args"]
-                    if answer is not None and answer["type"] == "edit"
-                    else action["args"],
-                    **load_shown(action["description"])._asdict(),
+                    **details,
                     status=status,
                     expires_at=waits_until
                     if status == ApprovalStatus.waiting

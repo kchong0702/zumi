@@ -17,8 +17,8 @@ class Approval(BaseModel):
     run_id: UUID
     """The run that asked, or that ran it without asking"""
 
-    tool_call_id: str
-    """The model's call"""
+    tool_call_id: str | None
+    """The model's call; none for what the account's provider asks"""
 
     tool: str
     """The tool called, such as gmail_send_message"""
