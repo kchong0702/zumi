@@ -10,17 +10,16 @@ import httpx
 import pytest
 from deepagents.backends import FilesystemBackend
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
 from src.agents.middlewares import ForceToolContext
-from src.agents.sothoth.checks.completion_gate import CompletionGateMiddleware
+from src.agents.sothoth.checks.citation_checker import NOTICE
 from src.agents.sothoth.middlewares.sources_middleware import (
-    CitedReadsMiddleware,
-    SourcesMiddleware,
+    UnreadSearchResultsMiddleware,
+    without_source_list,
 )
 from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
@@ -31,9 +30,9 @@ from src.core.config import (
 from src.core.wiki import WIKI_PERMISSIONS
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
-from tests.agents.sothoth.test_completion_gate import Support
-from tests.agents.sothoth.test_sources import _call, _ledger
-from tests.agents.sothoth.test_unverified_notice import _no_record, _no_results
+from tests.agents.sothoth.test_citation_checks import Support
+from tests.agents.sothoth.test_sources import _call, _ledger, _wrapped
+from tests.agents.sothoth.test_unverified_notice import _no_results
 from tests.agents.zumi.test_research_agent import zumi_graph
 from tests.agents.zumi.test_zumi import HandingOverChatModel
 from tests.conftest import DATABASE_URL, ScriptedChatModel
@@ -79,27 +78,26 @@ def _sothoth(
         None,
     )
     settings = get_settings()
-    return build_agent(
-        load_agents(settings.agents, settings.models)["sothoth"],
-        model=model,
-        recursion_limit=load_agents(settings.agents, settings.models)[
-            "sothoth"
-        ].profile.recursion_limit,
-        tools=[fetch_source_tool(reader, 2000, 100)],
-        middleware=[
-            CitedReadsMiddleware(reader),
-            SourcesMiddleware(reader),
-            CompletionGateMiddleware(
-                reader,
-                support,
-                _no_record,
-                _no_results,
-                CompletionGateSettings(max_repairs=1),
-            ),
-        ],
-        routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
-        permissions=WIKI_PERMISSIONS,
-    ).copy(update={"checkpointer": InMemorySaver()})
+    return _wrapped(
+        build_agent(
+            load_agents(settings.agents, settings.models)["sothoth"],
+            model=model,
+            recursion_limit=load_agents(settings.agents, settings.models)[
+                "sothoth"
+            ].profile.recursion_limit,
+            tools=[fetch_source_tool(reader, 2000, 100)],
+            middleware=[UnreadSearchResultsMiddleware(reader)],
+            routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+            permissions=WIKI_PERMISSIONS,
+        ),
+        sessions,
+        run_id,
+        wiki,
+        reader,
+        gate=CompletionGateSettings(max_repairs=1),
+        support=support,
+        results=_no_results,
+    )
 
 
 async def _ask(
@@ -137,8 +135,9 @@ async def test_a_pdf_the_user_uploaded_is_cited_and_its_read_marked_theirs(
         Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)}),
     )
 
-    assert state["messages"][-1].text == ANSWER
-    assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
+    assert without_source_list(state["messages"][-1].text) == ANSWER
+    assert state["repairs"] == 0
+    assert not state["messages"][-1].text.startswith(NOTICE)
     assert support.asked == [(ANSWER, [f"[{SLIDES_ID}:1] Attention is all you need."])]
     assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
 
@@ -165,7 +164,7 @@ async def test_an_upload_from_an_earlier_message_of_the_thread_is_read_again(
         Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)}),
     )
 
-    assert state["messages"][-1].text == later
+    assert without_source_list(state["messages"][-1].text) == later
     assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
 
 
@@ -198,7 +197,7 @@ async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumi
             context=ForceToolContext(force_tool="ask_research_agent"),
         )
 
-    assert state["messages"][-1].text == later
+    assert without_source_list(state["messages"][-1].text) == later
     assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
 
 
