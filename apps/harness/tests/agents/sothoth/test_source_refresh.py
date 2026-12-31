@@ -23,7 +23,6 @@ from tests.agents.sothoth.test_wiki import (
     WikiApi,
     _call,
     _landed,
-    _no_redo,
     _open,
     _zumi_api,
     browser,
@@ -76,7 +75,7 @@ async def _seed_note(access: WikiAccess, wiki: WikiSettings, note: str) -> None:
     async with open_checkout(wiki, granted) as checkout:
         (checkout.path / "k8s").mkdir()
         (checkout.path / "k8s/pods.md").write_text(note)
-        await save_checkout(checkout, wiki, granted, _no_redo, (), "seed")
+        await save_checkout(checkout, wiki, granted, (), "seed")
 
 
 def _first_snapshot(database: Engine, source: UUID) -> str:
@@ -94,10 +93,15 @@ def _first_snapshot(database: Engine, source: UUID) -> str:
 async def _changed(
     sessions: async_sessionmaker[AsyncSession], database: Engine, source: UUID
 ) -> None:
-    """Runs source's check as the runner does while its address serves NEW"""
+    """Runs source's check as the runner does while its address serves NEW, a day
+    before the refresh run is sent"""
     await _check(
         sessions, database, _checker(sessions, httpx.MockTransport(Site(NEW))), source
     )
+    with database.begin() as connection:
+        connection.execute(
+            text("UPDATE outdated_citations SET updated_at = now() - interval '1 day'")
+        )
 
 
 async def _cited(
@@ -110,6 +114,10 @@ async def _cited(
     a note citing OLD's snapshot; the source and that snapshot"""
     source = await _cite(sessions, _run_of(database, USER), Site(OLD))
     await _changed(sessions, database, source)
+    with database.begin() as connection:
+        connection.execute(
+            text("UPDATE outdated_citations SET updated_at = now() - interval '1 day'")
+        )
     old = _first_snapshot(database, source)
     await _seed_note(
         access,

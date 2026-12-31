@@ -1429,7 +1429,7 @@ sequenceDiagram
     K->>P: status unchanged, check_every doubled up to max_check_days, COMMIT
   else other text
     W-->>K: 200 with other text
-    K->>P: INSERT the snapshot and version n+1, INSERT outbox (citations.refresh, userId, sourceId) and upsert outdated_citations (attempts 0, due the next midnight UTC) per user citing an older text version with other text, status changed, COMMIT
+    K->>P: INSERT the snapshot and version n+1, INSERT outdated_citations ON CONFLICT DO NOTHING (attempts 0, due the next midnight UTC) per user citing an older text version with other text, reset the rows that existed, INSERT outbox (citations.refresh, userId, sourceId) per row added, status changed, COMMIT
     R->>J: relay: publish citations.refresh, Nats-Msg-Id = outbox.id, delete the row on ack
     J->>A: citations.refresh
     A->>S: POST /runs, source refresh thread, forwardedProps.refresh = source id, as the user
@@ -1438,7 +1438,7 @@ sequenceDiagram
     S->>P: the snapshots of the older versions with other text
     S->>S: move their citations to the newest snapshot, repair the rest within the day's budget, save
     alt no older version had other text, or saved with no claim left on pages it may change
-      S->>P: DELETE the user's outdated_citations row
+      S->>P: DELETE the user's outdated_citations row, unless updated after the run was sent
     else over budget, claims left on pages it may change, the save failed, or the run raised
       S->>S: leave the row
     end

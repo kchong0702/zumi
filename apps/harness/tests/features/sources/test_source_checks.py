@@ -17,7 +17,9 @@ from src.features.sources.repository import (
     count_refresh_tokens,
     create_refresh,
     create_research_source_checks,
+    delete_run_outdated_citation,
     delete_source_check,
+    update_cited_reads,
     update_source_check,
 )
 from src.features.sources.service import SourceService, record_cited_sources
@@ -316,6 +318,61 @@ async def test_a_run_that_reads_a_change_refreshes_each_user_citing_older_text_o
     assert checked is not None
     assert checked.status == ResearchSourceCheckStatus.unchanged
     assert _refreshes(database) == sent
+
+
+async def test_a_source_that_changes_again_while_its_refresh_waits_sends_no_second_one(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
+):
+    site = Site(OLD)
+    source_id = await _cite(sessions, run_id, site)
+    checker = _checker(sessions, httpx.MockTransport(site))
+    site.page = NEW
+    await _check(sessions, database, checker, source_id)
+    site.page = NEW.replace(b"one IP address", b"two IP addresses")
+
+    await _check(sessions, database, checker, source_id)
+
+    assert _refreshes(database) == [{"userId": USER, "sourceId": str(source_id)}]
+    assert _retries(database) == [(USER, source_id, 0, True)]
+
+
+async def test_a_refresh_keeps_an_outdated_citation_recorded_again_after_it_was_sent(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
+):
+    source_id = await _cite(sessions, run_id, Site(OLD))
+    await _read(sessions, _run_of(database, str(uuid4())), Site(NEW))
+
+    await delete_run_outdated_citation(sessions, run_id, source_id)
+
+    assert _retries(database) == [(USER, source_id, 0, True)]
+
+
+async def test_a_read_cited_after_its_source_changed_refreshes_its_user(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, database: Engine
+):
+    read = await SourceReader(
+        sessions,
+        run_id,
+        SourcesSettings(),
+        httpx.MockTransport(Site(OLD)),
+        _no_captions,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ).read(PAGE, from_user=False)
+    await _read(sessions, _run_of(database, str(uuid4())), Site(NEW))
+    async with sessions.begin() as session:
+        await session.execute(
+            text("UPDATE research_reads SET cited = false WHERE run_id = :run"),
+            {"run": run_id},
+        )
+
+    await update_cited_reads(sessions, run_id, [read.snapshot_id])
+
+    assert {"userId": USER, "sourceId": str(read.source_id)} in _refreshes(database)
+    assert (USER, read.source_id, 0, True) in _retries(database)
 
 
 async def test_a_check_after_a_run_read_a_change_asks_without_the_etag_it_kept(
