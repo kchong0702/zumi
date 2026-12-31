@@ -73,9 +73,8 @@ def fetch_source_tool(
     listed_pages: int,
     retracted: Retracted | None = None,
 ) -> BaseTool:
-    """fetch_source, which reads sources into snapshots with reader, shows at most
-    page_chars characters of one, or its first listed_pages pages, at a time, and says
-    when retracted finds the paper retracted"""
+    """fetch_source, which reads sources into snapshots with reader, a page of
+    page_chars characters at a time, saying when retracted finds the paper retracted"""
     return StructuredTool.from_function(
         coroutine=update_wrapper(
             partial(_fetch_source, reader, page_chars, listed_pages, retracted),
