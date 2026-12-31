@@ -40,6 +40,8 @@ use super::{
 };
 
 const MARKETPLACE_ITEM: &str = "com.zumi/marketplace-item";
+const HINDSIGHT: &str = "hindsight";
+const HINDSIGHT_TOOL: &str = "hindsight_";
 
 type Listed = Arc<Vec<Tool>>;
 
