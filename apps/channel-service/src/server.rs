@@ -42,7 +42,7 @@ pub fn build(config: Config, runs: AgentRunRepository) -> anyhow::Result<(Router
     let users = Arc::new(Users::new(websocket.send_buffer, shutdown.clone()));
 
     let relays = Arc::new(Relays::new(
-        Harness::new(http, &harness),
+        http,
         zumi_api,
         Arc::clone(&keycloak),
         runs.clone(),
