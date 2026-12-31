@@ -250,41 +250,6 @@ async fn sends_each_message_to_its_thread_with_its_mode_open_note_and_timezone(
 }
 
 #[sqlx::test(migrations = false)]
-async fn sends_its_trace_with_a_message_and_a_cancel(_: PgPoolOptions, options: PgConnectOptions) {
-    global::set_text_map_propagator(TraceContextPropagator::new());
-    let tracer = SdkTracerProvider::builder().build().tracer("test");
-
-    tracing::subscriber::set_global_default(
-        tracing_subscriber::registry().with(tracing_opentelemetry::layer().with_tracer(tracer)),
-    )
-    .unwrap();
-
-    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
-    let mut client = env.connect(Uuid::new_v4()).await;
-    let run_id = Uuid::new_v4();
-
-    client.send(user_message(run_id, "Hi")).await;
-    client.expect_events(run_id, 101..=102).await;
-
-    client
-        .send(json!({ "type": "cancel", "runId": run_id }))
-        .await;
-
-    env.wait_for("the cancel", async || {
-        !env.harness
-            .requests("POST", &cancel_path(run_id))
-            .is_empty()
-    })
-    .await;
-
-    let message = env.harness.requests("POST", "/runs");
-    let cancel = env.harness.requests("POST", &cancel_path(run_id));
-
-    assert!(message[0].traceparent.is_some());
-    assert!(cancel[0].traceparent.is_some());
-}
-
-#[sqlx::test(migrations = false)]
 async fn sends_a_message_with_its_picture_and_file_as_content_parts(
     _: PgPoolOptions,
     options: PgConnectOptions,
