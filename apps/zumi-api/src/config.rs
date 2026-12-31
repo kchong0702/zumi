@@ -76,6 +76,8 @@ pub struct Config {
     pub uploads: Uploads,
     #[validate(nested)]
     pub preferences: Preferences,
+    #[validate(nested)]
+    pub hindsight: HindsightServer,
 }
 
 impl Config {
