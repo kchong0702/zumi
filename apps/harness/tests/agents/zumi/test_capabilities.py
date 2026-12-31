@@ -34,7 +34,7 @@ from tests.agents.zumi.test_zumi import (
     _use_mcp,
 )
 from tests.clients.test_zumi_api import RUN_ID, ZumiApiStandIn, _serve
-from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
+from tests.conftest import DAILY_LIMIT, DATABASE_URL, USER, Realm, ScriptedChatModel
 from tests.features.conftest import _rows, _text, _thread
 
 pytestmark = [
@@ -279,7 +279,11 @@ def test_a_run_that_needs_research_is_refused_with_research_off(
                 "threadId": _thread(client, realm, kind, subject),
                 "runId": RUN_ID,
                 "messages": [{"id": "m", "role": "user", "content": "Explain this"}],
-                "forwardedProps": {"mode": mode, "capabilitiesOff": ["research"]},
+                "forwardedProps": {
+                    "dailyLimit": DAILY_LIMIT,
+                    "mode": mode,
+                    "capabilitiesOff": ["research"],
+                },
             },
         )
 
@@ -305,6 +309,7 @@ def test_an_answer_is_not_saved_to_the_wiki_with_research_off(
                 "runId": str(uuid4()),
                 "messages": [{"id": "s", "role": "user", "content": "Save to wiki"}],
                 "forwardedProps": {
+                    "dailyLimit": DAILY_LIMIT,
                     "save": {"runId": asked[0]["runId"], "messageId": answer},
                     "capabilitiesOff": ["research"],
                 },

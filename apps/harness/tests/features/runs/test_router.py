@@ -941,6 +941,7 @@ def test_with_research_off_a_refresh_and_a_normal_message_still_run(
                     RUN_1,
                 ),
                 "forwardedProps": {
+                    "dailyLimit": DAILY_LIMIT,
                     "refresh": "01890000-0000-7000-8000-000000000001",
                     "capabilitiesOff": ["research"],
                 },
@@ -951,7 +952,10 @@ def test_with_research_off_a_refresh_and_a_normal_message_still_run(
             headers=realm.headers(),
             json={
                 **_body(_thread(client, realm), RUN_2),
-                "forwardedProps": {"capabilitiesOff": ["research"]},
+                "forwardedProps": {
+                    "dailyLimit": DAILY_LIMIT,
+                    "capabilitiesOff": ["research"],
+                },
             },
         )
 
