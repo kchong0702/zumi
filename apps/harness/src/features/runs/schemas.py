@@ -54,7 +54,7 @@ class ModelUsage(BaseModel):
     """The agent that called the model, such as sothoth or a subagent"""
 
     provider: str
-    """The provider the agent's model family runs on: openai, anthropic or gateway"""
+    """Where the agent's model's calls go: openai, anthropic or gateway"""
 
     model: str | None
     """The model, such as gpt-6-luna, when its chat model names it"""

@@ -12,7 +12,9 @@ class Container(containers.DeclarativeContainer):
     settings = providers.Singleton(get_settings)
     """The app's settings"""
 
-    registry = providers.Singleton(load_agents, settings.provided.agents)
+    registry = providers.Singleton(
+        load_agents, settings.provided.agents, settings.provided.models
+    )
     """Every registered agent, by name"""
 
     engine = providers.Singleton(create_engine, settings.provided.database)

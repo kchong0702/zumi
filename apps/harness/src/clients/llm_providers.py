@@ -1,43 +1,45 @@
-from typing import Literal
+from collections.abc import Mapping
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 
-from src.core.config import Family, ModelGatewaySettings
-
-PROVIDERS = {"claude": "anthropic", "glm": "gateway", "openai": "openai"}
-"""The provider each model family runs on"""
+from src.core.config import ModelGatewaySettings, ModelSettings, ReasoningEffort
 
 
 def llm_provider(
-    family: Family,
     name: str,
     *,
-    reasoning_effort: Literal["low", "medium", "high"],
-    max_tokens: int,
+    models: Mapping[str, ModelSettings],
+    reasoning_effort: ReasoningEffort,
     gateway: ModelGatewaySettings,
+    max_tokens: int | None = None,
 ) -> BaseChatModel:
-    """The chat model for an exact model name of a family, writing at most max_tokens
-    a call; claude and openai models reason at reasoning_effort and summarise it, glm
-    goes through the gateway"""
-    if PROVIDERS[family] == "anthropic":
+    """The chat model called name in models, writing at most max_tokens a call, or its
+    own max_tokens for None; anthropic and openai models reason at reasoning_effort and
+    summarise it"""
+    model = models[name]
+    max_tokens = max_tokens or model.max_tokens
+
+    if model.provider == "anthropic":
         return ChatAnthropic(
             model_name=name,
             thinking={"type": "adaptive", "display": "summarized"},
             reasoning_effort=reasoning_effort,
             max_tokens=max_tokens,
         )
-    if PROVIDERS[family] == "openai":
+
+    if model.provider == "openai":
         return ChatOpenAI(
             model=name,
             use_responses_api=True,
             reasoning={"effort": reasoning_effort, "summary": "auto"},
             max_tokens=max_tokens,
         )
+
     if gateway.url is None or gateway.key is None:
         raise ValueError(
-            f"{family} models need the gateway: set AIGW_BASE_URL and AIGW_API_KEY"
+            f"{name} needs the gateway: set AIGW_BASE_URL and AIGW_API_KEY"
         )
     return ChatOpenAI(
         model=name,

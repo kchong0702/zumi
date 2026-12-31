@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Self
 
@@ -5,8 +6,14 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.agents.prompt import is_active
-from src.clients.llm_providers import PROVIDERS
-from src.core.config import _ROOT_PATH, AgentSettings, Family, ReasoningEffort
+from src.core.config import (
+    _ROOT_PATH,
+    AgentSettings,
+    Family,
+    ModelSettings,
+    Provider,
+    ReasoningEffort,
+)
 
 
 class AgentProfile(BaseModel):
@@ -42,11 +49,18 @@ class Agent(BaseModel):
     folder: Path
     """Holds profile.yaml, system.md and the agent's own skills/"""
 
-    family: Family
-    """Model family the model belongs to, such as openai"""
-
     model: str
     """Exact model the agent runs on, such as gpt-6-luna"""
+
+    model_family: Family
+    """Who made the model, such as openai"""
+
+    model_provider: Provider
+    """Where the model's calls go, such as gateway"""
+
+    max_tokens: int | None
+    """Most tokens one call of the agent's model may write; None keeps the model's
+    own"""
 
     reasoning_effort: ReasoningEffort
     """How hard the agent's model, fallbacks and choices reason before answering"""
@@ -55,15 +69,10 @@ class Agent(BaseModel):
     """The agent's own settings, from its profile.yaml"""
 
     @property
-    def model_provider(self) -> str:
-        """The provider the agent's model family runs on"""
-        return PROVIDERS[self.family]
-
-    @property
     def system_prompt(self) -> Path:
-        """The agent's system prompt file: system.<model_provider>.md when there is an
+        """The agent's system prompt file: system.<model_family>.md when there is an
         active one, else system.md"""
-        variant = self.folder / f"system.{self.model_provider}.md"
+        variant = self.folder / f"system.{self.model_family}.md"
         if variant.is_file() and is_active(variant):
             return variant
         return self.folder / "system.md"
@@ -74,13 +83,15 @@ class Agent(BaseModel):
         return self.profile.skills or self.folder / "skills"
 
     @classmethod
-    def load(cls, settings: AgentSettings) -> Self:
-        """Reads an agent's profile.yaml for the model and family its settings name"""
+    def load(cls, settings: AgentSettings, model: ModelSettings) -> Self:
+        """Reads an agent's profile.yaml, for the model its settings name"""
         return cls(
             name=settings.name,
             folder=settings.path.parent,
-            family=settings.family,
             model=settings.model,
+            model_family=model.family,
+            model_provider=model.provider,
+            max_tokens=settings.max_tokens,
             reasoning_effort=settings.reasoning_effort,
             profile=AgentProfile.model_validate(
                 yaml.safe_load(settings.path.read_text())
@@ -88,6 +99,11 @@ class Agent(BaseModel):
         )
 
 
-def load_agents(agents: tuple[AgentSettings, ...]) -> dict[str, Agent]:
-    """Every agent the settings list, by name"""
-    return {settings.name: Agent.load(settings) for settings in agents}
+def load_agents(
+    agents: tuple[AgentSettings, ...], models: Mapping[str, ModelSettings]
+) -> dict[str, Agent]:
+    """Every agent the settings list, by name, each on one of models"""
+    return {
+        settings.name: Agent.load(settings, models[settings.model])
+        for settings in agents
+    }
