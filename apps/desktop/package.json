@@ -1,0 +1,29 @@
+{
+  "name": "@zumi/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fontsource/dm-sans": "^5.3.1",
+    "@fontsource/plus-jakarta-sans": "^5.3.1",
+    "@tanstack/react-query": "^5.108.9",
+    "@tauri-apps/api": "^2.13.0",
+    "i18next": "^27.2.16",
+    "lucide-react": "^1.70.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-i18next": "^18.0.4",
+    "react-router": "^8.5.5",
+    "zustand": "^5.0.16"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "oxlint": "^1.98.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

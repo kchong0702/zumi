@@ -1,0 +1,39 @@
+{
+  "common": {
+    "loading": "Loading…",
+    "retry": "Try again"
+  },
+  "theme": {
+    "light": "Light theme",
+    "dark": "Dark theme"
+  },
+  "shell": {
+    "product": "Zumi"
+  },
+  "auth": {
+    "title": "Welcome to Zumi",
+    "subtitle": "Your personal assistant",
+    "submit": "Sign in",
+    "hint": "Your browser opens so you can sign in or sign up.",
+    "waiting": "Continue in your browser…",
+    "cancel": "Cancel",
+    "signOut": "Sign out",
+    "signOutFailed": "Couldn't sign out. {{reason}}",
+    "errors": {
+      "cancelled": "Sign-in was cancelled.",
+      "timed_out": "The browser took too long. Try again.",
+      "refused": "Sign-in didn't work. Try again.",
+      "browser": "Your browser couldn't be opened.",
+      "unavailable": "Zumi can't be reached. Check your connection and try again.",
+      "keychain": "Your sign-in couldn't be read from or saved to this computer's keychain."
+    }
+  },
+  "home": {
+    "kicker": "Zumi · Personal Assistant",
+    "greeting": {
+      "morning": "Good morning",
+      "afternoon": "Good afternoon",
+      "evening": "Good evening"
+    }
+  }
+}

@@ -8,6 +8,7 @@ Zumi is a personal assistant that remembers you. This repository is an Nx monore
 | ---------------------- | ---------------------------------------------------------------------- |
 | `apps/`                | The services, one Nx project each                                      |
 | `apps/channel-service` | The Rust service the apps talk to over one WebSocket each              |
+| `apps/desktop`         | The desktop app, built with Tauri and React                            |
 | `apps/zumi-api`        | The Rust service the apps read chat history from over `/api`           |
 | `lib/`                 | Shared code, such as `keycloak-auth`, `telemetry` and the NATS schemas |
 | `infra/keycloak`       | The Keycloak realm every service signs users in with                   |
@@ -21,6 +22,7 @@ Zumi is a personal assistant that remembers you. This repository is an Nx monore
 - [uv](https://docs.astral.sh/uv/) for the Python services
 - [rustup](https://rustup.rs/) for the Rust crates; it installs the toolchain `rust-toolchain.toml` pins
 - Docker
+- On Linux, the [system libraries Tauri needs](https://v2.tauri.app/start/prerequisites/) for the desktop app
 - [mise](https://mise.jdx.dev/) for Java and Maven (`mise install`), which the Keycloak theme's build needs
 
 ## Getting started

@@ -3,12 +3,15 @@
 !Cargo.lock
 !rust-toolchain.toml
 !apps/channel-service
+!apps/desktop/src-tauri
 !apps/zumi-api
 !lib/keycloak-auth
 !lib/telemetry
 apps/channel-service/.env
 apps/channel-service/docs
 apps/channel-service/tests
+apps/desktop/src-tauri/gen
+apps/desktop/src-tauri/tests
 apps/zumi-api/.env
 apps/zumi-api/docs
 apps/zumi-api/tests
