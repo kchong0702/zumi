@@ -79,7 +79,7 @@ session_idle = "30d"
 [runs]
 client_id = "zumi-harness"
 max_age = "24h"
-scopes = ["search", "browse", "schedule", "connections"]
+scopes = ["search", "browse", "schedule", "connections", "tasks"]
 
 [schedules]
 max_per_user = 50

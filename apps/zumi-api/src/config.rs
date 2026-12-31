@@ -281,7 +281,7 @@ mod tests {
             assert_eq!(config.runs.client_id, "zumi-harness");
             assert_eq!(
                 config.runs.scopes,
-                ["search", "browse", "schedule", "connections"]
+                ["search", "browse", "schedule", "connections", "tasks"]
             );
             assert_eq!(config.schedules.max_per_user, 50);
             assert_eq!(config.gitea.token_ttl.as_secs(), 86_400);
