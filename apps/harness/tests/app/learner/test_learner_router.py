@@ -182,7 +182,9 @@ def test_an_open_answer_outside_a_run_is_marked_by_the_model(realm: Realm):
 
 
 @pytest.mark.usefixtures("snapshot")
-def test_an_answer_whose_level_cannot_be_saved_can_be_given_again(realm: Realm):
+def test_an_answer_whose_level_cannot_be_saved_can_be_given_again(
+    database: Engine, realm: Realm
+):
     check = uuid4()
 
     def answer(client: TestClient) -> int:
@@ -194,10 +196,11 @@ def test_an_answer_whose_level_cannot_be_saved_can_be_given_again(realm: Realm):
 
     with TestClient(create_app(Container()), raise_server_exceptions=False) as client:
         client.portal.call(create_quiz, client.app.state.sessions, _check(check))
-        store = client.app.state.store
-        client.app.state.store = None
+        with database.begin() as connection:
+            connection.execute(text("ALTER TABLE topic_expertise RENAME TO gone"))
         failed = answer(client)
-        client.app.state.store = store
+        with database.begin() as connection:
+            connection.execute(text("ALTER TABLE gone RENAME TO topic_expertise"))
         again = answer(client)
         levels = client.get("/learner/topics", headers=realm.headers())
 
@@ -346,7 +349,7 @@ def test_a_threads_quizzes_show_what_was_answered_and_no_right_answer_before_tha
         }
     ]
     assert [(topic["topic"], topic["level"]) for topic in topics_done.json()] == [
-        ("Pods", "new")
+        ("pods", "known")
     ]
     assert someone_elses.json() == []
     assert another_chats.json() == []

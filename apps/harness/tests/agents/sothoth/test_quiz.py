@@ -7,18 +7,18 @@ from fastmcp.client.client import CallToolResult
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
 from pydantic import JsonValue
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.sothoth.middlewares.sources_middleware import SourcesState
 from src.agents.sothoth.tools import (
+    get_topic_levels_tool,
     mark_quiz_tool,
     write_quiz_tool,
 )
 from src.core.config import LearnerSettings, QuizSettings
-from src.features.quizzes.learner_model import Level, get_levels
+from src.features.quizzes.learner_model import Level, get_levels, record_quiz
 from src.features.sources.enums import SourceKind
 from src.features.sources.schemas import SourceRead
 from src.shared.author.enums import Author
@@ -232,7 +232,7 @@ async def test_a_requested_quiz_is_checked_saved_on_its_label_and_its_result_kep
     assert marks.splitlines() == [
         "1. right: Right.",
         "2. right: It says the pod gets an IP.",
-        "Recorded: passed, on Pods, with 2 of 2 right.",
+        "Recorded: passed, on kubernetes pods, with 2 of 2 right.",
     ]
     [level] = await get_levels(
         sessions, UUID(USER), ["Kubernetes pods"], datetime.now(UTC), LearnerSettings()
@@ -294,7 +294,7 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
     second = await graph.ainvoke({"messages": [HumanMessage("Containers")]}, config)
     assert _tool_results(second)[-1].splitlines() == [
         "1. wrong: The right answer is “VMs”.",
-        "Recorded: not passed, on Pods, with 0 of 1 right.",
+        "Recorded: not passed, on pods, with 0 of 1 right.",
     ]
     [level] = await get_levels(
         sessions,
@@ -307,10 +307,10 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
 
 
 @pytest.mark.usefixtures("snapshot")
-async def test_a_quiz_answered_in_parts_updates_the_learner_model_with_its_last_answer(
+async def test_a_quiz_answered_in_parts_is_recorded_and_retained_with_its_last_answer(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
-    store = InMemoryStore()
+    hindsight = _Hindsight()
     model = ScriptedChatModel(
         replies=[
             _call(
@@ -324,7 +324,7 @@ async def test_a_quiz_answered_in_parts_updates_the_learner_model_with_its_last_
     marker = ScriptedChatModel(
         replies=[_call("AnswerMark", reason="It names no IP.", right=False)] * 2
     )
-    graph = _graph(sessions, run_id, model, marker, store)
+    graph = _graph(sessions, run_id, model, marker, hindsight)
     config = {"configurable": {"thread_id": "t"}}
     first = await graph.ainvoke({"messages": [HumanMessage("Quiz me")]}, config)
     quiz_id = json.loads(_tool_results(first)[0])["quiz_id"]
@@ -338,21 +338,19 @@ async def test_a_quiz_answered_in_parts_updates_the_learner_model_with_its_last_
         )
         marked = await graph.ainvoke({"messages": [HumanMessage("Mark it")]}, config)
         levels = await get_levels(
-            store,
-            UUID(USER),
-            None,
-            datetime.now(UTC),
-            LearnerSettings(),
-            thread_id=None,
+            sessions, UUID(USER), None, datetime.now(UTC), LearnerSettings()
         )
-        results.append((_tool_results(marked)[-1], len(levels)))
+        results.append(
+            (_tool_results(marked)[-1], len(levels), len(hindsight.retained))
+        )
 
     assert results == [
         (
             (
                 "1. right: Right.\n"
-                "Recorded on Pods: the quiz still has unanswered questions."
+                "Recorded on pods: the quiz still has unanswered questions."
             ),
+            0,
             0,
         ),
         (
@@ -361,12 +359,40 @@ async def test_a_quiz_answered_in_parts_updates_the_learner_model_with_its_last_
                 "Only these have no answer yet: 2."
             ),
             0,
+            0,
         ),
         (
             (
                 "2. wrong: It names no IP. The right answer is “Its own IP address.”\n"
-                "Recorded: not passed, on Pods, with 1 of 2 right."
+                "Recorded: not passed, on pods, with 1 of 2 right."
             ),
+            1,
             1,
         ),
     ]
+
+
+async def test_topic_levels_name_the_questions_topics_from_the_users_own(
+    sessions: async_sessionmaker[AsyncSession],
+):
+    await record_quiz(
+        sessions,
+        UUID(USER),
+        "Kubernetes pods",
+        True,
+        datetime.now(UTC),
+        LearnerSettings(),
+    )
+    labeler = ScriptedChatModel(
+        replies=[topic_tags(["Kubernetes pods", "Pod networking"]), topic_tags()]
+    )
+    tool = get_topic_levels_tool(
+        sessions, UUID(USER), lambda: labeler, LearnerSettings()
+    )
+
+    named = await tool.ainvoke({"question": "How does a pod get its IP?"})
+    none = await tool.ainvoke({"question": "Thanks!"})
+
+    assert named == "- kubernetes pods: known\n- pod networking: new"
+    assert "kubernetes pods" in labeler.requests[0][-1].text
+    assert none == "The question names no topic to learn."

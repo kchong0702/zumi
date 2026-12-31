@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -104,3 +105,32 @@ class QuizWrite(BaseModel):
 class QuizRead(QuizWrite):
     responses: tuple[QuizResponseWrite, ...]
     """The user's answers so far, as marked"""
+
+
+class TopicCardWrite(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    state: int
+    """FSRS's card state: 1 learning, 2 review, 3 relearning"""
+
+    step: int | None
+    """FSRS's learning or relearning step, none in review"""
+
+    stability: float | None
+    """FSRS's stability, none before the first review"""
+
+    difficulty: float | None
+    """FSRS's difficulty, none before the first review"""
+
+    due: datetime
+    """When FSRS next schedules a quiz on the topic"""
+
+    last_review: datetime | None
+    """When a quiz on the topic was last marked"""
+
+
+class TopicCardRead(TopicCardWrite):
+    topic: str
+    """The topic's label, trimmed and lowercased"""

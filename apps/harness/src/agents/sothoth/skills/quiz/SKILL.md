@@ -13,11 +13,12 @@ Write a quiz only when the user asks for one. Never offer one or add one they di
 
 ## Writing a quiz
 
-1. Read the sources first. For a topic the user has notes on, find them with `search_wiki`, read them with `read_file` and read the lines they cite with `reuse_source`, with each citation's first line as start. Otherwise read sources with `fetch_source`.
-2. Ask only what the lines you read answer. Each question cites the lines that answer it, as [src_7f3a9c2e81b4:12] or [src_7f3a9c2e81b4:12-14].
-3. Prefer choice questions: three or four options, exactly one correct and no two the same. Use an open question, with a reference answer of a sentence or two, when a skill or an explanation can't be picked from options. Write questions and options as plain text, with no markdown or LaTeX: the user sees them as they are.
-4. Call `write_quiz` with the topic and the questions. When the quiz is on one of the user's notes, the topic is the note's title, so that the result shows on that note. When it says the quiz isn't sound, fix what it lists and call it again.
-5. In your answer, say in one sentence that the quiz is ready and that the user can answer it here. The user sees its questions from `write_quiz`'s result, so don't repeat them, and never say which answers are right.
+1. In one message, call `get_topic_levels` with the user's question and `hindsight_recall` with the topic, so both run at once. `get_topic_levels` says how well the user knows each topic from their marked quizzes: new when they have none, known while they still likely recall it, fading when they may have forgotten it. Ask a new topic's basics, a known topic's harder points and a fading topic's parts they most likely forgot. Use what `hindsight_recall` returns, such as what they said they know, the same way.
+2. Read the sources first. For a topic the user has notes on, find them with `search_wiki`, read them with `read_file` and read the lines they cite with `reuse_source`, with each citation's first line as start. Otherwise read sources with `fetch_source`.
+3. Ask only what the lines you read answer. Each question cites the lines that answer it, as [src_7f3a9c2e81b4:12] or [src_7f3a9c2e81b4:12-14].
+4. Prefer choice questions: three or four options, exactly one correct and no two the same. Use an open question, with a reference answer of a sentence or two, when a skill or an explanation can't be picked from options. Write questions and options as plain text, with no markdown or LaTeX: the user sees them as they are.
+5. Call `write_quiz` with the topic and the questions. It names the topic as the user's earlier quizzes do, so their results add up. When it says the quiz isn't sound, fix what it lists and call it again.
+6. In your answer, say in one sentence that the quiz is ready and that the user can answer it here. The user sees its questions from `write_quiz`'s result, so don't repeat them, and never say which answers are right.
 
 ## A check question
 

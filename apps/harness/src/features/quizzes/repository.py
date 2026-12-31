@@ -1,11 +1,12 @@
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from uuid import UUID
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.app.actor import current_actor
 from src.features.quizzes import models
 from src.features.quizzes.schemas import (
     QuizCitationWrite,
@@ -14,6 +15,8 @@ from src.features.quizzes.schemas import (
     QuizRead,
     QuizResponseWrite,
     QuizWrite,
+    TopicCardRead,
+    TopicCardWrite,
 )
 from src.features.runs.models import Run
 
@@ -185,4 +188,62 @@ async def quiz_responses_kept(
         await session.execute(
             insert(models.QuizResponse),
             [{"quiz_id": quiz_id, **response.model_dump()} for response in responses],
+        )
+
+
+async def list_topic_cards(
+    sessions: async_sessionmaker[AsyncSession],
+    user_id: UUID,
+    topics: Sequence[str] | None,
+    limit: int,
+) -> list[TopicCardRead]:
+    """The user's cards on topics, or on any of their topics for none, at most limit"""
+    found = select(models.TopicExpertise).where(
+        models.TopicExpertise.user_id == user_id
+    )
+    if topics is not None:
+        found = found.where(models.TopicExpertise.topic.in_(topics))
+    async with sessions() as session:
+        rows = await session.scalars(
+            found.order_by(models.TopicExpertise.topic).limit(limit)
+        )
+        return [TopicCardRead.model_validate(row, from_attributes=True) for row in rows]
+
+
+async def review_topic_card(
+    sessions: async_sessionmaker[AsyncSession],
+    user_id: UUID,
+    topic: str,
+    review: Callable[[TopicCardWrite | None], TopicCardWrite],
+) -> None:
+    """Saves review of the user's card on topic, of none when they have no card on it,
+    holding the card's row while it reviews"""
+    async with sessions.begin() as session:
+        row = await session.scalar(
+            select(models.TopicExpertise)
+            .where(
+                models.TopicExpertise.user_id == user_id,
+                models.TopicExpertise.topic == topic,
+            )
+            .with_for_update()
+        )
+        card = review(
+            None
+            if row is None
+            else TopicCardWrite.model_validate(row, from_attributes=True)
+        ).model_dump()
+        await session.execute(
+            insert(models.TopicExpertise)
+            .values(user_id=user_id, topic=topic, **card)
+            .on_conflict_do_update(
+                index_elements=[
+                    models.TopicExpertise.user_id,
+                    models.TopicExpertise.topic,
+                ],
+                set_={
+                    **card,
+                    "updated_at": func.now(),
+                    "updated_by": current_actor(),
+                },
+            )
         )
