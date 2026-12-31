@@ -283,7 +283,7 @@ class RunService:
                 UserMessage(
                     id=run.run_id,
                     content=_stamped(
-                        scheduled_job(user_text(message))
+                        scheduled_job(user_text(message.content))
                         if scheduled
                         else message.content,
                         datetime.now(UTC),

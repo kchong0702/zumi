@@ -19,13 +19,11 @@ from ag_ui.core import (
     StateDeltaEvent,
     StateSnapshotEvent,
     SubagentStartedEvent,
-    TextInputContent,
     TextMessageContentEvent,
     TextMessageEndEvent,
     TextMessageStartEvent,
     ToolCallArgsEvent,
     ToolCallStartEvent,
-    UserMessage,
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from ag_ui_langgraph.utils import agui_messages_to_langchain
@@ -54,15 +52,6 @@ NOT_FINISHED = (
     "Follow their latest message."
 )
 """What Zumi hears of an action it asked for once the chat goes on without it"""
-
-
-def user_text(message: UserMessage) -> str:
-    """The text of a user message, without its other content such as images"""
-    if isinstance(message.content, str):
-        return message.content
-    return "".join(
-        part.text for part in message.content if isinstance(part, TextInputContent)
-    )
 
 
 def steered_messages(input: bytes) -> list[BaseMessage]:
