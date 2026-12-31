@@ -737,13 +737,6 @@ class DeepResearchSettings(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    max_rounds: int = Field(default=3, ge=1)
-    """Most rounds deep research takes on its plan before its report is checked"""
-
-    max_plan_refusals: int = Field(default=3, ge=0)
-    """Most times a research call sends a proposed plan back to the model; the next
-    plan that fails its checks ends the research with no plan"""
-
     max_report_chars: int = Field(default=20000, ge=1)
     """Most characters of a deep research report Zumi is shown when told of it or
     checking it; a longer one is cut there; less than [completion_gate]

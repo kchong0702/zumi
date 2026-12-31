@@ -144,8 +144,6 @@ max_connections = 4
 retraction_types = ["retraction", "partial_retraction", "withdrawal", "removal"]
 
 [deep_research]
-max_rounds = 3
-max_plan_refusals = 3
 max_report_chars = 20000
 max_subagents = 5
 tasks_per_sub_question = 2
