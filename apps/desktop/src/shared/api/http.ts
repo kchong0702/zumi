@@ -37,6 +37,15 @@ export const http = {
     (
       await request(path, { method: "POST", body: JSON.stringify(body) })
     ).json() as Promise<T>,
+  put: async <T>(path: string, body: unknown) =>
+    (
+      await request(path, { method: "PUT", body: JSON.stringify(body) })
+    ).json() as Promise<T>,
+  stream: async (path: string, signal: AbortSignal) => {
+    const { body } = await request(path, { method: "POST", signal });
+    if (!body) throw new Error("The Zumi API sent no stream");
+    return body;
+  },
   delete: async <T>(path: string) =>
     (await request(path, { method: "DELETE" })).json() as Promise<T>,
   file: async (path: string, signal: AbortSignal) => {

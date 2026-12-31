@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import button from "@/shared/components/button.module.css";
 import Dialog from "@/shared/components/Dialog";
 import palette from "@/shared/components/palette.module.css";
-import { useNotes } from "../hooks/useExperiments";
+import { useNotes } from "../hooks/useExperiment";
 
 export default function NotePicker({
   open,
@@ -19,15 +19,15 @@ export default function NotePicker({
   const { data: notes, isError, refetch } = useNotes();
   return (
     <Dialog
-      label={t("chat.experiment.pickNote")}
+      label={t("experiments.pickNote")}
       open={open}
       onClose={onClose}
       className={palette.dialog}
     >
-      <Command label={t("chat.experiment.pickNote")}>
+      <Command label={t("experiments.pickNote")}>
         <Command.Input
           className={palette.input}
-          placeholder={t("chat.experiment.pickNote")}
+          placeholder={t("experiments.pickNote")}
         />
         <Command.List className={palette.list}>
           {notes ? (

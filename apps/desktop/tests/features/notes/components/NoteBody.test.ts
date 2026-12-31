@@ -245,3 +245,29 @@ test("front matter and comments stay out of the note", () => {
     text(show("---\ntags: [k8s]\n---\n\n# Pods\n\n<!-- hidden -->\n\nText")),
   ).toMatch(/^Pods\s+Text$/);
 });
+
+test("an experiment's result says when the user edited its code since", () => {
+  const note = [
+    "<!-- experiment modulo-hits -->",
+    "> [!experiment] Experiment · supported",
+    "> **Claim:** Nine in ten.",
+    "<!-- /experiment modulo-hits -->",
+  ].join("\n");
+  const experiment = {
+    runs: [],
+    scriptPath: "main.py",
+    output: "",
+    edited: true,
+    editedFiles: ["main.py"],
+  };
+  const key = ["experiment", "modulo-hits"];
+
+  queryClient.setQueryData(key, experiment);
+  expect(show(note)).toMatch(
+    /href="\/experiments\/modulo-hits"[^>]*>Edited by you, run again to update</,
+  );
+  expect(text(show(note))).toContain("Nine in ten.");
+
+  queryClient.setQueryData(key, { ...experiment, edited: false });
+  expect(show(note)).not.toContain("Edited by you");
+});
