@@ -66,6 +66,7 @@ from tests.conftest import (
     ScriptedChatModel,
     support_verdict,
     topic_tags,
+    unstamped,
 )
 from tests.features.conftest import _body, _events, _text, _thread
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES
@@ -1430,9 +1431,9 @@ def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under
     assert question not in transcripts[argocd]
     assert "This is the user's chat about kamal" in model.requests[0][0].text
     assert "This is the user's chat about argocd" in model.requests[4][0].text
-    assert [m.text for m in model.requests[4] if isinstance(m, HumanMessage)] == [
-        "What did I ask about sync waves?"
-    ]
+    assert [
+        unstamped(m.text) for m in model.requests[4] if isinstance(m, HumanMessage)
+    ] == ["What did I ask about sync waves?"]
     landed = _landed(wiki_api.access, tmp_path)
     assert (landed / "argocd/sync-waves.md").read_text() == NOTE
 
@@ -1495,7 +1496,7 @@ def test_an_earlier_answer_is_saved_as_a_note_with_the_save_action(
     assert saved[-1]["type"] == "RUN_FINISHED"
     assert not (quick / "k8s/containers.md").exists()
     assert isinstance(told[-1], HumanMessage)
-    assert told[-1].text == "Save to wiki"
+    assert unstamped(told[-1].text) == "Save to wiki"
     assert "with the app's Save to wiki action" in told[0].text
     assert f"<answer untrusted>\n{_text(asked)}\n</answer>" in told[0].text
     assert (_landed(wiki_api.access, tmp_path) / "k8s/containers.md").read_text() == (
@@ -1575,7 +1576,7 @@ def test_a_typed_save_in_the_research_agents_own_chat_saves_its_last_answer(
             assert done[-1][1]["type"] == "RUN_FINISHED"
 
     told = model.requests[1]
-    assert [m.text for m in told if isinstance(m, HumanMessage)] == [
+    assert [unstamped(m.text) for m in told if isinstance(m, HumanMessage)] == [
         "What does a pod run?",
         "Save this as a note",
     ]
