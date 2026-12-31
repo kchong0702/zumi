@@ -25,8 +25,8 @@ from src.agents.sothoth.middlewares.research_limits_middleware import (
     ResearchLimitsMiddleware,
 )
 from src.agents.sothoth.middlewares.sources_middleware import (
-    SnippetsMiddleware,
     SourcesMiddleware,
+    UnreadSearchResultsMiddleware,
 )
 from src.agents.sothoth.middlewares.tag_evidence_middleware import TagEvidenceMiddleware
 from src.agents.sothoth.subagents import researcher_subagent
@@ -210,7 +210,7 @@ def _graph(
             researcher_subagent(
                 researchers,
                 research_tools,
-                [SnippetsMiddleware(reader)],
+                [UnreadSearchResultsMiddleware(reader)],
                 deep,
                 3,
                 SPEND,
