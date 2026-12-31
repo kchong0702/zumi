@@ -1,7 +1,10 @@
 use agent_runtime::proto::{
-    Blob, CheckpointTuple, DeleteThreadCheckpointsRequest, GetCheckpointTupleRequest,
-    GetDeltaChannelHistoryRequest, ListCheckpointsRequest, MultitaskStrategy, PutCheckpoint,
-    PutCheckpointRequest, PutWrites, PutWritesRequest, TypedValue, Write,
+    checkpoint::v1::{
+        Blob, CheckpointTuple, DeleteThreadCheckpointsRequest, GetCheckpointTupleRequest,
+        GetDeltaChannelHistoryRequest, ListCheckpointsRequest, PutCheckpoint, PutCheckpointRequest,
+        PutWrites, PutWritesRequest, TypedValue, Write,
+    },
+    run::v1::MultitaskStrategy,
 };
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};

@@ -3,7 +3,7 @@ use sqlx::PgPool;
 use crate::{
     config,
     models::{CancelReason, Lease, Run, RunStatus},
-    proto::{Event, lease_request::Finish},
+    proto::{run::v1::Event, worker::v1::lease_request::Finish},
     storage::{
         events::insert_events,
         runs::{Ending, RunningRun, end, find, hand_back, lock_held, step_aside, thread_id_of},

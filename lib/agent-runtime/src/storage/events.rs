@@ -5,7 +5,10 @@ use time::OffsetDateTime;
 
 use crate::{
     models::{Lease, RunId, RunStatus, ThreadId},
-    proto::{Event, PutCheckpoint, PutWrites, StoredEvent},
+    proto::{
+        checkpoint::v1::{PutCheckpoint, PutWrites},
+        run::v1::{Event, StoredEvent},
+    },
     signals::{self, Channel},
 };
 

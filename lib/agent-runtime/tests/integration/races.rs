@@ -3,9 +3,10 @@ use std::{future::Future, time::Duration};
 use agent_runtime::{
     config::Config,
     proto::{
-        Blob, CancelReason, CancelRunRequest, CreateRunRequest, DeleteThreadRequest,
-        GetCheckpointTupleRequest, MultitaskStrategy, PutCheckpoint, RunStatus, ThreadStatus,
-        TypedValue, lease_request, lease_response,
+        checkpoint::v1::{Blob, GetCheckpointTupleRequest, PutCheckpoint, TypedValue},
+        run::v1::{CancelReason, CancelRunRequest, CreateRunRequest, MultitaskStrategy, RunStatus},
+        thread::v1::{DeleteThreadRequest, ThreadStatus},
+        worker::v1::{lease_request, lease_response},
     },
 };
 use serde_json::json;

@@ -1,6 +1,6 @@
 use agent_runtime::proto::{
-    CancelReason, CancelRunRequest, MultitaskStrategy, ReleaseThreadRequest, RunStatus,
-    SendRunNowRequest, ThreadStatus,
+    run::v1::{CancelReason, CancelRunRequest, MultitaskStrategy, RunStatus, SendRunNowRequest},
+    thread::v1::{ReleaseThreadRequest, ThreadStatus},
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tonic::Code;

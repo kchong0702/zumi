@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package agent_runtime.v1;
+package agent_runtime.checkpoint.v1;
 
 message Write {
   int32 idx = 1;

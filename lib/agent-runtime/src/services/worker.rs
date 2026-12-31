@@ -17,9 +17,13 @@ use crate::{
     config::{self, Streams},
     models::{Lease, ThreadId},
     proto::{
-        self, Event, LeaseRequest, LeaseResponse, lease_request,
-        lease_response::{self, Cancel, Done, Lost, Saved, Steers, Stopped},
-        worker_service_server,
+        self,
+        run::v1::Event,
+        worker::v1::{
+            LeaseRequest, LeaseResponse, lease_request,
+            lease_response::{self, Cancel, Done, Lost, Saved, Steers, Stopped},
+            worker_service_server,
+        },
     },
     signals::{self, Channel, Signals},
     storage::{
@@ -309,7 +313,7 @@ async fn frames(
                     cancel_due = Some(Instant::now() + worker.settings.cancel_grace);
 
                     let cancel = Cancel {
-                        reason: proto::CancelReason::from(reason).into(),
+                        reason: proto::run::v1::CancelReason::from(reason).into(),
                     };
 
                     if !send(outbound, lease_response::Frame::Cancel(cancel)).await {
@@ -511,7 +515,7 @@ impl worker_service_server::WorkerService for WorkerService {
 mod tests {
     use std::time::Duration;
 
-    use crate::{config::Streams, proto::Event};
+    use crate::{config::Streams, proto::run::v1::Event};
 
     use super::Batch;
 

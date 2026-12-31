@@ -1,11 +1,11 @@
 syntax = "proto3";
 
-package agent_runtime.v1;
+package agent_runtime.worker.v1;
 
-import "agent_runtime/v1/checkpoint.proto";
-import "agent_runtime/v1/event.proto";
-import "agent_runtime/v1/run.proto";
-import "agent_runtime/v1/write.proto";
+import "agent_runtime/checkpoint/v1/checkpoint.proto";
+import "agent_runtime/checkpoint/v1/write.proto";
+import "agent_runtime/run/v1/event.proto";
+import "agent_runtime/run/v1/run.proto";
 
 service WorkerService {
   rpc Lease(stream LeaseRequest) returns (stream LeaseResponse);
@@ -19,13 +19,13 @@ message LeaseRequest {
   message Stop {}
 
   message Events {
-    repeated Event events = 1;
+    repeated agent_runtime.run.v1.Event events = 1;
   }
 
   message TakeSteers {}
 
   message Finish {
-    RunStatus status = 1;
+    agent_runtime.run.v1.RunStatus status = 1;
     optional string error_code = 2;
     optional string error = 3;
     optional bytes result = 4;
@@ -37,8 +37,8 @@ message LeaseRequest {
     Acquire acquire = 1;
     Stop stop = 2;
     Events events = 3;
-    PutCheckpoint put_checkpoint = 4;
-    PutWrites put_writes = 5;
+    agent_runtime.checkpoint.v1.PutCheckpoint put_checkpoint = 4;
+    agent_runtime.checkpoint.v1.PutWrites put_writes = 5;
     TakeSteers take_steers = 6;
     Finish finish = 7;
     Requeue requeue = 8;
@@ -47,10 +47,10 @@ message LeaseRequest {
 
 message LeaseResponse {
   message Leased {
-    Run run = 1;
+    agent_runtime.run.v1.Run run = 1;
     bytes input = 2;
     bool resuming = 3;
-    repeated TakenRun steered = 4;
+    repeated agent_runtime.run.v1.TakenRun steered = 4;
   }
 
   message Stopped {}
@@ -58,17 +58,17 @@ message LeaseResponse {
   message Saved {}
 
   message Steers {
-    repeated TakenRun runs = 1;
+    repeated agent_runtime.run.v1.TakenRun runs = 1;
   }
 
   message Cancel {
-    CancelReason reason = 1;
+    agent_runtime.run.v1.CancelReason reason = 1;
   }
 
   message Lost {}
 
   message Done {
-    Run run = 1;
+    agent_runtime.run.v1.Run run = 1;
   }
 
   oneof frame {

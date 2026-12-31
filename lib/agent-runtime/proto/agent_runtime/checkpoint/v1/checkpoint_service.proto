@@ -1,9 +1,9 @@
 syntax = "proto3";
 
-package agent_runtime.v1;
+package agent_runtime.checkpoint.v1;
 
-import "agent_runtime/v1/checkpoint.proto";
-import "agent_runtime/v1/write.proto";
+import "agent_runtime/checkpoint/v1/checkpoint.proto";
+import "agent_runtime/checkpoint/v1/write.proto";
 
 service CheckpointService {
   rpc GetCheckpointTuple(GetCheckpointTupleRequest) returns (GetCheckpointTupleResponse);

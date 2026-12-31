@@ -6,7 +6,7 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     models::ThreadId,
-    proto::{
+    proto::checkpoint::v1::{
         DeleteThreadCheckpointsRequest, DeleteThreadCheckpointsResponse, GetCheckpointTupleRequest,
         GetCheckpointTupleResponse, GetDeltaChannelHistoryRequest, GetDeltaChannelHistoryResponse,
         ListCheckpointsRequest, ListCheckpointsResponse, PutCheckpointRequest,

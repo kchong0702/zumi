@@ -5,7 +5,9 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::{
     models::{RunId, ThreadId, ThreadStatus},
-    proto::{Blob, ChannelHistory, CheckpointTuple, PendingWrite, PutCheckpoint, TypedValue},
+    proto::checkpoint::v1::{
+        Blob, ChannelHistory, CheckpointTuple, PendingWrite, PutCheckpoint, TypedValue,
+    },
 };
 
 use super::{StorageError, threads::ensure_thread};

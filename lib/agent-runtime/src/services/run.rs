@@ -14,12 +14,15 @@ use crate::{
     config::Streams,
     models::{self, Run, RunId},
     proto::{
-        self, AcknowledgeEndedRunsRequest, AcknowledgeEndedRunsResponse, CancelRunRequest,
-        CancelRunResponse, CreateRunRequest, CreateRunResponse, GetRunRequest, GetRunResponse,
-        ListRunsRequest, ListRunsResponse, PullEndedRunsRequest, PullEndedRunsResponse,
-        SendRunNowRequest, SendRunNowResponse, StreamRunRequest, StreamRunResponse,
-        UpdateRunRequest, UpdateRunResponse, run_service_server,
-        stream_run_response::{self, End},
+        self,
+        run::v1::{
+            AcknowledgeEndedRunsRequest, AcknowledgeEndedRunsResponse, CancelRunRequest,
+            CancelRunResponse, CreateRunRequest, CreateRunResponse, GetRunRequest, GetRunResponse,
+            ListRunsRequest, ListRunsResponse, PullEndedRunsRequest, PullEndedRunsResponse,
+            SendRunNowRequest, SendRunNowResponse, StreamRunRequest, StreamRunResponse,
+            UpdateRunRequest, UpdateRunResponse, run_service_server,
+            stream_run_response::{self, End},
+        },
     },
     signals::{self, Channel, Signals},
     storage::{
@@ -181,7 +184,7 @@ impl RunService {
                 shown = Some((row.status, row.attempt));
 
                 let status = stream_run_response::Status {
-                    status: proto::RunStatus::from(row.status).into(),
+                    status: proto::run::v1::RunStatus::from(row.status).into(),
                     attempt: row.attempt,
                     last_event_id: row.last_event_id,
                 };
@@ -317,7 +320,7 @@ impl run_service_server::RunService for RunService {
             .map_err(StorageError::from)?;
 
         Ok(Response::new(ListRunsResponse {
-            runs: runs.into_iter().map(proto::Run::from).collect(),
+            runs: runs.into_iter().map(proto::run::v1::Run::from).collect(),
             next_page_token: next.map_or_default(Cursor::token),
         }))
     }
@@ -416,7 +419,7 @@ impl run_service_server::RunService for RunService {
             .map_err(|_| Status::internal("ended_runs.retry_after is too long to send"))?;
 
         Ok(Response::new(PullEndedRunsResponse {
-            runs: runs.into_iter().map(proto::Run::from).collect(),
+            runs: runs.into_iter().map(proto::run::v1::Run::from).collect(),
             retry_after: Some(retry_after),
         }))
     }

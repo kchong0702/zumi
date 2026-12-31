@@ -4,14 +4,39 @@ use prost_types::Timestamp;
 use time::OffsetDateTime;
 use tonic::Status;
 
+use self::{
+    run::v1::{CancelReason, MultitaskStrategy, Run, RunStatus},
+    thread::v1::{Thread, ThreadStatus},
+};
 use crate::models;
 
 #[allow(clippy::all, clippy::pedantic)]
-mod generated {
-    tonic::include_proto!("agent_runtime.v1");
+pub mod checkpoint {
+    pub mod v1 {
+        tonic::include_proto!("agent_runtime.checkpoint.v1");
+    }
 }
 
-pub use generated::*;
+#[allow(clippy::all, clippy::pedantic)]
+pub mod run {
+    pub mod v1 {
+        tonic::include_proto!("agent_runtime.run.v1");
+    }
+}
+
+#[allow(clippy::all, clippy::pedantic)]
+pub mod thread {
+    pub mod v1 {
+        tonic::include_proto!("agent_runtime.thread.v1");
+    }
+}
+
+#[allow(clippy::all, clippy::pedantic)]
+pub mod worker {
+    pub mod v1 {
+        tonic::include_proto!("agent_runtime.worker.v1");
+    }
+}
 
 pub(crate) fn timestamp(time: OffsetDateTime) -> Timestamp {
     Timestamp::from(SystemTime::from(time))

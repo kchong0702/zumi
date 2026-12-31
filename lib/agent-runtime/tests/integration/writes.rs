@@ -1,8 +1,12 @@
 use std::time::Duration;
 
 use agent_runtime::proto::{
-    Blob, CheckpointTuple, GetCheckpointTupleRequest, MultitaskStrategy, PutCheckpoint, PutWrites,
-    RunStatus, TypedValue, Write, lease_request, lease_response, stream_run_response,
+    checkpoint::v1::{
+        Blob, CheckpointTuple, GetCheckpointTupleRequest, PutCheckpoint, PutWrites, TypedValue,
+        Write,
+    },
+    run::v1::{MultitaskStrategy, RunStatus, stream_run_response},
+    worker::v1::{lease_request, lease_response},
 };
 use serde_json::json;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};

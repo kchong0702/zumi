@@ -8,7 +8,10 @@ use crate::{
         CancelReason, Lease, MultitaskStrategy, Placement, Refusal, Run, RunId, RunStatus,
         ThreadId, ThreadStatus, place,
     },
-    proto::{Event, TakenRun, lease_response::Leased},
+    proto::{
+        run::v1::{Event, TakenRun},
+        worker::v1::lease_response::Leased,
+    },
     signals::{self, Channel},
 };
 

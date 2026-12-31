@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package agent_runtime.v1;
+package agent_runtime.thread.v1;
 
 enum ThreadStatus {
   THREAD_STATUS_UNSPECIFIED = 0;

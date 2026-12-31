@@ -1,9 +1,9 @@
 syntax = "proto3";
 
-package agent_runtime.v1;
+package agent_runtime.run.v1;
 
-import "agent_runtime/v1/event.proto";
-import "agent_runtime/v1/run.proto";
+import "agent_runtime/run/v1/event.proto";
+import "agent_runtime/run/v1/run.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 

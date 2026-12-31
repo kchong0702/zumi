@@ -1,8 +1,8 @@
 syntax = "proto3";
 
-package agent_runtime.v1;
+package agent_runtime.thread.v1;
 
-import "agent_runtime/v1/thread.proto";
+import "agent_runtime/thread/v1/thread.proto";
 
 service ThreadService {
   rpc GetThread(GetThreadRequest) returns (GetThreadResponse);

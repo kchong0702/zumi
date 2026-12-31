@@ -1,10 +1,14 @@
 use std::time::Duration;
 
 use agent_runtime::proto::{
-    CancelReason, CancelRunRequest, CancelThreadRequest, CreateRunRequest, DeleteThreadRequest,
-    MultitaskStrategy, Run, RunStatus, ThreadStatus,
-    lease_request::{self, Requeue},
-    lease_response,
+    run::v1::{
+        CancelReason, CancelRunRequest, CreateRunRequest, MultitaskStrategy, Run, RunStatus,
+    },
+    thread::v1::{CancelThreadRequest, DeleteThreadRequest, ThreadStatus},
+    worker::v1::{
+        lease_request::{self, Requeue},
+        lease_response,
+    },
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 

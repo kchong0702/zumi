@@ -24,8 +24,10 @@ use tracing::{info, warn};
 use crate::{
     config::Config,
     proto::{
-        checkpoint_service_server::CheckpointServiceServer, run_service_server::RunServiceServer,
-        thread_service_server::ThreadServiceServer, worker_service_server::WorkerServiceServer,
+        checkpoint::v1::checkpoint_service_server::CheckpointServiceServer,
+        run::v1::run_service_server::RunServiceServer,
+        thread::v1::thread_service_server::ThreadServiceServer,
+        worker::v1::worker_service_server::WorkerServiceServer,
     },
     services::{CheckpointService, RunService, ThreadService, WorkerService},
     signals::Signals,

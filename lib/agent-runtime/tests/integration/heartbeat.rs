@@ -1,6 +1,9 @@
 use std::time::Duration;
 
-use agent_runtime::proto::{CancelReason, MultitaskStrategy, RunStatus, lease_response};
+use agent_runtime::proto::{
+    run::v1::{CancelReason, MultitaskStrategy, RunStatus},
+    worker::v1::lease_response,
+};
 use sqlx::{
     Connection,
     postgres::{PgConnectOptions, PgPoolOptions},

@@ -1,9 +1,12 @@
 use std::time::{Duration, Instant};
 
 use agent_runtime::proto::{
-    AcknowledgeEndedRunsRequest, CancelRunRequest, DeleteThreadRequest, MultitaskStrategy,
-    PullEndedRunsRequest, Run, RunStatus,
-    lease_request::{self, Finish},
+    run::v1::{
+        AcknowledgeEndedRunsRequest, CancelRunRequest, MultitaskStrategy, PullEndedRunsRequest,
+        Run, RunStatus,
+    },
+    thread::v1::DeleteThreadRequest,
+    worker::v1::lease_request::{self, Finish},
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::time::sleep;

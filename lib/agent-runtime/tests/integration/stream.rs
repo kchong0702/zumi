@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use agent_runtime::proto::{
+use agent_runtime::proto::run::v1::{
     CancelRunRequest, MultitaskStrategy, RunStatus, StoredEvent, StreamRunRequest,
     StreamRunResponse, stream_run_response,
 };

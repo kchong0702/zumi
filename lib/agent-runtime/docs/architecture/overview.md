@@ -21,7 +21,7 @@ flowchart LR
 
 ## Services
 
-The contract is in `proto/agent_runtime/v1/`, one package laid out as [AIP-191](https://google.aip.dev/191) says: a file per resource, such as `run.proto`, and a file per service, such as `run_service.proto`, whose calls each take a `<Call>Request` and return a `<Call>Response`. Ids are UUIDs that the caller chooses.
+The contract is in `proto/agent_runtime/`, a versioned package per domain whose folder matches its name, as [AIP-191](https://google.aip.dev/191) and [Buf's style guide](https://buf.build/docs/best-practices/style-guide/) say: `agent_runtime.thread.v1`, `agent_runtime.run.v1`, `agent_runtime.checkpoint.v1` and `agent_runtime.worker.v1`. Each has a file per resource, such as `run/v1/run.proto`, and a file per service, such as `run/v1/run_service.proto`, whose calls each take a `<Call>Request` and return a `<Call>Response`. An enum lives with its domain, and `WorkerService` imports the run and checkpoint types it carries. `buf lint` checks these rules. Ids are UUIDs that the caller chooses.
 
 | Service             | Calls                                                                                                                           | What they do                                                                                                                                                            |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

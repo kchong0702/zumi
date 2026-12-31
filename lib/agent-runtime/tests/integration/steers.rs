@@ -1,7 +1,11 @@
 use agent_runtime::proto::{
-    CancelReason, CancelRunRequest, CreateRunRequest, MultitaskStrategy, RunStatus, TakenRun,
-    lease_request::{self, TakeSteers},
-    lease_response,
+    run::v1::{
+        CancelReason, CancelRunRequest, CreateRunRequest, MultitaskStrategy, RunStatus, TakenRun,
+    },
+    worker::v1::{
+        lease_request::{self, TakeSteers},
+        lease_response,
+    },
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 

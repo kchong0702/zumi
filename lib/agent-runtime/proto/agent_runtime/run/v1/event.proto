@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package agent_runtime.v1;
+package agent_runtime.run.v1;
 
 message Event {
   string type = 1;

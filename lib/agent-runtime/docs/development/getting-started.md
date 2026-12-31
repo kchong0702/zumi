@@ -14,9 +14,9 @@ Settings come from `config.toml`, embedded in the binary, then from `AGENT_RUNTI
 To call it by hand, use [grpcurl](https://github.com/fullstorydev/grpcurl) with the protos:
 
 ```bash
-grpcurl -plaintext -unix -import-path proto -proto agent_runtime/v1/thread_service.proto \
+grpcurl -plaintext -unix -import-path proto -proto agent_runtime/thread/v1/thread_service.proto \
   -d '{"thread_id":"0194a3b2-0000-7000-8000-000000000001"}' \
-  /tmp/agent-runtime.sock agent_runtime.v1.ThreadService/GetThread
+  /tmp/agent-runtime.sock agent_runtime.thread.v1.ThreadService/GetThread
 ```
 
 ## Migrations

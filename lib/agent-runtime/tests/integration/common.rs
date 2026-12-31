@@ -6,15 +6,19 @@ use std::{
 use agent_runtime::{
     config::{Config, Database, EndedRuns, Environment, Leases, Server, Streams},
     proto::{
-        CreateRunRequest, Event, GetRunRequest, GetThreadRequest, LeaseRequest, LeaseResponse,
-        MultitaskStrategy, Run, RunStatus, StreamRunRequest, StreamRunResponse, Thread,
-        checkpoint_service_client::CheckpointServiceClient,
-        lease_request::{self, Acquire, Events, Finish},
-        lease_response::{self, Leased},
-        run_service_client::RunServiceClient,
-        stream_run_response,
-        thread_service_client::ThreadServiceClient,
-        worker_service_client::WorkerServiceClient,
+        checkpoint::v1::checkpoint_service_client::CheckpointServiceClient,
+        run::v1::{
+            CreateRunRequest, Event, GetRunRequest, MultitaskStrategy, Run, RunStatus,
+            StreamRunRequest, StreamRunResponse, run_service_client::RunServiceClient,
+            stream_run_response,
+        },
+        thread::v1::{GetThreadRequest, Thread, thread_service_client::ThreadServiceClient},
+        worker::v1::{
+            LeaseRequest, LeaseResponse,
+            lease_request::{self, Acquire, Events, Finish},
+            lease_response::{self, Leased},
+            worker_service_client::WorkerServiceClient,
+        },
     },
     server, storage,
 };

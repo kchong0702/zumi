@@ -2,7 +2,7 @@ use sqlx::PgPool;
 use tonic::{Request, Response, Status};
 
 use crate::{
-    proto::{
+    proto::thread::v1::{
         CancelThreadRequest, CancelThreadResponse, DeleteThreadRequest, DeleteThreadResponse,
         GetThreadRequest, GetThreadResponse, ReleaseThreadRequest, ReleaseThreadResponse,
         thread_service_server,

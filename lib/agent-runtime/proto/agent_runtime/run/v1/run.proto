@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package agent_runtime.v1;
+package agent_runtime.run.v1;
 
 import "google/protobuf/timestamp.proto";
 

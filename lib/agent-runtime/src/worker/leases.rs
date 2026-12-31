@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     models::{CancelReason, Lease, RunId, ThreadId},
-    proto::lease_response::Leased,
+    proto::worker::v1::lease_response::Leased,
     storage::runs,
 };
 
