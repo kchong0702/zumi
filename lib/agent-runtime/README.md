@@ -63,6 +63,7 @@ The Rust code keeps its SQL in `repositories/`, a file per table, as [River's Ru
 | --------------- | ------------------------------------------------------------ |
 | gRPC            | `tonic`, with `tonic-health` and `tonic-types` error details |
 | Proto compiling | `protox`, so the build needs no `protoc`                     |
+| Proto lint      | `buf`, from the root `@bufbuild/buf` dev dependency          |
 | Postgres        | `sqlx`, with `query!` checked against `.sqlx/`               |
 | Trace of a call | `telemetry`'s `OtelGrpcLayer`                                |
 | Python wheel    | `maturin`, with `bindings = "bin"`                           |

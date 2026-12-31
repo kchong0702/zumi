@@ -46,8 +46,22 @@
         "cwd": "lib/agent-runtime"
       }
     },
+    "buf-lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "buf lint",
+        "cwd": "lib/agent-runtime"
+      }
+    },
+    "buf-breaking": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "buf breaking lib/agent-runtime --against '.git#branch=main,subdir=lib/agent-runtime/proto'"
+      }
+    },
     "lint": {
       "executor": "nx:run-commands",
+      "dependsOn": ["buf-lint"],
       "inputs": ["default", "cargo", "uv"],
       "options": {
         "commands": [

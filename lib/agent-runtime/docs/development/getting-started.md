@@ -39,11 +39,13 @@ After you change a proto, run `pnpm exec nx run agent-runtime:proto` and commit 
 
 From the root, `pnpm exec nx run-many -t lint format:check typecheck test check-generated -p agent-runtime` runs:
 
-- `lint`: `cargo clippy -p agent-runtime --all-targets -- -D warnings`, with the workspace's `clippy::pedantic` lints, then `ruff check`.
+- `lint`: `buf-lint` first, which runs `buf lint` with Buf's `STANDARD` rules, then `cargo clippy -p agent-runtime --all-targets -- -D warnings`, with the workspace's `clippy::pedantic` lints, then `ruff check`.
 - `format:check`: `cargo fmt --check` and `ruff format --check`. `format` runs both formatters.
 - `typecheck`: `pyright` on `python/`.
 - `test`: `cargo test -p agent-runtime`, then `pytest`, on the database in `AGENT_RUNTIME_DATABASE__URL` unless `DATABASE_URL` names another.
 - `check-generated`: runs `proto` and fails when `python/agent_runtime/generated/` changed.
+
+`pnpm exec nx run agent-runtime:buf-breaking` runs `buf breaking` with the `FILE` rules against the protos on `main`, so it fails when a change renames, moves or renumbers a file, message or field.
 
 `#[sqlx::test]` creates a database per test, named `_sqlx_test_*`. Each test migrates it, starts the server on a socket in a temporary directory and calls it with the generated clients. The race tests start two runtimes on one test database and hold row, table or advisory locks from a test connection, so a call waits at a known point. One test runs the built binary to check that it serves a database one migration ahead and exits when its stdin closes.
 
