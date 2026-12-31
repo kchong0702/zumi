@@ -5,7 +5,9 @@ The Zumi API is the app's backend for everything that isn't a live run. It is wr
 ```mermaid
 flowchart LR
   app[Tauri app] -- "POST /api/auth/..., session token" --> auth
-  app -- "GET /api/..., POST /api/threads, PUT /api/preferences, app token" --> history
+  app -- "GET /api/..., POST /api/threads, app token" --> history
+  app -- "GET, PUT /api/preferences, app token" --> preferences
+  harness -- "GET /api/users/{userId}/daily-limit" --> preferences
   harness[Zumi harness] -- "PUT, DELETE /api/runs, POST /api/run-tokens" --> auth
   harness -- "MCP at /api/mcp, run token and Run-Id" --> mcp
   subgraph api[Zumi API]

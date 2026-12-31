@@ -397,7 +397,6 @@ pub struct FakeHarness {
     pub url: String,
     threads: Mutex<Vec<(Uuid, Value)>>,
     messages: Vec<Value>,
-    preferences: Mutex<HashMap<Uuid, Value>>,
     pub answer: Mutex<Option<(StatusCode, &'static str)>>,
     requests: Mutex<Vec<Request>>,
 }
@@ -437,10 +436,6 @@ impl FakeHarness {
 
     pub fn requests(&self) -> Vec<Request> {
         self.requests.lock().unwrap().clone()
-    }
-
-    pub fn preferences(&self, user: Uuid) -> Option<Value> {
-        self.preferences.lock().unwrap().get(&user).cloned()
     }
 }
 
@@ -536,47 +531,6 @@ async fn thread_messages(
     }
 }
 
-async fn preferences(State(harness): State<Arc<FakeHarness>>, headers: HeaderMap) -> Response {
-    let user = harness
-        .record("/preferences".into(), None, &headers, None)
-        .unwrap();
-
-    if let Some(answer) = harness.scripted() {
-        return answer;
-    }
-
-    let saved = harness.preferences(user);
-
-    Json(saved.unwrap_or_else(|| json!({ "followUp": "queue" }))).into_response()
-}
-
-async fn set_preferences(
-    State(harness): State<Arc<FakeHarness>>,
-    headers: HeaderMap,
-    Json(preferences): Json<Value>,
-) -> Response {
-    let user = harness
-        .record(
-            "/preferences".into(),
-            None,
-            &headers,
-            Some(preferences.clone()),
-        )
-        .unwrap();
-
-    if let Some(answer) = harness.scripted() {
-        return answer;
-    }
-
-    harness
-        .preferences
-        .lock()
-        .unwrap()
-        .insert(user, preferences.clone());
-
-    Json(preferences).into_response()
-}
-
 impl FakeHarness {
     pub async fn start(threads: Vec<(Uuid, Value)>, messages: Vec<Value>) -> Arc<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -585,7 +539,6 @@ impl FakeHarness {
             url: format!("http://{}", listener.local_addr().unwrap()),
             threads: Mutex::new(threads),
             messages,
-            preferences: Mutex::default(),
             answer: Mutex::default(),
             requests: Mutex::default(),
         });
@@ -593,7 +546,6 @@ impl FakeHarness {
         let router = Router::new()
             .route("/threads", get(thread_list).post(open_thread))
             .route("/threads/{thread_id}/messages", get(thread_messages))
-            .route("/preferences", get(preferences).put(set_preferences))
             .with_state(Arc::clone(&harness));
 
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -647,6 +599,12 @@ fn rerank() -> Rerank {
         api_key: SecretString::default(),
         max_chars: 12,
         timeout: Duration::from_secs(5),
+    }
+}
+
+fn preferences() -> Preferences {
+    Preferences {
+        default_daily_limit: 5.0,
     }
 }
 
