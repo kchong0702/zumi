@@ -8,7 +8,7 @@ from src.infrastructure import PRIVATE
 
 class Shown(NamedTuple):
     reason: str | None
-    """The guardrail's sentence to the user; none when it gave none"""
+    """The approval check's sentence to the user; none when it gave none"""
 
 
 def dump_shown(shown: Shown) -> str:

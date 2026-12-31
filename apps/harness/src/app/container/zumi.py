@@ -18,7 +18,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Command
 from mcp.types import CallToolResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from z0_guardrail import GuardrailSettings
+from z0_guardrail import ApprovalCheckSettings
 
 from src.agents import Agent, described
 from src.agents.learner import LearnerMiddleware
@@ -109,7 +109,7 @@ async def open_zumi(
     deep_research: DeepResearchSettings,
     cancel_wait_s: float,
     check_model: Callable[[], BaseChatModel],
-    guardrail: GuardrailSettings,
+    guardrail: ApprovalCheckSettings,
 ) -> AsyncIterator[CompiledStateGraph]:
     """Builds zumi for one run of user_id with the research agent hand-off, which keeps
     nothing of the user's, the MCP server's tools but web_search, whose answers are

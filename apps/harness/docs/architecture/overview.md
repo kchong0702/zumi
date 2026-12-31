@@ -150,7 +150,7 @@ Zumi asks the user before it changes something for them, unless they clearly ask
 - **The mode** is the user's `approvals` preference: `ask`, `auto`, the default, or `always_approve`.
 - **The checker** is `[approvals] check_model`. In `auto` it judges how risky the action is and how clearly the user asked for it, and a table in the package decides from the two. What it reads, and why it never reads Zumi's own reasoning or an email's text as a request, is in the package's README.
 
-`ApprovalMiddleware` (`src/agents/zumi/approval_middleware.py`) is LangChain's `HumanInTheLoopMiddleware` with `interrupt_mode="per_call"` over every MCP tool not marked `readOnlyHint`. After each model message it asks the guardrail about each such call and keeps the verdicts in the graph's state, so a run taken over or resumed doesn't check again. Then it does what the verdict says:
+`ApprovalMiddleware` (`src/agents/zumi/approval_middleware.py`) is LangChain's `HumanInTheLoopMiddleware` with `interrupt_mode="per_call"` over every MCP tool not marked `readOnlyHint`. After each model message it asks the approval check about each such call and keeps the verdicts in the graph's state, so a run taken over or resumed doesn't check again. Then it does what the verdict says:
 
 | Verdict                          | When                                                                                                     | Then                                                    |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
