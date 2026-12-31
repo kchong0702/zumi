@@ -1434,14 +1434,14 @@ def test_a_message_sent_to_steer_after_the_runs_last_model_call_runs_next_on_its
     assert _human(model, 1) == ["Greet Lovelace", "Also say bye"]
 
 
-def test_a_queue_waits_through_a_pause_that_a_new_message_skips_until_its_resume(
+def test_a_queue_waits_through_a_pause_that_a_new_message_turns_down(
     database: Engine, realm: Realm
 ):
     model = ScriptedChatModel(
         replies=[
             _call("wait_for_registry"),
             _call("ask_before_greeting"),
-            AIMessage("Hello, Ada!"),
+            AIMessage("Three"),
             AIMessage("Two"),
         ]
     )
@@ -1454,25 +1454,18 @@ def test_a_queue_waits_through_a_pause_that_a_new_message_skips_until_its_resume
         asked = _streamed(running)
         waiting = _status(client, realm, RUN_2)
         third = _run(client, realm, "Three", run_id=RUN_3, thread=thread)
-        resumed = [
-            event
-            for _, event in _events(
-                client.post(
-                    "/runs",
-                    headers=realm.headers(),
-                    json=_resume(
-                        thread, RUN_4, asked[-1]["outcome"]["interrupts"][0]["id"]
-                    ),
-                )
-            )
-        ]
         later = _streamed(second)
+        resumed = client.post(
+            "/runs",
+            headers=realm.headers(),
+            json=_resume(thread, RUN_4, asked[-1]["outcome"]["interrupts"][0]["id"]),
+        )
 
     assert asked[-1]["outcome"]["type"] == "interrupt"
     assert waiting == "queued"
-    assert third[-1]["outcome"]["type"] == "interrupt"
-    assert _text(resumed) == "Hello, Ada!"
+    assert _text(third) == "Three"
     assert _text(later) == "Two"
+    assert resumed.status_code == 409
 
 
 def test_a_running_run_cancelled_ends_with_a_cancelled_outcome_and_keeps_its_message(
