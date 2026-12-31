@@ -10,6 +10,7 @@ from src.infrastructure.wiki.index import search
 from src.infrastructure.wiki.names import escaped
 from src.infrastructure.wiki.repo import (
     Access,
+    at_upstream,
     fetch_media,
     last_author,
     open_checkout,
@@ -31,6 +32,7 @@ __all__ = [
     "PagesFailedChecks",
     "Unsaved",
     "WikiFailed",
+    "at_upstream",
     "escaped",
     "fetch_media",
     "last_author",

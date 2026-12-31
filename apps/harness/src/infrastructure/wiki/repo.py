@@ -668,6 +668,21 @@ async def written_pages(checkout: Checkout, settings: WikiSettings) -> frozenset
     )
 
 
+async def at_upstream(checkout: Checkout, settings: WikiSettings) -> Checkout:
+    """checkout starting from its upstream, where a failed save leaves its edits, or
+    as it is when the wiki has no upstream yet"""
+    code, upstream = await _git(
+        settings,
+        checkout.path,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        f"refs/remotes/origin/{settings.branch}",
+        check=False,
+    )
+    return checkout if code else checkout.model_copy(update={"base": upstream.strip()})
+
+
 async def save_checkout(
     checkout: Checkout,
     settings: WikiSettings,

@@ -449,6 +449,56 @@ async def test_a_sothoth_run_editing_a_line_another_run_changed_is_sent_back_to_
     )
 
 
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+async def test_a_run_sent_back_by_a_clash_checks_only_its_own_pages_again(
+    database: Engine, wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
+):
+    wiki = WikiSettings(dir=tmp_path / "runs")
+    await _seed(wiki_api.access, wiki)
+    mars = "# Mars\n\nPods run on Mars [src_000000000000:1].\n"
+    model = ScriptedChatModel(
+        replies=[
+            _call(
+                "edit_file",
+                "call-edit",
+                file_path="/wiki/k8s/pods.md",
+                old_string="A pod runs containers.",
+                new_string="A pod runs containers. (this run)",
+            ),
+            AIMessage("Done."),
+            AIMessage("Done."),
+            AIMessage("Done."),
+        ]
+    )
+
+    async def granted() -> WikiAccess:
+        return wiki_api.access
+
+    async with _open(
+        RunTokenAuth(_zumi_api(), RUN_ID, UUID(USER), registered=True),
+        model,
+        browser,
+        wiki,
+    ) as graph:
+        async with open_checkout(wiki, granted) as other:
+            (other.path / "k8s/pods.md").write_text(
+                PODS.replace("containers.", "containers. (other run)")
+            )
+            (other.path / "k8s/mars.md").write_text(mars)
+            await save_checkout(other, wiki, granted, (), "other run")
+        state = await graph.ainvoke(
+            {"messages": [HumanMessage("Note your run.")]},
+            {"configurable": {"thread_id": "t"}},
+        )
+
+    assert state["repairs"] == 1
+    assert state["messages"][-1].text == "Done."
+    assert (_landed(wiki_api.access, tmp_path) / "k8s/mars.md").read_text() == mars
+
+
 async def test_two_runs_saving_at_the_same_moment_both_land(
     wiki_repo: WikiAccess, tmp_path: Path
 ):
