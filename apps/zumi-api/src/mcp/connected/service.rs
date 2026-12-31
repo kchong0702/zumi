@@ -338,20 +338,6 @@ impl ConnectedTools {
         }
     }
 
-    async fn keep_asked(&self, call: &ToolCall, pending: Pending) -> Result<(), sqlx::Error> {
-        let response = Response::Asked(pending);
-
-        self.calls
-            .delete_older_than(call.user_id, CALLS_KEPT_FOR)
-            .await?;
-
-        if !self.calls.insert(call, Some(&response)).await? {
-            self.calls.update(call, Some(&response), None).await?;
-        }
-
-        Ok(())
-    }
-
     async fn run(
         &self,
         server: &Connected,
