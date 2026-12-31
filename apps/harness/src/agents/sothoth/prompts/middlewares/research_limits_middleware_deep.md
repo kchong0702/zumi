@@ -1,8 +1,8 @@
 ---
 version: "1.0"
-description: "Added to the research agent's system prompt once deep research reached its time or spend limit: stop researching and write the report from what it has"
+description: "Added to the research agent's system prompt once deep research reached its time limit: stop researching and write the report from what it has"
 author: "kchong0702"
-date: "2026-12-17"
+date: "2026-12-31"
 status: "active"
 ---
 

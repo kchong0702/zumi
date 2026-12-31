@@ -1,8 +1,8 @@
 ---
 version: "1.0"
-description: "Added to the research agent's system prompt once quick research reached its time or spend limit: answer now from what it read"
+description: "Added to the research agent's system prompt once quick research reached its time limit: answer now from what it read"
 author: "kchong0702"
-date: "2026-12-17"
+date: "2026-12-31"
 status: "active"
 ---
 

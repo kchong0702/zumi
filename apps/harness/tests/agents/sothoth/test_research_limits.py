@@ -1,5 +1,4 @@
 import time
-from decimal import Decimal
 from itertools import count
 from typing import Any, override
 
@@ -29,7 +28,6 @@ _IDS = count()
 ANSWER = AIMessage("Pods run containers. I couldn't cover who wrote the first one.")
 
 SPEND = SpendSettings(
-    daily_limit=1.0,
     prices={
         "gpt-6-luna": ModelPrice(
             input_per_mtok=1000,
@@ -104,17 +102,15 @@ async def _research(
     quick: QuickResearchSettings | None = None,
     deep: DeepResearchSettings | None = None,
     model: ScriptedChatModel | None = None,
-    spent_before: str = "0",
     **given: object,
 ) -> tuple[dict[str, Any], list[str], list[dict[str, Any]], ScriptedChatModel]:
-    """The state after research on replies, or by model, for a user whose other
-    calls today cost spent_before, the tools that ran, the research_stopped_at_limit
-    events sent and the model"""
+    """The state after research on replies, or by model, the tools that ran, the
+    research_stopped_at_limit events sent and the model"""
     model = model or ScriptedChatModel(replies=replies)
     ran: list[str] = []
     quick = quick or QuickResearchSettings()
     deep = deep or DeepResearchSettings()
-    usage = KeptUsage(SPEND, Decimal(spent_before))
+    usage = KeptUsage(SPEND)
 
     graph = create_agent(
         model,
@@ -206,18 +202,7 @@ async def test_quick_research_past_its_time_calls_no_tool_and_answers():
     assert state["research_limit"] == "time"
     assert events == [{"limit": "time"}]
 
-
-async def test_quick_research_stops_once_todays_spend_and_its_own_reach_the_limit():
-    state, ran, events, model = await _research(
-        [_calls("fetch_source", tokens=100), _calls("fetch_source"), ANSWER],
-        spent_before="0.9",
-    )
-
-    assert ran == []
-    assert _failed(state) == ["fetch_source", "fetch_source"]
     assert "the user's daily limit" in model.requests[1][0].text
-    assert state["research_limit"] == "spend"
-    assert events == [{"limit": "spend"}]
 
 
 async def test_quick_research_stopped_at_its_time_still_writes_notes_and_quizzes():
@@ -263,7 +248,7 @@ async def test_an_answer_whose_call_runs_past_the_time_limit_is_not_flagged():
 
 async def test_quick_research_within_its_limits_has_no_subagent_and_no_flag():
     state, ran, events, model = await _research(
-        [_calls("task", "fetch_source", tokens=500), ANSWER], spent_before="0.4"
+        [_calls("task", "fetch_source", tokens=500), ANSWER]
     )
 
     assert "task" not in model.offered_tools[0]
@@ -300,7 +285,6 @@ async def test_deep_research_at_the_spend_limit_writes_its_report_without_anothe
     state, ran, events, model = await _research(
         [
             _plan("What does a pod run?", "Who wrote it?"),
-            _calls("write_file", tokens=300),
             AIMessage(
                 "",
                 tool_calls=[
@@ -315,20 +299,14 @@ async def test_deep_research_at_the_spend_limit_writes_its_report_without_anothe
                         "id": "mark",
                     },
                 ],
-                usage_metadata={
-                    "input_tokens": 100,
-                    "output_tokens": 0,
-                    "total_tokens": 100,
-                },
             ),
             ANSWER,
         ],
-        deep=DeepResearchSettings(max_rounds=3),
-        spent_before="0.6",
+        deep=DeepResearchSettings(max_rounds=3, max_s=1e-6),
         deep_research=True,
     )
 
-    assert ran == ["write_file"]
+    assert ran == []
     assert _failed(state) == ["task"]
     assert state["plan_marks"] == {"2": {"status": "not_found", "citation": None}}
     assert "the user's daily limit" in model.requests[3][0].text
@@ -338,11 +316,10 @@ async def test_deep_research_at_the_spend_limit_writes_its_report_without_anothe
     assert events == []
 
 
-async def test_deep_research_under_the_spend_limit_goes_on():
+async def test_deep_research_within_its_time_goes_on():
     state, ran, _, model = await _research(
         [_plan("What does a pod run?"), _calls("write_file", tokens=300), ANSWER],
         deep=DeepResearchSettings(max_rounds=2),
-        spent_before="0.6",
         deep_research=True,
     )
 

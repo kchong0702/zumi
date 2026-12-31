@@ -1,8 +1,8 @@
 ---
 version: "1.0"
-description: "Added to a deep research researcher's system prompt once deep research reached its time or spend limit: stop researching and return the findings"
+description: "Added to a deep research researcher's system prompt once deep research reached its time limit: stop researching and return the findings"
 author: "kchong0702"
-date: "2026-12-17"
+date: "2026-12-31"
 status: "active"
 ---
 
