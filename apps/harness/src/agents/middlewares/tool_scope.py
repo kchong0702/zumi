@@ -5,24 +5,29 @@ from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
-from src.clients.errors import RunTokenRefused, RunTokenUnavailable
-from src.clients.zumi_api import RunTokenAuth
-
 
 class ToolScopeMiddleware(AgentMiddleware):
     def __init__(
-        self, scope: str, tools: Collection[str], run_tokens: RunTokenAuth
+        self,
+        scope: str,
+        tools: Collection[str],
+        scopes: Callable[[], Awaitable[Collection[str]]],
+        refused_on: tuple[type[Exception], ...] = (),
     ) -> None:
-        """Lets the agent call tools only while the run's token grants scope"""
+        """Lets the agent call tools only while scopes grants scope, refusing them with
+        the error's text when scopes raises one of refused_on"""
         super().__init__()
         self._scope = scope
-        """The scope the run's token must grant"""
+        """The scope the tools need"""
 
         self._tools = tools
         """The names of the tools that need scope"""
 
-        self._run_tokens = run_tokens
-        """Where the run's token and its scopes come from"""
+        self._scopes = scopes
+        """The scopes granted now"""
+
+        self._refused_on = refused_on
+        """The errors of scopes that refuse the tools"""
 
     @override
     async def awrap_tool_call(
@@ -30,15 +35,15 @@ class ToolScopeMiddleware(AgentMiddleware):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
-        """Calls the tool, or refuses one of tools with the reason as its error when the
-        run's token doesn't grant scope"""
+        """Calls the tool, or refuses one of tools with the reason as its error when
+        scope isn't granted"""
         name = request.tool_call["name"]
         if name not in self._tools:
             return await handler(request)
         try:
-            granted = self._scope in await self._run_tokens.scope()
+            granted = self._scope in await self._scopes()
             reason = f"its token doesn't grant {self._scope}"
-        except (RunTokenRefused, RunTokenUnavailable) as error:
+        except self._refused_on as error:
             granted, reason = False, str(error)
         if granted:
             return await handler(request)
