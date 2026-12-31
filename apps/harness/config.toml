@@ -291,8 +291,6 @@ enabled = false
 classifier_model = "glm-5.3"
 classifier_max_tokens = 2000
 
-
-
 [learner]
 max_topics = 5
 max_listed_topics = 500
