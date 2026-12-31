@@ -132,6 +132,7 @@ class RunService:
             if paused is None or paused.status != ThreadStatus.interrupted:
                 raise RunRefused("The action no longer waits for an answer", None)
             interrupted_by = paused.interrupted_by
+        mode = props.mode if saving is None else Mode.research
         turn = RunAgentInput(
             thread_id=str(thread.id),
             run_id=run.run_id,
@@ -141,7 +142,8 @@ class RunService:
             resume=run.resume or None,
             forwarded_props={
                 **props.model_dump(mode="json", exclude_none=True),
-                **({} if saving is None else {"mode": Mode.research}),
+                "mode": mode,
+                "force_tool": served.forced_tools.get(mode),
                 "deep_research": thread.kind == ThreadKind.research,
                 "subject": thread.subject if thread.kind == ThreadKind.note else None,
                 "answer_to_save": saving,
