@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { AgentEvent, Mode, PlanDecision, RunMessage } from "../api/socket";
+import type { ContentPart } from "../lib/attachments";
 
 export type Part =
   | {

@@ -5,6 +5,7 @@ import {
   cancelResearch,
   connect,
   decidePlan,
+  editQueued,
   followUnanswered,
   sendMessage,
 } from "@/features/chat/state/connection";

@@ -25,7 +25,7 @@ export default function ResearchForm() {
     if (unsendable) return;
     send.mutate(
       {
-        text: question.trim(),
+        content: contentOf(question.trim(), []),
         mode: depth === "deep" ? "deep_research" : "research",
       },
       {

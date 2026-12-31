@@ -41,9 +41,9 @@ export default function ResearchPage() {
               <span className={styles.note}>{t("research.reports")}</span>
             </div>
             <ul className={styles.rows}>
-              {starting.map(({ id, text }) => (
+              {starting.map(({ id, content }) => (
                 <li key={id} className={styles.starting}>
-                  {text}
+                  {textOf(content)}
                   <span role="status">{t("research.starting")}</span>
                 </li>
               ))}

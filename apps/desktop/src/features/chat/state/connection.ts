@@ -80,7 +80,7 @@ export const decidePlan = (
 ) =>
   start({
     threadId,
-    text: "",
+    content: [],
     mode: null,
     answer: { interruptId, decision },
   });
@@ -119,7 +119,7 @@ export function cancelResearch(threadId: string, runId: string) {
       {
         id: runId,
         threadId,
-        text: "",
+        content: [],
         mode: null,
         sentAt: new Date().toISOString(),
         state: { status: "running" },

@@ -23,7 +23,7 @@ const decided = (type: "start" | "discard", state: RunState) => {
     {
       id: "decision",
       threadId: "thread-1",
-      text: "",
+      content: [],
       mode: null,
       answer: { interruptId: "plan-1", decision },
       sentAt: "2026-12-23T09:00:00Z",
