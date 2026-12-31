@@ -753,6 +753,30 @@ class FeatureFlagSettings(BaseModel):
     the code checks"""
 
 
+class CrossrefSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: HttpUrl = HttpUrl("https://api.crossref.org/")
+    """Crossref's REST API, which fetch_source asks whether a paper it reads is
+    retracted"""
+
+    timeout_s: float = Field(default=10, gt=0)
+    """Most seconds one lookup of a DOI may take, from asking to the whole answer read"""
+
+    max_connections: int = Field(default=4, gt=0)
+    """Most lookups that run at once; the rest wait"""
+
+    retraction_types: tuple[str, ...] = (
+        "retraction",
+        "partial_retraction",
+        "withdrawal",
+        "removal",
+    )
+    """The types of update, in a work's updated-by, that make it retracted"""
+
+
 class DeepResearchSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -1114,6 +1138,9 @@ class Settings(BaseSettings):
 
     spend: SpendSettings = Field(default_factory=SpendSettings)
     """What each model costs and how much one user may spend a day"""
+
+    crossref: CrossrefSettings = Field(default_factory=CrossrefSettings)
+    """Where fetch_source looks up whether a paper it reads is retracted"""
 
     experiments: ExperimentSettings = Field(default_factory=ExperimentSettings)
     """How long the research agent's experiments may run and how much of them is
