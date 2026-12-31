@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
@@ -16,8 +16,9 @@ use rmcp::{
         StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
     },
 };
+use secrecy::ExposeSecret;
 use serde_json::json;
-use tokio::time;
+use tokio::{join, time};
 use uuid::Uuid;
 
 use crate::{
@@ -85,6 +86,14 @@ impl ConnectedTools {
         server: &Connected,
         ask: impl Fn(Peer<RoleClient>) -> F,
     ) -> Result<T, Failure> {
+        if server.provider == HINDSIGHT {
+            return time::timeout(
+                self.hindsight.timeout,
+                attempt(server, self.hindsight.api_key.expose_secret(), &ask),
+            )
+            .await?;
+        }
+
         time::timeout(self.limits.timeout, async {
             let token = self
                 .connections
@@ -169,16 +178,42 @@ impl ConnectedTools {
         }
     }
 
+    fn memory(&self, user: Uuid) -> Option<Connected> {
+        Some(Connected {
+            id: HINDSIGHT.to_owned(),
+            url: self.hindsight.url.join(&format!("mcp/{user}/")).ok()?,
+            provider: HINDSIGHT.to_owned(),
+            tools: BTreeMap::new(),
+            reconnect_needed: false,
+        })
+    }
+
+    async fn memory_tools(&self, user: Uuid) -> Vec<Tool> {
+        let Some(server) = self.memory(user) else {
+            return Vec::new();
+        };
+
+        self.server_tools(user, &server)
+            .await
+            .iter()
+            .map(|tool| {
+                let mut tool = tool.clone();
+                tool.name = format!("{HINDSIGHT_TOOL}{}", tool.name).into();
+                tool
+            })
+            .collect()
+    }
+
     pub(crate) async fn tools(&self, user: Uuid) -> Vec<Tool> {
         let servers = match self.marketplace.connected(user).await {
             Ok(servers) => servers,
             Err(error) => {
                 tracing::warn!(%error, "the user's connected items could not be read");
-                return Vec::new();
+                Vec::new()
             }
         };
 
-        join_all(servers.iter().map(|server| async move {
+        let connected = join_all(servers.iter().map(|server| async move {
             let listed = self.server_tools(user, server).await;
 
             server
@@ -199,9 +234,11 @@ impl ConnectedTools {
                     )
                 })
                 .collect::<Vec<_>>()
-        }))
-        .await
-        .concat()
+        }));
+
+        let (connected, memory) = join!(connected, self.memory_tools(user));
+
+        [connected.concat(), memory].concat()
     }
 
     pub(crate) async fn call(

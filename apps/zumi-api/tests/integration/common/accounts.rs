@@ -50,6 +50,10 @@ impl Accounts {
         (access, refresh)
     }
 
+    pub fn allow(&mut self, token: &str) {
+        self.access_tokens.insert(token.to_owned());
+    }
+
     pub fn end_access(&mut self) {
         self.access_tokens.clear();
     }
@@ -286,6 +290,7 @@ impl FakeAccounts {
             .route("/token", post(token))
             .route("/revoke", post(revoke))
             .route("/mcp/{server}", post(mcp))
+            .route("/mcp/{server}/", post(mcp))
             .with_state(Arc::clone(&fake));
 
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

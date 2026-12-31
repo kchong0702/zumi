@@ -14,6 +14,8 @@ x-zumi-api: &zumi-api
     ZUMI_API_HARNESS__URL: ${API_HARNESS_URL:-http://harness:8000}
     ZUMI_API_GITEA__URL: http://gitea:3000
     ZUMI_API_RERANK__URL: ${API_RERANK_URL:-}
+    ZUMI_API_HINDSIGHT__URL: http://hindsight:8888
+    ZUMI_API_HINDSIGHT__API_KEY: ${HINDSIGHT_API_KEY:-dev-hindsight-api-key}
     ZUMI_API_MCP__ALLOWED_HOSTS: '["localhost", "127.0.0.1", "::1", "zumi-api"]'
     ZUMI_API_OBSERVABILITY__OTLP_ENDPOINT: ${OTLP_ENDPOINT:-http://otel-collector:4318}
 

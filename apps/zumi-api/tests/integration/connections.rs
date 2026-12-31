@@ -16,7 +16,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use uuid::Uuid;
 use zumi_api::{RUN_ID, TOOL_CALL_ID, background::Background, db};
 
-use crate::common::{self, Acme, FakeAccounts, FakeKeycloak};
+use crate::common::{self, Acme, FakeAccounts, FakeKeycloak, HINDSIGHT_KEY};
 
 const ME: Uuid = Uuid::from_u128(1);
 const SOMEONE_ELSE: Uuid = Uuid::from_u128(2);
@@ -58,6 +58,7 @@ struct Api {
     db: PgPool,
     google_client: &'static str,
     tools_max_age: Duration,
+    memory: bool,
 }
 
 impl Api {
@@ -74,6 +75,11 @@ impl Api {
 
         config.marketplace.catalog = self.folder.path().join("catalog.yaml");
         config.connections.tools_max_age = self.tools_max_age;
+
+        if self.memory {
+            config.hindsight.url = self.accounts.url.parse().unwrap();
+        }
+
         let google = &mut config.connections.google;
         google.client_id = self.google_client.into();
         google.client_secret = "google-secret".into();
@@ -117,6 +123,7 @@ impl Api {
             db,
             google_client: "google-client",
             tools_max_age: Duration::from_hours(1),
+            memory: false,
         };
 
         let url = &api.accounts.url;

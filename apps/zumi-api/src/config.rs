@@ -3,6 +3,7 @@ mod connections;
 mod database;
 mod gitea;
 mod harness;
+mod hindsight;
 mod marketplace;
 mod mcp;
 mod rerank;
@@ -26,6 +27,7 @@ pub use connections::{Connections, OAuthClient};
 pub use database::Database;
 pub use gitea::GiteaServer;
 pub use harness::HarnessServer;
+pub use hindsight::HindsightServer;
 pub use marketplace::Marketplace;
 pub use mcp::Mcp;
 pub use rerank::{Rerank, RerankApi};
@@ -229,6 +231,11 @@ mod tests {
             "preferences.default_daily_limit",
         ),
         (
+            "a blank hindsight api key",
+            ("ZUMI_API_HINDSIGHT__API_KEY", "\" \""),
+            "must not be empty for key \"hindsight.api_key\"",
+        ),
+        (
             "a default above the most results",
             ("ZUMI_API_SEARCH__DEFAULT_RESULTS", "11"),
             "default_results must be from 1 to max_results",
@@ -238,6 +245,7 @@ mod tests {
     fn set_secrets(jail: &mut Jail) {
         jail.set_env("ZUMI_API_AUTH__CLIENT_SECRET", "secret");
         jail.set_env("ZUMI_API_SIGN_IN__CLIENT_SECRET", "app-secret");
+        jail.set_env("ZUMI_API_HINDSIGHT__API_KEY", "hindsight-key");
 
         jail.set_env(
             "ZUMI_API_SIGN_IN__OFFLINE_TOKEN_ENCRYPTION_KEY",
@@ -296,6 +304,7 @@ mod tests {
                         "ZUMI_API_SEARCH__",
                         "ZUMI_API_SIGN_IN__",
                         "ZUMI_API_CONNECTIONS__",
+                        "ZUMI_API_HINDSIGHT__",
                     ]
                     .iter()
                     .any(|section| line.starts_with(section))
@@ -329,6 +338,10 @@ mod tests {
             assert_eq!(config.connections.google.client_secret.expose_secret(), "");
             assert_eq!(config.search.default_results, 5);
             assert_eq!(config.mcp.allowed_hosts, ["localhost", "127.0.0.1", "::1"]);
+            assert_eq!(
+                config.hindsight.api_key.expose_secret(),
+                "dev-hindsight-api-key"
+            );
 
             Ok(())
         });
