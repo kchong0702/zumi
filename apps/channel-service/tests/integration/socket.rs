@@ -272,6 +272,14 @@ fn decide_plan(decision: &Value, interrupt_id: &Value) -> String {
     .to_string()
 }
 
+fn zumi_file(value: &str) -> Value {
+    json!({ "type": "file", "value": value, "provider": "zumi", "mimeType": "application/pdf" })
+}
+
+fn file_part(kind: &str, source: &Value) -> Value {
+    json!({ "type": kind, "source": source, "metadata": { "filename": "slides.pdf" } })
+}
+
 #[sqlx::test(migrations = false)]
 async fn answers_a_bad_message_with_bad_request(_: PgPoolOptions, options: PgConnectOptions) {
     let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
@@ -287,6 +295,61 @@ async fn answers_a_bad_message_with_bad_request(_: PgPoolOptions, options: PgCon
         (
             "a message with no text",
             user_message(Uuid::new_v4(), "  ").to_string(),
+        ),
+        (
+            "a message with no parts",
+            message_with("content", json!([])),
+        ),
+        (
+            "a message with the old text field",
+            message_with("content", Value::Null),
+        ),
+        (
+            "a message with an unknown part",
+            message_with("content", json!([{ "type": "binary", "data": "aGk=" }])),
+        ),
+        (
+            "a message with a picture from a URL",
+            message_with(
+                "content",
+                json!([file_part(
+                    "image",
+                    &json!({ "type": "url", "value": "https://example.com/cat.png" })
+                )]),
+            ),
+        ),
+        (
+            "a message with a file whose value isn't a SHA-256",
+            message_with(
+                "content",
+                json!([file_part("document", &zumi_file("slides.pdf"))]),
+            ),
+        ),
+        (
+            "a message with audio",
+            message_with(
+                "content",
+                json!([file_part("audio", &zumi_file(&"a".repeat(64)))]),
+            ),
+        ),
+        (
+            "a message with video",
+            message_with(
+                "content",
+                json!([file_part("video", &zumi_file(&"a".repeat(64)))]),
+            ),
+        ),
+        (
+            "an edit with no parts",
+            json!({ "type": "edit", "runId": Uuid::new_v4(), "content": [] }).to_string(),
+        ),
+        (
+            "always allowing without the tool",
+            decide_approval(&json!({ "type": "always_allow" })),
+        ),
+        (
+            "always allowing a tool whose name isn't one",
+            decide_approval(&json!({ "type": "always_allow", "tool": "gmail/send" })),
         ),
         (
             "a message without a threadId",

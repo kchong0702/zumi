@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::domain::{AgentRunId, ApprovalDecision, EventId, Mode, PlanDecision};
+use crate::domain::{AgentRunId, ApprovalDecision, Content, EventId, Mode, PlanDecision};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]

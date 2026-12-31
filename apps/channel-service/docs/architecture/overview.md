@@ -77,17 +77,17 @@ The Zumi API's settings and always-allowed routes take the service's own token i
 
 From the app:
 
-| Message                                                                                              | Does                                                                                                                                                                        |
-| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode","openNote","timezone","interruptId"}` | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
-| `{"type":"decide_plan","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}`                      | Answers the deep research plan that waits on the thread, as a run with `runId` = `id`. See [deciding on a plan](#deciding-on-a-plan)                                        |
-| `{"type":"decide_approval","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}`                  | Answers an action that waits for the user on the thread, as a run with `runId` = `id`. See [answering an action](#answering-an-action)                                      |
-| `{"type":"resume","runId","lastEventId"}`                                                            | Relays the run's events after `lastEventId` again, replacing any relay of that run                                                                                          |
-| `{"type":"cancel","runId"}`                                                                          | Asks the harness to cancel the run; its terminal event then arrives as usual                                                                                                |
-| `{"type":"edit","runId","text"}`                                                                     | Asks the harness to replace the text of the user's run queued behind another                                                                                                |
-| `{"type":"delete","runId"}`                                                                          | Asks the harness to delete the user's queued run, which then ends as cancelled                                                                                              |
-| `{"type":"send_now","runId"}`                                                                        | Asks the harness to run the user's queued run next, cancelling the run it waits behind                                                                                      |
-| `{"type":"auth","token"}`                                                                            | Replaces the socket's token                                                                                                                                                 |
+| Message                                                                                                 | Does                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{"type":"message","id":<uuid>,"content","threadId":<uuid>,"mode","openNote","timezone","interruptId"}` | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's content](#a-messages-content), [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
+| `{"type":"decide_plan","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}`                         | Answers the deep research plan that waits on the thread, as a run with `runId` = `id`. See [deciding on a plan](#deciding-on-a-plan)                                                                                    |
+| `{"type":"decide_approval","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}`                     | Answers an action that waits for the user on the thread, as a run with `runId` = `id`. See [answering an action](#answering-an-action)                                                                                  |
+| `{"type":"resume","runId","lastEventId"}`                                                               | Relays the run's events after `lastEventId` again, replacing any relay of that run                                                                                                                                      |
+| `{"type":"cancel","runId"}`                                                                             | Asks the harness to cancel the run; its terminal event then arrives as usual                                                                                                                                            |
+| `{"type":"edit","runId","content"}`                                                                     | Asks the harness to replace the content of the user's run queued behind another                                                                                                                                         |
+| `{"type":"delete","runId"}`                                                                             | Asks the harness to delete the user's queued run, which then ends as cancelled                                                                                                                                          |
+| `{"type":"send_now","runId"}`                                                                           | Asks the harness to run the user's queued run next, cancelling the run it waits behind                                                                                                                                  |
+| `{"type":"auth","token"}`                                                                               | Replaces the socket's token                                                                                                                                                                                             |
 
 To the app:
 
@@ -106,6 +106,38 @@ A message the harness gets while another run holds its thread waits queued in th
 The service handles a `cancel`, `edit`, `delete` or `send_now` in its own task, so the socket keeps answering pings, and gives the token exchange and the harness call `[harness] cancel_timeout` (10 s).
 
 Every socket of a user gets every event of that user's runs, within one process. The app keeps the highest `eventId` it has per run, drops events at or below it, and sends that id in `resume`. An event with no `eventId` is always applied: the harness's `RUN_STARTED`, `run_queued` and terminal event, which the harness sends without an SSE `id:` because they aren't stored events to resume from, and an event the channel service makes itself, such as the give-up `RUN_ERROR`.
+
+### A message's content
+
+A message's `content`, and an `edit`'s, is a list of AG-UI 1.0 content parts, in camelCase, which the harness gets unchanged as the user message's `content`:
+
+```json
+[
+  { "type": "text", "text": "What's in this picture?" },
+  {
+    "type": "image",
+    "source": {
+      "type": "file",
+      "value": "<sha256>",
+      "provider": "zumi",
+      "mimeType": "image/png"
+    },
+    "metadata": { "filename": "cat.png" }
+  },
+  {
+    "type": "document",
+    "source": {
+      "type": "file",
+      "value": "<sha256>",
+      "provider": "zumi",
+      "mimeType": "application/pdf"
+    },
+    "metadata": { "filename": "paper.pdf" }
+  }
+]
+```
+
+A part is `text`, `image`, `audio`, `video` or `document`. A picture is an `image`; any other file the user uploaded is a `document`. A file's `source` is always a `file` the Zumi API holds: `value` is the lowercase hex SHA-256 its `POST /api/uploads` answered, `provider` is `zumi`, and `metadata.filename` is the file's name. The service answers `bad_request` to an empty list, a text part with no text, an unknown part type, a source other than `file`, a `value` that isn't a SHA-256, a `provider` other than `zumi`, and for now to an `audio` or `video` part.
 
 ### A message's thread and mode
 
