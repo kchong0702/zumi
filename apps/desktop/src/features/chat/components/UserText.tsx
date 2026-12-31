@@ -1,8 +1,8 @@
-import { FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/shared/lib/cn";
 import { filesOf, textOf, type ContentPart } from "../lib/attachments";
 import styles from "./AttachedFiles.module.css";
+import SentFile from "./SentFile";
 
 export default function UserText({ content }: { content: ContentPart[] }) {
   const { t } = useTranslation();
@@ -16,11 +16,8 @@ export default function UserText({ content }: { content: ContentPart[] }) {
           className={cn(styles.files, text && styles.sent)}
           aria-label={t("chat.attachments.label")}
         >
-          {attachments.map(({ name }, index) => (
-            <li key={index} className={styles.file}>
-              <FileText size={14} />
-              <span className={styles.name}>{name}</span>
-            </li>
+          {files.map((part, index) => (
+            <SentFile key={index} part={part} />
           ))}
         </ul>
       )}

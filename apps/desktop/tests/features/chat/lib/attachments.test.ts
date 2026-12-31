@@ -8,15 +8,19 @@ import {
   withFileNames,
 } from "@/features/chat/lib/attachments";
 
-const slides = { name: "slides (1).pdf", sha256: "a".repeat(64) };
-const notes = { name: "notes.md", sha256: "b".repeat(64) };
+const SHA256 = "a".repeat(64);
 
-test.each([
-  { text: "Sum this up", attachments: [slides, notes] },
-  { text: "", attachments: [slides] },
-  { text: "First line\n\nSecond line", attachments: [notes] },
-  { text: "No files", attachments: [] },
-])("a message gives back its text and files: %o", (message) => {
+test("a picture is an image part and any other file a document part", () => {
+  expect(filePart("cat.png", SHA256, "image/png")).toEqual({
+    type: "image",
+    source: {
+      type: "file",
+      value: SHA256,
+      provider: "zumi",
+      mimeType: "image/png",
+    },
+    metadata: { filename: "cat.png" },
+  });
   expect(
     [
       "application/pdf",
@@ -39,6 +43,14 @@ test("a message's text comes first and its files follow", () => {
   ]);
   expect(textOf(content)).toBe("What is this?");
   expect(filesOf(content)).toEqual([cat, slides]);
+});
+
+test("a message with only files has no text part", () => {
+  const slides = filePart("a](b)[c]\n.pdf", SHA256, "application/pdf");
+
+  expect(contentOf("", [slides])).toEqual([slides]);
+  expect(textOf([slides])).toBe("");
+  expect(slides.metadata.filename).toBe("a](b)[c]\n.pdf");
 });
 
 test("a message from history written as text is one text part", () => {

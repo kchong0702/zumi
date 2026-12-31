@@ -1,14 +1,30 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { HttpError } from "@/shared/api/http";
 import { MAX_FILE_BYTES, MAX_FILES, uploadFile } from "../api/uploads";
 import { filePart, type FilePart } from "../lib/attachments";
+import { readyPicture } from "../lib/readyPicture";
 
 export type AttachedFile = {
   id: string;
   name: string;
-  sha256?: string;
+  part?: FilePart;
   problem?: "too_many" | "file_too_large" | "unsupported_file" | "failed";
 };
+
+async function send(file: File): Promise<Partial<AttachedFile>> {
+  let ready: Blob = file;
+  if (file.type.startsWith("image/") && file.type !== "image/svg+xml") {
+    try {
+      ready = await readyPicture(file);
+    } catch {
+      return { problem: "unsupported_file" };
+    }
+  }
+  if (ready.size > MAX_FILE_BYTES) return { problem: "file_too_large" };
+  const { sha256, mediaType } = await uploadFile(ready);
+  return { part: filePart(file.name, sha256, mediaType) };
+}
 
 function problemOf(error: unknown): AttachedFile["problem"] {
   const code = error instanceof HttpError ? error.code : undefined;
@@ -18,12 +34,17 @@ function problemOf(error: unknown): AttachedFile["problem"] {
 }
 
 export function useAttachments() {
+  const queryClient = useQueryClient();
   const [files, setFiles] = useState<AttachedFile[]>([]);
 
   const upload = async (id: string, file: File) => {
-    const outcome = await uploadFile(file).catch((error: unknown) => ({
-      problem: problemOf(error),
-    }));
+    const outcome: Partial<AttachedFile> = await send(file).catch(
+      (error: unknown) => ({ problem: problemOf(error) }),
+    );
+    if (outcome.part)
+      void queryClient.invalidateQueries({
+        queryKey: ["upload", outcome.part.source.value],
+      });
     setFiles((files) =>
       files.map((file) => (file.id === id ? { ...file, ...outcome } : file)),
     );
@@ -34,8 +55,6 @@ export function useAttachments() {
       const id = crypto.randomUUID();
       if (files.length + index >= MAX_FILES)
         return { id, name: file.name, problem: "too_many" as const };
-      if (file.size > MAX_FILE_BYTES)
-        return { id, name, problem: "file_too_large" as const };
       void upload(id, file);
       return { id, name: file.name };
     });
@@ -44,9 +63,7 @@ export function useAttachments() {
 
   return {
     files,
-    attachments: files.flatMap(({ name, sha256 }) =>
-      sha256 ? [{ name, sha256 }] : [],
-    ),
+    attachments: files.flatMap(({ part }) => (part ? [part] : [])),
     attach,
     remove: (id: string) =>
       setFiles((files) => files.filter((file) => file.id !== id)),
