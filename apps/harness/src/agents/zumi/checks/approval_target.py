@@ -2,7 +2,8 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from mcp.types import CallToolResult, TextContent
+from fastmcp.client.client import CallToolResult
+from mcp.types import TextContent
 from pydantic import JsonValue
 from z0_guardrail import untrusted
 
@@ -27,8 +28,8 @@ async def _data(
 ) -> dict[str, Any]:
     """What the account's tool answered, as the provider's own fields"""
     result = await read(tool, args)
-    data = (result.structuredContent or {}).get("data")
-    if result.isError:
+    data = (result.structured_content or {}).get("data")
+    if result.is_error:
         raise UnreadableTarget(untrusted(tool, _text(result), PRIVATE))
     if not isinstance(data, dict):
         raise UnreadableTarget("The account gave no details")
