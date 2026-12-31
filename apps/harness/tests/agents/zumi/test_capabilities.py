@@ -12,12 +12,12 @@ from sqlalchemy import Engine, text
 from src.clients.mcp import MARKETPLACE_ITEM
 from src.core.config import BrowserServer
 from src.features.runs.usage import SPEND_REACHED
-from tests.agents.zumi import test_approvals, test_async_tasks, test_zumi
+from tests.agents.zumi import test_approvals, test_zumi
 from tests.agents.zumi.test_approvals import _answer, _cards, _streamed
-from tests.agents.zumi.test_async_tasks import (
-    RESEARCH_MAY_ANSWER,
+from tests.agents.zumi.test_deep_research_tasks import (
     WRITE_PLAN,
-    _HeldChatModel,
+    _approve,
+    _in_process,
     _settled,
 )
 from tests.agents.zumi.test_installed_skills import SKILL, SkillServer, _SkillsList
@@ -47,7 +47,6 @@ pytestmark = [
 api = test_zumi.api
 browser = test_zumi.browser
 mcp = test_zumi.mcp
-held = test_async_tasks.held
 
 CALENDAR_TOOLS = {"google_calendar_list_events", "google_calendar_notes_find"}
 
@@ -228,7 +227,7 @@ def test_the_research_agent_goes_without_an_items_tools_while_it_is_off(
     assert research.offered_tools[0] & {"hindsight_recall"} == offered
 
 
-def test_with_research_off_zumi_has_no_research_tools_and_its_prompt_claims_none(
+def test_with_research_off_zumi_has_no_research_agent_and_its_prompt_claims_none(
     database: Engine, realm: Realm, browser: BrowserServer, mcp: McpServer
 ):
     zumi = ScriptedChatModel(replies=[AIMessage("Hello.")])
@@ -238,11 +237,7 @@ def test_with_research_off_zumi_has_no_research_tools_and_its_prompt_claims_none
 
     [offered] = zumi.offered_tools
     assert _text(events) == "Hello."
-    assert offered & {"ask_research_agent", *TASK_TOOLS} == {
-        "check_async_task",
-        "cancel_async_task",
-        "list_async_tasks",
-    }
+    assert offered & {"ask_research_agent", *TASK_TOOLS} == TASK_TOOLS
     assert "list_events" in offered
     assert "Research is switched off" in _system(zumi, 0)
     for tool in ("ask_research_agent", "start_async_task", "update_async_task"):
@@ -321,19 +316,21 @@ def test_an_answer_is_not_saved_to_the_wiki_with_research_off(
 
 
 def test_a_running_task_goes_on_with_research_off_but_its_plan_does_not_start(
-    database: Engine, realm: Realm, browser: BrowserServer
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    mcp: McpServer,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
-    research = _HeldChatModel(replies=[WRITE_PLAN])
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
 
     with _app(zumi, research, browser) as client:
+        _in_process(client, monkeypatch)
         _run(client, realm, "Who wrote the first program?", mode="deep_research")
-        RESEARCH_MAY_ANSWER.set()
         _settled(client, 3)
         planned = zumi.requests[0][-1]
-        started = test_async_tasks._answer(
-            client, realm, database, {"type": "approve"}, capabilitiesOff=["research"]
-        )
+        started = _approve(client, realm, database, capabilitiesOff=["research"])
 
     assert isinstance(planned, HumanMessage)
     assert "<status>waiting</status>" in planned.text

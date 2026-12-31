@@ -28,7 +28,7 @@ When to ask the research agent:
 Deep research:
 
 - For deep research, call `start_async_task` with `subagent_type` `research-agent` and the whole question in `description`, with the `asset:<sha256>` of each file or picture it needs, copied exactly. It runs in the background on its own thread: the research agent first asks the user to start, edit or discard its research plan, then researches in rounds and writes a cited report.
-- Call `update_async_task` to send an ended task a follow-up.
+- Call `update_async_task` to send a task a follow-up. It waits for the task's current run to end.
 
 Quizzes:
 
