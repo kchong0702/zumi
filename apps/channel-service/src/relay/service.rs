@@ -22,7 +22,10 @@ use crate::{
         zumi_api::ZumiApi,
     },
     config,
-    domain::{AgentRun, AgentRunId, AgentRunSource, AgentRunStatus, EventId, Input, RunAction},
+    domain::{
+        AgentRun, AgentRunId, AgentRunSource, AgentRunStatus, ApprovalDecision, EventId, Input,
+        RunAction,
+    },
     relay::{Begin, Error},
     socket::{ErrorCode, ServerMessage, StreamState},
     users::Users,
@@ -138,8 +141,14 @@ impl Relays {
 
         Ok(match &relay.unsent {
             Some((thread_id, input)) => {
+                let settings = self
+                    .zumi_api
+                    .settings(relay.run.user_id)
+                    .await
+                    .map_err(Error::Settings)?;
+
                 self.harness
-                    .post_run(&token, &relay.run, *thread_id, input)
+                    .post_run(&token, &relay.run, *thread_id, input, &settings)
                     .await?
             }
             None => self.harness.events(&token, &relay.run, relay.last).await?,
@@ -184,7 +193,7 @@ impl Relays {
             Some(Ok(events)) => events,
         };
 
-        if relay.unsent.take().is_some() {
+        if let Some((_, input)) = relay.unsent.take() {
             relay.run.lease(self.owner);
 
             if let Err(error) = self.runs.insert(&relay.run).await {

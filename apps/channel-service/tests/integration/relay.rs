@@ -327,7 +327,7 @@ async fn resumes_a_waiting_plan_with_the_users_decision_and_relays_what_follows(
                 "state": {},
                 "tools": [],
                 "context": [],
-                "forwardedProps": {},
+                "forwardedProps": settings(),
             }))
         );
 

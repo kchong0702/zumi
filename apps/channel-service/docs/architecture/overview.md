@@ -11,8 +11,9 @@ flowchart LR
     relays --> users
   end
   socket -- "JWKS, cached" --> keycloak[Keycloak realm zumi]
-  relays -- "token exchange, aud zumi-harness" --> keycloak
-  relays -- "RunAgentInput, SSE events" --> harness[Zumi harness]
+  relays -- "token exchange, aud zumi-harness; client credentials as zumi-channel" --> keycloak
+  relays -- "RunAgentInput with the user's settings, SSE events" --> harness[Zumi harness]
+  relays -- "GET /api/users/{userId}/settings, PUT /api/users/{userId}/always-allowed/{tool}, client-credentials token" --> api[Zumi API]
   relays --> runs[(channel schema: agent_runs)]
 ```
 
@@ -61,6 +62,8 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 `keycloak-auth` checks every app token locally: the RS256 signature against the realm's keys, discovered at `[auth] url`, the issuer `<public_url>/realms/<realm>`, that `aud` names `zumi-channel` (`[auth] client_id`), `exp` and `nbf`, that `typ` is `Bearer`, so an ID token is refused, and that `sub` is a UUID, the user's Keycloak id. It keeps the keys and fetches them again when a token names a key ID it doesn't know. It allows 60 s of clock skew, the library's default. The skew applies only to this check: an open socket still closes at its token's `exp`, which `User::expires_at` carries.
 
 Before each call to the harness, the relay exchanges the user's app token with `Keycloak::exchange`. It authenticates as `zumi-channel` with `[auth] client_secret` in the form body and sends `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the app token as `subject_token`, `subject_token_type=urn:ietf:params:oauth:token-type:access_token` and `audience=zumi-harness` (`[harness] audience`). The exchanged token expires with the app token, so the service exchanges again for every connect, reconnect and cancel, with the freshest app token among the user's open sockets.
+
+The Zumi API's settings and always-allowed routes take the service's own token instead, since they are about a user but not called as one. Before each call the client asks Keycloak's token endpoint for one with `grant_type=client_credentials`, as `zumi-channel` with `[auth] client_secret` in the form body. The realm gives `zumi-channel` the `zumi-api-audience` scope, so the token's `aud` names `zumi-api`, and the Zumi API lets only the `zumi-channel` service account call those routes. The token request and the call each get `[zumi_api] timeout` (5 s).
 
 ## The socket
 
@@ -150,6 +153,7 @@ sequenceDiagram
   participant C as channel service
   participant K as Keycloak
   participant H as harness
+  participant Z as Zumi API
   A->>C: message {id, content, threadId, mode}
   C->>K: exchange the app token (audience zumi-harness)
   C->>K: client credentials as zumi-channel, unless its token is kept
