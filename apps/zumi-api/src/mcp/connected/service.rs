@@ -9,8 +9,8 @@ use rmcp::{
     ClientLifecycleMode, ClientServiceExt, Peer, RoleClient,
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ClientCapabilities, ClientConfig,
-        ContentBlock, ElicitationCapability, FormElicitationCapability, Implementation, JsonObject,
-        MetaObject, ProtocolVersion, Tool, ToolAnnotations,
+        ContentBlock, ElicitationCapability, FormElicitationCapability, Implementation,
+        InputRequiredResult, JsonObject, MetaObject, ProtocolVersion, Tool, ToolAnnotations,
     },
     service::{ClientInitializeError, ServiceError},
     transport::{
