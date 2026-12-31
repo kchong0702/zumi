@@ -38,9 +38,14 @@ from src.core.config import SpendSettings
 from src.core.exceptions import Conflict, InvalidInput, NotFound
 from src.core.runners.runner import Runner
 from src.features.approvals.service import ApprovalService
-from src.features.runs.constants import SCHEDULE
+from src.features.runs.constants import RESEARCH, SCHEDULE
 from src.features.runs.enums import Delivery
-from src.features.runs.errors import DailyLimitReached, InvalidAnswer, RunRefused
+from src.features.runs.errors import (
+    DailyLimitReached,
+    InvalidAnswer,
+    ResearchOff,
+    RunRefused,
+)
 from src.features.runs.repository import delete_run_message, update_queued_message
 from src.features.runs.schemas import (
     Allow,
@@ -263,6 +268,11 @@ class RunService:
             raise DailyLimitReached(refusal)
 
         mode = props.mode if saving is None else Mode.research
+        if RESEARCH in preferences.capabilities_off and (
+            thread.kind in (ThreadKind.note, ThreadKind.research)
+            or (thread.kind == ThreadKind.general and mode != Mode.normal)
+        ):
+            raise ResearchOff
         scheduled = props.source == SCHEDULE
         turn = RunAgentInput(
             thread_id=str(thread.id),
