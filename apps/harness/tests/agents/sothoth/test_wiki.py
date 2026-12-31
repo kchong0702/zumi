@@ -1522,7 +1522,11 @@ def test_a_typed_save_in_research_mode_saves_zumis_last_answer(
     answer = "A pod runs one or more containers."
     task = f"Save this as a note in the user's wiki: {answer}"
     zumi = ScriptedChatModel(
-        replies=[AIMessage(answer), test_zumi._call("ask_research_agent", task=task)]
+        replies=[
+            AIMessage(answer),
+            test_zumi._call("ask_research_agent", task=task),
+            AIMessage("Saved it in your wiki."),
+        ]
     )
     model = ScriptedChatModel(replies=_note_replies(answer)[1:])
 
