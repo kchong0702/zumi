@@ -560,16 +560,16 @@ def test_zumi_and_the_research_agent_both_see_a_picture_the_user_attached(
         ]
     )
     research = ScriptedChatModel(replies=[AIMessage("A Bengal.")])
+    sent = [
+        {"type": "text", "text": "Which breed?"},
+        _upload("image", sha256, "image/png", "cat.png"),
+    ]
 
     with _app(zumi, research, browser) as client:
-        events = _run(
-            client,
-            realm,
-            [
-                {"type": "text", "text": "Which breed?"},
-                _upload("image", sha256, "image/png", "cat.png"),
-            ],
-        )
+        events = _run(client, realm, sent)
+        transcript = client.get(
+            f"/threads/{_thread(client, realm)}/messages", headers=realm.headers()
+        ).json()
 
     assert events[-1]["type"] == "RUN_FINISHED"
     shown = {
@@ -585,8 +585,9 @@ def test_zumi_and_the_research_agent_both_see_a_picture_the_user_attached(
         f"Which breed?\n\nThe user attached the picture cat.png as asset:{sha256}."
     )
     assert _rows(database, "SELECT content FROM messages WHERE role = 'user'") == [
-        {"content": "Which breed?"}
+        {"content": sent}
     ]
+    assert [message["content"] for message in transcript] == [sent, "A Bengal."]
 
 
 def test_a_file_the_user_attached_without_text_reaches_zumi_as_a_line_naming_it(
