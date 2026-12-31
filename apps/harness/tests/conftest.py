@@ -539,7 +539,7 @@ def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
                 "leases.dead_after": "5s",
                 "leases.sweep_interval": "1s",
                 "streams.poll_interval": "1s",
-                "ended_runs.retry_after": "1s",
+                "worker.ack_deadline": "1s",
             }
         ),
     )

@@ -172,10 +172,9 @@ def graph_handler(
     registry: RunRegistry | None,
     spend: SpendSettings,
 ) -> GraphHandler:
-    """The handler that runs the served agent's runs, puts a run back in the queue
-    after a brief database error and hands each end to the runner"""
+    """The handler that runs the served agent's runs and puts a run back in the queue
+    after a brief database error"""
     return GraphHandler(
         partial(_run, served, runner, sessions, registry, spend),
-        on_end=runner.handle_end,
         retry_on=BRIEF_DATABASE_ERRORS,
     )
