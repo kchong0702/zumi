@@ -8,3 +8,13 @@ export function shortTime(at: string | number) {
     minute: "2-digit",
   });
 }
+
+export function timeAgo(seconds: number) {
+  const format = new Intl.RelativeTimeFormat([], { numeric: "auto" });
+  if (seconds < 60) return format.format(0, "second");
+  if (seconds < 3_600)
+    return format.format(-Math.floor(seconds / 60), "minute");
+  if (seconds < 86_400)
+    return format.format(-Math.floor(seconds / 3_600), "hour");
+  return format.format(-Math.floor(seconds / 86_400), "day");
+}

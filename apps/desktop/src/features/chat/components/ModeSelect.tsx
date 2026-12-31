@@ -5,7 +5,7 @@ import type { Mode } from "../api/socket";
 import { useChatStore } from "../state/chatStore";
 import styles from "./ModeSelect.module.css";
 
-const MODES: Mode[] = ["normal", "research"];
+const MODES: Mode[] = ["normal", "research", "deep_research"];
 
 export default function ModeSelect({ side }: { side: "top" | "bottom" }) {
   const { t } = useTranslation();

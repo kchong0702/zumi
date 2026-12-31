@@ -1,0 +1,47 @@
+.plan {
+  margin: 10px 0 0 40px;
+}
+
+.steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--t2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.edit {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.change {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  outline: 0;
+  background: var(--bg);
+  color: var(--t1);
+  font-size: 13px;
+}
+
+.change::placeholder {
+  color: var(--t3);
+}
+
+.change:focus-visible {
+  border-color: var(--acc);
+}
+
+.actions {
+  margin-top: 8px;
+  display: flex;
+  gap: 14px;
+}

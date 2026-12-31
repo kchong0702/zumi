@@ -30,21 +30,36 @@
     "features_other": "{{count}} features",
     "categories": {
       "all": "All",
-      "core": "Core"
+      "core": "Core",
+      "knowledge": "Knowledge & Research"
     }
   },
   "capabilities": {
     "chat": {
       "name": "Chat",
-      "description": "One ongoing chat with Zumi. Pick Normal or Research for each message.",
+      "description": "One ongoing chat with Zumi. Pick Normal, Research or Deep research for each message.",
       "features": [
         {
           "name": "General chat",
           "what": "Remembers you across chats"
         },
         {
-          "name": "Research mode",
-          "what": "Research in the same chat"
+          "name": "Research modes",
+          "what": "Research or Deep research in the same chat"
+        }
+      ]
+    },
+    "research": {
+      "name": "Research",
+      "description": "Answers from your notes first, then the web, with sources.",
+      "features": [
+        {
+          "name": "Quick research",
+          "what": "Notes first, then the web"
+        },
+        {
+          "name": "Deep research",
+          "what": "Plans first, reports back in chat"
         }
       ]
     }
@@ -165,5 +180,57 @@
       "task": "Looking into one part",
       "other": "Working on it"
     }
+  },
+  "research": {
+    "title": "What do you want to find out?",
+    "question": "Research question",
+    "placeholder": "Ask a question or name a topic...",
+    "depth": "Depth",
+    "depths": {
+      "quick": {
+        "name": "Quick",
+        "hint": "Opens in chat. Your notes first, then the web.",
+        "submit": "Ask in chat"
+      },
+      "deep": {
+        "name": "Deep",
+        "hint": "Makes a plan first. Nothing starts until you say so.",
+        "submit": "Plan it"
+      }
+    },
+    "startFailed": "“{{question}}” couldn't be started. Try again.",
+    "loadFailed": "Your research couldn't be loaded.",
+    "stopped": "Something went wrong with your research, so it stopped. Ask again if you still need it.",
+    "inProgress": "In progress",
+    "reports": "Reports arrive in chat",
+    "starting": "Getting started…",
+    "planning": "Making a plan…",
+    "planReady": "Plan ready",
+    "changing": "Changing the plan…",
+    "gettingReady": "Getting ready…",
+    "round": "Round {{round}} of {{maxRounds}}",
+    "stopping": "Stopping…",
+    "steps_one": "{{count}} step",
+    "steps_other": "{{count}} steps",
+    "asked": "asked {{when}}",
+    "viewPlan": "View plan",
+    "hidePlan": "Hide plan",
+    "viewSteps": "Steps",
+    "hideSteps": "Hide steps",
+    "stepStatus": {
+      "open": "To do",
+      "answered": "Done",
+      "not_found": "No answer found"
+    },
+    "start": "Start",
+    "edit": "Edit plan",
+    "cancelEdit": "Cancel edit",
+    "change": "What should change?",
+    "changePlaceholder": "What should change? e.g. also cover backups",
+    "update": "Update",
+    "discard": "Discard",
+    "stopQuestion": "Stop this research? You won't get a report.",
+    "stop": "Stop research",
+    "keepGoing": "Keep going"
   }
 }
