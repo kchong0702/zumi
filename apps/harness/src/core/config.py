@@ -7,6 +7,7 @@ from typing import Literal, override
 
 from dotenv import load_dotenv
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -224,16 +225,23 @@ class AgentSettings(BaseModel):
         return path if path.is_absolute() else _ROOT_PATH / path
 
 
-class ModelGatewaySettings(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
+class ModelGatewaySettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_ignore_empty=True,
+        extra="ignore",
+        frozen=True,
+        use_attribute_docstrings=True,
     )
 
-    url: HttpUrl | None = None
+    url: HttpUrl | None = Field(
+        default=None, validation_alias=AliasChoices("AIGW_BASE_URL", "url")
+    )
     """OpenAI-compatible gateway the glm family and later our own router, such as a
     LiteLLM proxy, serve"""
 
-    key: SecretStr | None = None
+    key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("AIGW_API_KEY", "key")
+    )
     """Key for the model gateway"""
 
 
