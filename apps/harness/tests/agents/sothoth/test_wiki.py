@@ -37,7 +37,7 @@ from src.clients.errors import WikiAccessUnavailable
 from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
 from src.core.config import (
     BrowserServer,
-    CompletionGateSettings,
+    CitationSettings,
     WikiSettings,
     get_settings,
 )
@@ -907,7 +907,7 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
             checkout.path,
             _reader(sessions, run_id, checkout.path),
             lambda: save_checkout(checkout, wiki, access, [no_todo], "edits"),
-            CompletionGateSettings(),
+            CitationSettings(),
             checkout=checkout,
         ).ainvoke(
             {"messages": [HumanMessage("What is A?")]},
@@ -970,7 +970,7 @@ async def test_a_page_that_keeps_failing_a_check_keeps_the_answer_saying_the_not
             checkout.path,
             _reader(sessions, run_id, checkout.path),
             lambda: save_checkout(checkout, wiki, access, [never], "edits"),
-            CompletionGateSettings(max_repairs=1),
+            CitationSettings(max_repairs=1),
             checkout=checkout,
         ).ainvoke(
             {"messages": [HumanMessage("What is A?")]},
@@ -1015,7 +1015,7 @@ async def test_a_page_whose_name_isnt_utf8_failing_a_check_sends_sothoth_back(
         tmp_path,
         _reader(sessions, run_id, tmp_path),
         save,
-        CompletionGateSettings(max_repairs=1),
+        CitationSettings(max_repairs=1),
     ).ainvoke(
         {"messages": [HumanMessage("What is A?")]},
         {"configurable": {"thread_id": "t"}},
