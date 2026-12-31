@@ -565,13 +565,6 @@ class WikiSettings(BaseModel):
     """Most characters of the pages a research call wrote that its notes show; each page
     past it shows as None"""
 
-    merge_model: str = "gpt-6-luna"
-    """The model that redoes a run's edit on a page another edit changed on the same
-    lines; one [models] offers"""
-
-    merge_reasoning_effort: ReasoningEffort = "low"
-    """How hard the merge model reasons before answering; glm ignores it"""
-
     writer_model: str = "gpt-6-luna"
     """The model that writes each section of a note; one [models] offers"""
 

@@ -9,6 +9,17 @@ class WikiFailed(Exception):
         super().__init__(reason)
 
 
+class EditsClashed(WikiFailed):
+    def __init__(self, pages: Sequence[str]) -> None:
+        """Says which pages the run and another edit changed on the same lines"""
+        super().__init__(
+            "These pages changed in the wiki on the same lines while the run edited "
+            f"them: {', '.join(map(escaped, pages))}"
+        )
+        self.pages = pages
+        """The pages that clashed, by their paths from the wiki's root"""
+
+
 class PagesFailedChecks(Exception):
     def __init__(self, failures: Mapping[str, Sequence[str]]) -> None:
         """Says which checks each failing page failed, escaping the bytes of a page's

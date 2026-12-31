@@ -18,7 +18,6 @@ from src.infrastructure.wiki import (
 from src.infrastructure.wiki.checks import links_work
 from tests.infrastructure.wiki.test_repo import (
     _access,
-    _no_redo,
     _remote,
     _settings,
     _show,
@@ -193,18 +192,14 @@ async def test_a_save_refuses_a_page_only_for_the_broken_links_the_run_adds(
     fetched = "# Kamal\n\nLike [[someday]], which isn't written yet.\n"
     async with open_checkout(settings, _access(remote)) as checkout:
         (checkout.path / "kamal.md").write_text(fetched)
-        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "seed")
+        await save_checkout(checkout, settings, _access(remote), (), "seed")
 
     async with open_checkout(settings, _access(remote)) as checkout:
         (checkout.path / "kamal.md").write_text(f"{fetched}\nSee [[argocd]].\n")
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(
-                checkout, settings, _access(remote), _no_redo, CHECKS, "edits"
-            )
+            await save_checkout(checkout, settings, _access(remote), CHECKS, "edits")
         (checkout.path / "argocd.md").write_text("# ArgoCD\n")
-        await save_checkout(
-            checkout, settings, _access(remote), _no_redo, CHECKS, "edits"
-        )
+        await save_checkout(checkout, settings, _access(remote), CHECKS, "edits")
 
     assert str(failed.value).startswith(
         "kamal.md: it links to pages that don't exist: [[argocd]]."
@@ -221,9 +216,7 @@ async def test_a_source_snapshot_is_saved_whatever_links_its_text_holds(
     async with open_checkout(settings, _access(remote)) as checkout:
         (checkout.path / "sources").mkdir()
         (checkout.path / "sources" / "src_000000000000.md").write_text(snapshot)
-        await save_checkout(
-            checkout, settings, _access(remote), _no_redo, CHECKS, "read"
-        )
+        await save_checkout(checkout, settings, _access(remote), CHECKS, "read")
 
     assert _show(remote, "show", "main:sources/src_000000000000.md") == snapshot
 
@@ -241,20 +234,16 @@ async def test_a_run_may_delete_or_move_a_page_only_once_no_link_to_it_breaks(
         }.items():
             (checkout.path / page).parent.mkdir(exist_ok=True)
             (checkout.path / page).write_text(text)
-        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "seed")
+        await save_checkout(checkout, settings, _access(remote), (), "seed")
 
     async with open_checkout(settings, _access(remote)) as checkout:
         (checkout.path / "argocd.md").unlink()
         (checkout.path / "apps").mkdir()
         (checkout.path / "k8s/pods.md").rename(checkout.path / "apps/pods.md")
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(
-                checkout, settings, _access(remote), _no_redo, CHECKS, "move"
-            )
+            await save_checkout(checkout, settings, _access(remote), CHECKS, "move")
         (checkout.path / "kamal.md").write_text("Like ArgoCD, on [[apps/pods]].\n")
-        await save_checkout(
-            checkout, settings, _access(remote), _no_redo, CHECKS, "move"
-        )
+        await save_checkout(checkout, settings, _access(remote), CHECKS, "move")
 
     assert str(failed.value) == (
         "kamal.md: it links to pages the run deletes or moves: [[argocd]], "
@@ -273,14 +262,12 @@ async def test_a_moved_page_keeps_the_links_it_had(tmp_path: Path):
     async with open_checkout(settings, _access(remote)) as checkout:
         (checkout.path / "old").mkdir()
         (checkout.path / "old/kamal.md").write_text("# Kamal\n\nLike [[someday]].\n")
-        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "seed")
+        await save_checkout(checkout, settings, _access(remote), (), "seed")
 
     async with open_checkout(settings, _access(remote)) as checkout:
         (checkout.path / "new").mkdir()
         (checkout.path / "old/kamal.md").rename(checkout.path / "new/kamal.md")
-        await save_checkout(
-            checkout, settings, _access(remote), _no_redo, CHECKS, "move"
-        )
+        await save_checkout(checkout, settings, _access(remote), CHECKS, "move")
 
     assert _show(remote, "ls-tree", "-r", "--name-only", "main").split() == [
         ".gitattributes",
@@ -297,7 +284,7 @@ async def test_a_save_that_deletes_a_page_walks_the_wiki_once_off_the_event_loop
         for page in range(50):
             (checkout.path / f"page{page}.md").write_text(f"See [[page{page + 1}]].\n")
         (checkout.path / "page50.md").write_text("# Last\n")
-        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "seed")
+        await save_checkout(checkout, settings, _access(remote), (), "seed")
     walks: list[str | os.PathLike[str]] = []
     walk = os.walk
 
@@ -328,7 +315,6 @@ async def test_a_save_that_deletes_a_page_walks_the_wiki_once_off_the_event_loop
                 checkout,
                 settings,
                 _access(remote),
-                _no_redo,
                 [*CHECKS, partial(asyncio.to_thread, waits_for_the_ticker)],
                 "delete",
             )
@@ -367,13 +353,11 @@ async def test_a_save_that_deletes_a_page_skips_a_submodule_named_like_a_page(
             cwd=checkout.path,
             check=True,
         )
-        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "seed")
+        await save_checkout(checkout, settings, _access(remote), (), "seed")
 
     async with open_checkout(settings, _access(remote)) as checkout:
         (checkout.path / "old.md").unlink()
-        await save_checkout(
-            checkout, settings, _access(remote), _no_redo, CHECKS, "delete"
-        )
+        await save_checkout(checkout, settings, _access(remote), CHECKS, "delete")
 
     assert _show(remote, "ls-tree", "-r", "--name-only", "main").split() == [
         ".gitattributes",

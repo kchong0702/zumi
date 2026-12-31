@@ -5,7 +5,6 @@ import shutil
 import subprocess
 from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
 from typing import Any, override
 from uuid import UUID, uuid4
@@ -33,7 +32,6 @@ from src.agents.sothoth.agent import Models
 from src.agents.sothoth.backend import WikiFilesystemBackend
 from src.agents.sothoth.graph import make_graph
 from src.agents.sothoth.middlewares.wiki_middleware import NOTES_UNSAVED, WikiMiddleware
-from src.agents.sothoth.tools.redo_edit import redo_edit
 from src.app.agui import steered_messages
 from src.clients.errors import WikiAccessUnavailable
 from src.clients.zumi_api import RunTokenAuth, WikiAccess, ZumiApi, zumi_api_client
@@ -44,9 +42,8 @@ from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.wiki import (
     Checkout,
-    Conflict,
+    EditsClashed,
     PagesFailedChecks,
-    WikiFailed,
     open_checkout,
     save_checkout,
 )
@@ -277,10 +274,6 @@ def _landed_with_lfs(access: WikiAccess, tmp_path: Path) -> Path:
     return clone
 
 
-async def _no_redo(conflict: Conflict) -> str:
-    raise AssertionError(f"{conflict.path} was redone")
-
-
 async def _seed(access: WikiAccess, settings: WikiSettings) -> None:
     async def granted() -> WikiAccess:
         return access
@@ -288,7 +281,7 @@ async def _seed(access: WikiAccess, settings: WikiSettings) -> None:
     async with open_checkout(settings, granted) as checkout:
         (checkout.path / "k8s").mkdir()
         (checkout.path / "k8s/pods.md").write_text(PODS)
-        await save_checkout(checkout, settings, granted, _no_redo, (), "seed")
+        await save_checkout(checkout, settings, granted, (), "seed")
 
 
 def _open(
@@ -392,7 +385,7 @@ async def test_sothoth_finds_pages_and_saves_its_edits_as_the_research_agent(
 @pytest.mark.skipif(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
-async def test_two_sothoth_runs_editing_one_line_both_land_with_one_redone(
+async def test_a_sothoth_run_editing_a_line_another_run_changed_lands_nothing(
     database: Engine, wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
@@ -413,10 +406,6 @@ async def test_two_sothoth_runs_editing_one_line_both_land_with_one_redone(
         )
         for name in ("first", "second")
     )
-    merged = PODS.replace(
-        "A pod runs containers.", "A pod runs containers. (first run) (second run)"
-    )
-    merger = ScriptedChatModel(replies=[AIMessage(merged)])
 
     async with (
         _open(
@@ -430,25 +419,24 @@ async def test_two_sothoth_runs_editing_one_line_both_land_with_one_redone(
             second,
             browser,
             wiki,
-            merger,
         ) as second_graph,
     ):
-        for graph in (first_graph, second_graph):
-            await graph.ainvoke(
-                {"messages": [HumanMessage("Note your run.")]},
-                {"configurable": {"thread_id": "t"}},
-            )
+        answers = [
+            (
+                await graph.ainvoke(
+                    {"messages": [HumanMessage("Note your run.")]},
+                    {"configurable": {"thread_id": "t"}},
+                )
+            )["messages"][-1].text
+            for graph in (first_graph, second_graph)
+        ]
 
-    asked = merger.requests[0][0].text
-    assert "(first run)" in asked.split("<current>")[1]
-    assert "(second run)" in asked.split("<edited>")[1].split("</edited>")[0]
+    assert answers[0] == "Done."
+    assert answers[1].startswith(f"Done.\n\n{NOTES_UNSAVED} These pages changed")
     landed = _landed(wiki_api.access, tmp_path)
-    assert (landed / "k8s/pods.md").read_text() == merged
-    assert _git(landed, "log", "--format=%s").splitlines() == [
-        "Research agent edits",
-        "Research agent edits",
-        "seed",
-    ]
+    assert (landed / "k8s/pods.md").read_text() == PODS.replace(
+        "A pod runs containers.", "A pod runs containers. (first run)"
+    )
 
 
 async def test_two_runs_saving_at_the_same_moment_both_land(
@@ -467,8 +455,8 @@ async def test_two_runs_saving_at_the_same_moment_both_land(
         (first.path / "k8s/nodes.md").write_text("# Nodes\n")
         (second.path / "k8s/services.md").write_text("# Services\n")
         await asyncio.gather(
-            save_checkout(first, wiki, access, _no_redo, (), "first"),
-            save_checkout(second, wiki, access, _no_redo, (), "second"),
+            save_checkout(first, wiki, access, (), "first"),
+            save_checkout(second, wiki, access, (), "second"),
         )
 
     landed = _landed(wiki_repo, tmp_path)
@@ -507,15 +495,8 @@ async def test_a_snapshot_two_runs_wrote_differently_keeps_the_one_that_landed(
             (checkout.path / snapshot).write_text(
                 f"---\nextractor: {extractor}\n---\n\n[1] Pods run containers.\n"
             )
-        await save_checkout(first, wiki, access, _no_redo, (), "first")
-        await save_checkout(
-            second,
-            wiki,
-            access,
-            partial(redo_edit, _no_model, second.path),
-            (),
-            "second",
-        )
+        await save_checkout(first, wiki, access, (), "first")
+        await save_checkout(second, wiki, access, (), "second")
 
     assert (_landed(wiki_repo, tmp_path) / snapshot).read_text() == (
         "---\nextractor: a 1.0\n---\n\n[1] Pods run containers.\n"
@@ -541,15 +522,8 @@ async def test_a_snapshot_whose_lines_do_not_hash_to_its_id_loses_to_one_that_do
         ):
             (checkout.path / "sources").mkdir()
             (checkout.path / PODS_SNAPSHOT).write_text(_snapshot_file(line))
-        await save_checkout(first, wiki, access, _no_redo, (), "first")
-        await save_checkout(
-            second,
-            wiki,
-            access,
-            partial(redo_edit, _no_model, second.path),
-            (),
-            "second",
-        )
+        await save_checkout(first, wiki, access, (), "first")
+        await save_checkout(second, wiki, access, (), "second")
 
     assert (_landed(wiki_repo, tmp_path) / PODS_SNAPSHOT).read_text() == (
         _snapshot_file("Pods run containers.")
@@ -568,19 +542,17 @@ async def test_a_snapshot_deleted_meanwhile_comes_back_only_when_a_page_cites_it
     async with open_checkout(wiki, access) as seeding:
         (seeding.path / "sources").mkdir()
         (seeding.path / PODS_SNAPSHOT).write_text(_snapshot_file("Pods run nothing."))
-        await save_checkout(seeding, wiki, access, _no_redo, (), "seed")
+        await save_checkout(seeding, wiki, access, (), "seed")
     async with (
         open_checkout(wiki, access) as user,
         open_checkout(wiki, access) as run,
     ):
         (user.path / PODS_SNAPSHOT).unlink()
-        await save_checkout(user, wiki, access, _no_redo, (), "deleted")
+        await save_checkout(user, wiki, access, (), "deleted")
         (run.path / PODS_SNAPSHOT).write_text(_snapshot_file("Pods run containers."))
         if cited:
             (run.path / "pods.md").write_text(f"Pods run containers [{PODS_ID}:1].\n")
-        await save_checkout(
-            run, wiki, access, partial(redo_edit, _no_model, run.path), (), "run"
-        )
+        await save_checkout(run, wiki, access, (), "run")
 
     landed = _landed(wiki_repo, tmp_path) / PODS_SNAPSHOT
     assert landed.exists() == cited
@@ -589,19 +561,11 @@ async def test_a_snapshot_deleted_meanwhile_comes_back_only_when_a_page_cites_it
 
 
 @pytest.mark.parametrize("wiki_repo", ["bare repo"], indirect=True)
-async def test_a_merge_the_model_cut_at_max_tokens_is_never_pushed(
+async def test_a_page_both_changed_on_the_same_lines_is_never_pushed_and_left_as_upstream_has_it(
     wiki_repo: WikiAccess, tmp_path: Path
 ):
     wiki = WikiSettings(dir=tmp_path / "runs")
     await _seed(wiki_repo, wiki)
-    merger = ScriptedChatModel(
-        replies=[
-            AIMessage(
-                "# Pods\n\nA pod runs",
-                response_metadata={"normalized_finish_reason": "length"},
-            )
-        ]
-    )
 
     async def access() -> WikiAccess:
         return wiki_repo
@@ -614,38 +578,21 @@ async def test_a_merge_the_model_cut_at_max_tokens_is_never_pushed(
             (checkout.path / "k8s/pods.md").write_text(
                 PODS.replace("containers.", f"containers. ({name} run)")
             )
-        await save_checkout(first, wiki, access, _no_redo, (), "first")
-        with pytest.raises(WikiFailed):
-            await save_checkout(
-                second,
-                wiki,
-                access,
-                partial(redo_edit, lambda: merger, second.path),
-                (),
-                "second",
-            )
+        (second.path / "k8s/nodes.md").write_text("# Nodes\n")
+        await save_checkout(first, wiki, access, (), "first")
+        with pytest.raises(EditsClashed) as clashed:
+            await save_checkout(second, wiki, access, (), "second")
+        left = (second.path / "k8s/pods.md").read_text()
+        kept = (second.path / "k8s/nodes.md").read_text()
+        rebasing = (second.path / ".git/rebase-merge").exists()
 
-    assert len(merger.requests) == 1
+    assert clashed.value.pages == ["k8s/pods.md"]
+    assert left == PODS.replace("containers.", "containers. (first run)")
+    assert kept == "# Nodes\n"
+    assert not rebasing
     assert (_landed(wiki_repo, tmp_path) / "k8s/pods.md").read_text() == (
         PODS.replace("containers.", "containers. (first run)")
     )
-
-
-async def test_the_merge_model_is_asked_about_a_page_whose_name_isnt_utf8_escaped(
-    tmp_path: Path,
-):
-    merger = ScriptedChatModel(replies=[AIMessage(PODS)])
-
-    page = await redo_edit(
-        lambda: merger,
-        tmp_path,
-        Conflict(path="caf\udce9.md", before=PODS, edited=PODS, current=PODS),
-    )
-
-    asked = merger.requests[0][0].text
-    assert page == PODS
-    assert "caf\\xe9.md" in asked
-    assert asked.encode()
 
 
 @pytest.mark.skipif(shutil.which("git-lfs") is None, reason="git-lfs is not installed")
@@ -661,7 +608,7 @@ async def test_a_file_a_run_keeps_in_lfs_lands_with_its_content(
     async with open_checkout(wiki, access) as checkout:
         (checkout.path / "media").mkdir()
         (checkout.path / "media/diagram.png").write_bytes(image)
-        await save_checkout(checkout, wiki, access, _no_redo, (), "diagram")
+        await save_checkout(checkout, wiki, access, (), "diagram")
 
     assert (
         _landed_with_lfs(wiki_repo, tmp_path) / "media/diagram.png"
@@ -890,7 +837,6 @@ async def test_a_page_failing_a_check_sends_sothoth_back_to_fix_it(
                         checkout,
                         wiki,
                         access,
-                        _no_redo,
                         [no_todo],
                         "edits",
                     ),
@@ -947,9 +893,7 @@ async def test_a_page_that_keeps_failing_a_check_keeps_the_answer_saying_the_not
             ].profile.recursion_limit,
             middleware=[
                 WikiMiddleware(
-                    lambda: save_checkout(
-                        checkout, wiki, access, _no_redo, [never], "edits"
-                    ),
+                    lambda: save_checkout(checkout, wiki, access, [never], "edits"),
                     wiki.max_save_repairs,
                     _saved_nothing,
                     _saved_nothing,
@@ -1074,7 +1018,7 @@ async def _open_wiki_media(
         (checkout.path / "media/paper.pdf").write_bytes(IMAGE)
         (checkout.path / "media/a*,b.png").write_bytes(IMAGE[::2])
         (checkout.path / "media/ab.png").write_bytes(IMAGE * 3)
-        await save_checkout(checkout, wiki, granted, _no_redo, (), "media")
+        await save_checkout(checkout, wiki, granted, (), "media")
     head = _git(_landed(access, tmp_path), "rev-parse", "HEAD")
     model = ScriptedChatModel(
         replies=[_call("read_file", "call-read", file_path=opened), AIMessage("Done.")]
@@ -1093,7 +1037,7 @@ async def _open_wiki_media(
         media = {
             path.name: path.read_bytes() for path in (checkout.path / "media").iterdir()
         }
-        await save_checkout(checkout, wiki, granted, _no_redo, (), "none")
+        await save_checkout(checkout, wiki, granted, (), "none")
 
     read = next(m for m in model.requests[1] if isinstance(m, ToolMessage))
     return read, media, _git(_landed(access, tmp_path), "rev-parse", "HEAD") != head

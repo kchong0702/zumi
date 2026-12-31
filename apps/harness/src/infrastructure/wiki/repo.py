@@ -19,23 +19,20 @@ from markdown_it import MarkdownIt
 
 from src.clients.zumi_api import WikiAccess
 from src.core.config import WikiSettings
-from src.infrastructure.sources import SOURCES
+from src.infrastructure.sources import SOURCES, cited, holds_snapshot
 from src.infrastructure.wiki.checks import PageCheck
 from src.infrastructure.wiki.errors import (
+    EditsClashed,
     MediaNotImage,
     MediaTooLarge,
     PagesFailedChecks,
     WikiFailed,
 )
 from src.infrastructure.wiki.names import escaped
-from src.infrastructure.wiki.schemas import Checkout, Conflict, Unsaved
+from src.infrastructure.wiki.schemas import Checkout, Unsaved
 
 Access = Callable[[], Awaitable[WikiAccess]]
 """The run's current token for its user's wiki"""
-
-Redo = Callable[[Conflict], Awaitable[str]]
-"""The page with the run's edit redone on its current text, empty to leave a page that
-is empty or deleted now as it is"""
 
 _FAILED = "A git command on the wiki failed"
 """Why the wiki failed when git did, without git's output, which names the repo"""
@@ -429,54 +426,96 @@ async def _rebasing(settings: WikiSettings, path: Path) -> bool:
     return (path / state.strip()).exists()
 
 
-async def _rebase(
-    settings: WikiSettings, path: Path, upstream: str, redo: Redo
-) -> None:
-    """Rebases the run's commits on upstream, redoing each page they conflict on with
-    redo"""
-    code, _ = await _git(
-        settings, path, *_NO_LFS, "rebase", "--quiet", upstream, check=False
-    )
-    if code and not await _rebasing(settings, path):
-        raise WikiFailed(_FAILED)
-    while await _rebasing(settings, path):
-        _, conflicted = await _git(
-            settings, path, "diff", "--name-only", "-z", "--diff-filter=U", names=True
+async def _rebase(settings: WikiSettings, path: Path, upstream: str) -> None:
+    """Rebases the run's commits on upstream, keeping of each snapshot both changed the
+    version whose lines hash to its id, the current one first, and one deleted now only
+    when a page cites it; raises EditsClashed, leaving the checkout on upstream with the
+    run's other edits and those pages as upstream has them, when the run and upstream
+    changed the same lines of a page"""
+    clashed: list[str] = []
+    try:
+        code, _ = await _git(
+            settings, path, *_NO_LFS, "rebase", "--quiet", upstream, check=False
         )
-        if not conflicted:
-            await _git(settings, path, *_NO_LFS, "rebase", "--abort")
+        if code and not await _rebasing(settings, path):
             raise WikiFailed(_FAILED)
-        for page in conflicted.split("\0")[:-1]:
-            current = await _stage(settings, path, 2, page)
-            text = await redo(
-                Conflict(
-                    path=page,
-                    before=await _stage(settings, path, 1, page) or "",
-                    edited=await _stage(settings, path, 3, page) or "",
-                    current=current or "",
-                )
+        while not clashed and await _rebasing(settings, path):
+            _, conflicted = await _git(
+                settings,
+                path,
+                "diff",
+                "--name-only",
+                "-z",
+                "--diff-filter=U",
+                names=True,
             )
-            if text or current == "":
+            if not conflicted:
+                raise WikiFailed(_FAILED)
+            for page in conflicted.split("\0")[:-1]:
+                if page.split("/")[0] != SOURCES:
+                    clashed.append(page)
+                    continue
+                snapshot_id = PurePosixPath(page).stem
+                current = await _stage(settings, path, 2, page)
+                edited = await _stage(settings, path, 3, page) or ""
+                if current is None and snapshot_id not in cited(path, ""):
+                    await _git(settings, path, "rm", "--quiet", "--force", "--", page)
+                    continue
+                text = next(
+                    (
+                        text
+                        for text in (current, edited)
+                        if text is not None and holds_snapshot(text, snapshot_id)
+                    ),
+                    current or edited,
+                )
                 (path / page).write_text(text, encoding="utf-8")
                 await _git(settings, path, "add", "--", page)
-            elif current is None:
-                await _git(settings, path, "rm", "--quiet", "--force", "--", page)
-            else:
-                await _git(settings, path, *_NO_LFS, "rebase", "--abort")
-                raise WikiFailed("The merge model emptied a page that isn't empty now")
-        unchanged, _ = await _git(
-            settings, path, "diff", "--cached", "--quiet", check=False
-        )
-        await _git(
-            settings,
-            path,
-            *_NO_LFS,
-            "-c",
-            "core.editor=true",
-            "rebase",
-            "--skip" if unchanged == 0 else "--continue",
-            check=False,
-        )
+            if clashed:
+                break
+            unchanged, _ = await _git(
+                settings, path, "diff", "--cached", "--quiet", check=False
+            )
+            await _git(
+                settings,
+                path,
+                *_NO_LFS,
+                "-c",
+                "core.editor=true",
+                "rebase",
+                "--skip" if unchanged == 0 else "--continue",
+                check=False,
+            )
+    finally:
+        if await _rebasing(settings, path):
+            await _git(settings, path, *_NO_LFS, "rebase", "--abort")
+    if not clashed:
+        return
+    code, _ = await _git(
+        settings,
+        path,
+        *_NO_LFS,
+        "rebase",
+        "--quiet",
+        "--strategy-option=ours",
+        upstream,
+        check=False,
+    )
+    if code:
+        if await _rebasing(settings, path):
+            await _git(settings, path, *_NO_LFS, "rebase", "--abort")
+        raise WikiFailed(_FAILED)
+    await _git(
+        settings,
+        path,
+        "checkout",
+        upstream,
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul",
+        stdin=b"".join(os.fsencode(page) + b"\0" for page in clashed),
+    )
+    await _git(settings, path, "reset", "--quiet", "--soft", upstream)
+    raise EditsClashed(clashed)
 
 
 @asynccontextmanager
@@ -633,7 +672,6 @@ async def save_checkout(
     checkout: Checkout,
     settings: WikiSettings,
     access: Access,
-    redo: Redo,
     checks: Sequence[PageCheck],
     message: str,
 ) -> None:
@@ -696,7 +734,7 @@ async def save_checkout(
         return
     for attempt in range(settings.max_push_attempts):
         if attempt:
-            await _rebase(settings, path, upstream, redo)
+            await _rebase(settings, path, upstream)
         has_upstream = await _exists(settings, path, upstream)
         if has_upstream:
             _, ahead = await _git(

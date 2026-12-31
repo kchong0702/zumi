@@ -10,7 +10,7 @@ from deepagents.backends import FilesystemBackend
 
 from src.infrastructure.wiki import (
     Checkout,
-    Conflict,
+    EditsClashed,
     PagesFailedChecks,
     WikiFailed,
     open_checkout,
@@ -20,7 +20,6 @@ from src.infrastructure.wiki import (
 from tests.infrastructure.wiki.test_repo import (
     SEED,
     _access,
-    _no_redo,
     _remote,
     _seed,
     _settings,
@@ -91,7 +90,7 @@ async def test_the_users_line_survives_an_update_untouched(tmp_path: Path):
         page.write_text(
             page.read_text().replace("line 4\n", "line 4\n\nline 4, updated\n")
         )
-        await save_checkout(checkout, settings, access, _no_redo, (), "update")
+        await save_checkout(checkout, settings, access, (), "update")
 
     landed = _show(remote, "show", "main:k8s/pods.md")
     assert landed == SEED.replace("line 2\n", f"line 2\n{NOTE}\n").replace(
@@ -144,7 +143,7 @@ async def test_a_run_that_changes_the_users_line_is_refused(
     async with open_checkout(settings, access) as checkout:
         edit(checkout.path / "k8s/pods.md")
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+            await save_checkout(checkout, settings, access, (), "edit")
 
     assert failed.value.failures["k8s/pods.md"] == [f'{ADDED}"{block}"']
     assert _show(remote, "rev-parse", "main") == head
@@ -198,7 +197,7 @@ async def test_a_run_that_changes_how_the_users_paragraph_reads_is_refused(
         page = checkout.path / "k8s/pods.md"
         page.write_text(edit(page.read_text()))
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+            await save_checkout(checkout, settings, access, (), "edit")
 
     assert list(failed.value.failures) == ["k8s/pods.md"]
 
@@ -218,7 +217,7 @@ async def test_a_comment_opened_in_the_paragraph_the_users_line_carries_on_is_re
             page.read_text().replace(f"line 2\n{NOTE}\n", f"line 2 <!--\n{NOTE}\n-->\n")
         )
         with pytest.raises(PagesFailedChecks):
-            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+            await save_checkout(checkout, settings, access, (), "edit")
 
 
 async def test_the_runs_own_line_on_a_page_the_user_wrote_in_is_refused_when_changed(
@@ -235,22 +234,19 @@ async def test_the_runs_own_line_on_a_page_the_user_wrote_in_is_refused_when_cha
         page = checkout.path / "k8s/pods.md"
         page.write_text(page.read_text().replace("line 4", "line 4, updated"))
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+            await save_checkout(checkout, settings, access, (), "edit")
 
     assert failed.value.failures == {"k8s/pods.md": [f'{ADDED}"line 4"']}
     assert _show(remote, "rev-parse", "main") == head
 
 
-async def test_a_merge_that_drops_a_line_the_user_wrote_meanwhile_is_refused(
+async def test_an_edit_on_a_line_the_user_changed_meanwhile_clashes_and_lands_once_redone(
     tmp_path: Path,
 ):
     remote = _remote(tmp_path)
     settings = _settings(tmp_path)
     await _seed(remote, settings)
     access = _access(remote)
-
-    async def redo(conflict: Conflict) -> str:
-        return conflict.edited
 
     async with open_checkout(settings, access) as checkout:
         page = checkout.path / "k8s/pods.md"
@@ -263,16 +259,12 @@ async def test_a_merge_that_drops_a_line_the_user_wrote_meanwhile_is_refused(
             ),
         )
         landed = _show(remote, "rev-parse", "main")
-        with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, redo, (), "edit")
-        page.write_text(
-            page.read_text().replace(
-                "line 2, by the run", f"{NOTE}\n\nline 2, by the run"
-            )
-        )
-        await save_checkout(checkout, settings, access, redo, (), "fixed")
+        with pytest.raises(EditsClashed) as clashed:
+            await save_checkout(checkout, settings, access, (), "edit")
+        page.write_text(page.read_text().replace(NOTE, f"{NOTE}\n\nline 2, by the run"))
+        await save_checkout(checkout, settings, access, (), "fixed")
 
-    assert failed.value.failures == {"k8s/pods.md": [f'{ADDED}"{NOTE}"']}
+    assert clashed.value.pages == ["k8s/pods.md"]
     assert _show(remote, "rev-parse", "main~1") == landed
     assert _show(remote, "show", "main:k8s/pods.md") == SEED.replace(
         "line 2", f"{NOTE}\n\nline 2, by the run"
@@ -295,11 +287,11 @@ async def test_a_line_put_back_after_a_refused_save_is_still_the_users(
         page = checkout.path / "k8s/pods.md"
         page.write_text(page.read_text().replace(NOTE, "Pods are slow to start."))
         with pytest.raises(PagesFailedChecks):
-            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+            await save_checkout(checkout, settings, access, (), "edit")
         page.write_text(
             page.read_text().replace("Pods are slow to start.", f"{NOTE}\n\nA flag.")
         )
-        await save_checkout(checkout, settings, access, _no_redo, (), "fixed")
+        await save_checkout(checkout, settings, access, (), "fixed")
 
     assert _show(remote, "log", "--format=%s", "main").splitlines() == [
         "fixed",
@@ -319,7 +311,7 @@ async def test_a_snapshot_the_user_edited_may_be_written_over(tmp_path: Path):
     async with open_checkout(settings, access) as checkout:
         (checkout.path / "sources").mkdir()
         (checkout.path / snapshot).write_text("---\n---\n\n[1] Pods run.\n")
-        await save_checkout(checkout, settings, access, _no_redo, (), "seed")
+        await save_checkout(checkout, settings, access, (), "seed")
     _push_as_user(
         remote,
         tmp_path,
@@ -328,7 +320,7 @@ async def test_a_snapshot_the_user_edited_may_be_written_over(tmp_path: Path):
 
     async with open_checkout(settings, access) as checkout:
         (checkout.path / snapshot).write_text("---\n---\n\n[1] Pods run.\n")
-        await save_checkout(checkout, settings, access, _no_redo, (), "snapshot")
+        await save_checkout(checkout, settings, access, (), "snapshot")
 
     assert _show(remote, "show", f"main:{snapshot}") == "---\n---\n\n[1] Pods run.\n"
 
@@ -368,7 +360,7 @@ async def test_a_crlf_page_the_run_edits_saves_and_keeps_the_users_lines(
     async with open_checkout(settings, access) as checkout:
         page = checkout.path / "notes.md"
         page.write_text(page.read_text() + "\nA line of the run's.\n")
-        await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+        await save_checkout(checkout, settings, access, (), "edit")
     async with open_checkout(settings, access) as checkout:
         found = await user_lines(settings, checkout.path, "notes.md")
 
@@ -403,7 +395,7 @@ async def test_lines_the_user_only_moved_are_the_users(tmp_path: Path):
         (checkout.path / "k8s/pods.md").write_text(
             f"# Pods\n\n{scheduled}\n\n{containers}\n"
         )
-        await save_checkout(checkout, settings, access, _no_redo, (), "write")
+        await save_checkout(checkout, settings, access, (), "write")
     _push_as_user(
         remote,
         tmp_path,
@@ -444,7 +436,7 @@ async def test_a_run_that_changes_a_file_the_user_last_committed_is_refused(
     async with open_checkout(settings, access) as checkout:
         edit(checkout.path / "k8s/board.canvas")
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+            await save_checkout(checkout, settings, access, (), "edit")
 
     assert failed.value.failures == {
         "k8s/board.canvas": [
@@ -482,7 +474,7 @@ async def test_a_run_that_moves_its_lines_past_the_users_is_refused(
     async with open_checkout(settings, access) as checkout:
         (checkout.path / "k8s/pods.md").write_text(f"# Pods\n\n{SECTION}{note}\n\n")
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "move")
+            await save_checkout(checkout, settings, access, (), "move")
     async with open_checkout(settings, access) as checkout:
         found = await user_lines(settings, checkout.path, "k8s/pods.md")
 
@@ -575,7 +567,7 @@ async def test_a_run_that_could_hide_the_users_lines_is_refused(
         page = checkout.path / "k8s/pods.md"
         page.write_text(edit(page.read_text()))
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+            await save_checkout(checkout, settings, access, (), "edit")
 
     assert list(failed.value.failures) == ["k8s/pods.md"]
     assert _show(remote, "rev-parse", "main") == head
@@ -636,7 +628,7 @@ async def test_a_block_added_to_a_page_the_user_wrote_in_that_could_hide_lines_i
         page = checkout.path / "k8s/pods.md"
         page.write_text(page.read_text() + f"\n{block}\n")
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "add")
+            await save_checkout(checkout, settings, access, (), "add")
 
     assert failed.value.failures == {
         "k8s/pods.md": [MARKED + json.dumps(block.split("\n\n")[0], ensure_ascii=False)]
@@ -661,7 +653,7 @@ async def test_a_line_carrying_on_the_users_paragraph_after_a_carriage_return_is
             f"# Notes\r{NOTE}\nThey share one network namespace.\n".encode()
         )
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "add")
+            await save_checkout(checkout, settings, access, (), "add")
 
     assert failed.value.failures == {"notes.md": [f'{ADDED}"{NOTE}"']}
 
@@ -679,7 +671,7 @@ async def test_front_matter_added_to_a_page_the_user_wrote_in_is_refused(
         page = checkout.path / "k8s/pods.md"
         page.write_text("---\ntags: [pods]\n---\n" + page.read_text())
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "add")
+            await save_checkout(checkout, settings, access, (), "add")
 
     assert failed.value.failures == {
         "k8s/pods.md": [f'{MARKED}"---\\ntags: [pods]\\n---"']
@@ -702,9 +694,9 @@ async def test_a_page_put_back_as_fetched_after_a_refused_save_passes(
         page.write_text(fetched.replace(NOTE, "Pods are slow to start."))
         (checkout.path / "k8s/nodes.md").write_text("# Nodes\n")
         with pytest.raises(PagesFailedChecks):
-            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+            await save_checkout(checkout, settings, access, (), "edit")
         page.write_text(fetched)
-        await save_checkout(checkout, settings, access, _no_redo, (), "fixed")
+        await save_checkout(checkout, settings, access, (), "fixed")
 
     assert _show(remote, "rev-parse", "main~1") == head
     assert _show(remote, "show", "main:k8s/pods.md") == fetched
@@ -730,7 +722,7 @@ async def test_a_block_added_while_the_user_edits_the_page_lands_with_both_edits
                 (clone / "k8s/pods.md").read_text().replace("line 1", "line 1, mine")
             ),
         )
-        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+        await save_checkout(checkout, settings, access, (), "add")
 
     assert (
         _show(remote, "show", "main:k8s/pods.md")
@@ -758,7 +750,7 @@ async def _note_carrying_on(remote: Path, tmp_path: Path, block: str) -> None:
     async with open_checkout(settings, _access(remote)) as checkout:
         page = checkout.path / "k8s/pods.md"
         page.write_text(page.read_text().replace("line 2\n", f"{block}line 2\n"))
-        await save_checkout(checkout, settings, _access(remote), _no_redo, (), "block")
+        await save_checkout(checkout, settings, _access(remote), (), "block")
     _push_as_user(
         remote,
         tmp_path,
@@ -782,7 +774,7 @@ async def test_a_flag_after_the_whole_block_the_users_line_carries_on_lands(
     async with open_checkout(settings, access) as checkout:
         page = checkout.path / "k8s/pods.md"
         page.write_text(page.read_text().replace(f"{NOTE}\n", f"{NOTE}\n\n{FLAG}\n\n"))
-        await save_checkout(checkout, settings, access, _no_redo, (), "flag")
+        await save_checkout(checkout, settings, access, (), "flag")
 
     assert f"{block}line 2\n{NOTE}\n\n{FLAG}\n\n" in _show(
         remote, "show", "main:k8s/pods.md"
@@ -806,7 +798,7 @@ async def test_a_blank_line_between_the_block_and_the_users_line_carrying_it_on_
             )
         )
         with pytest.raises(PagesFailedChecks):
-            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+            await save_checkout(checkout, settings, access, (), "edit")
 
 
 def _git(repo: Path, *args: str | bytes, stdin: bytes | None = None) -> bytes:
@@ -854,7 +846,6 @@ async def test_a_run_that_deletes_the_users_page_with_a_name_that_isnt_utf8_is_r
             Checkout(path=run, index=tmp_path / "index.sqlite", base=None),
             settings,
             _access(remote),
-            _no_redo,
             (),
             "delete",
         )
@@ -925,14 +916,14 @@ async def test_a_block_added_with_deepagents_to_a_users_page_with_carriage_retur
         edited = FilesystemBackend(root_dir=checkout.path, virtual_mode=True).edit(
             "/notes.md", "third", f"third\n\n{block}"
         )
-        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+        await save_checkout(checkout, settings, access, (), "add")
     async with open_checkout(settings, access) as checkout:
         found = await user_lines(settings, checkout.path, "notes.md")
         rewritten = FilesystemBackend(root_dir=checkout.path, virtual_mode=True).edit(
             "/notes.md", "third", "3rd"
         )
         with pytest.raises(PagesFailedChecks):
-            await save_checkout(checkout, settings, access, _no_redo, (), "rewrite")
+            await save_checkout(checkout, settings, access, (), "rewrite")
 
     assert edited.error is None
     assert rewritten.error is None
@@ -960,13 +951,13 @@ async def test_a_block_added_between_the_users_lines_a_carriage_return_alone_end
             "/notes.md", "first", "first\n\nA block."
         )
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "add")
+            await save_checkout(checkout, settings, access, (), "add")
 
     assert failed.value.failures == {"notes.md": [f'{SPLIT}"A block."']}
     assert _show(remote, "rev-parse", "main") == head
 
 
-async def test_a_block_the_merge_model_redoes_on_a_users_page_with_carriage_returns_keeps_their_lines(
+async def test_a_block_added_again_on_a_users_page_with_carriage_returns_keeps_their_lines(
     tmp_path: Path,
 ):
     remote = _remote(tmp_path)
@@ -977,9 +968,6 @@ async def test_a_block_the_merge_model_redoes_on_a_users_page_with_carriage_retu
         lambda clone: (clone / "notes.md").write_bytes(b"# Notes\rfirst\r\rthird\r"),
     )
     access = _access(remote)
-
-    async def redo(conflict: Conflict) -> str:
-        return conflict.current.replace("\r", "\n") + "\nA block.\n"
 
     async with open_checkout(settings, access) as checkout:
         FilesystemBackend(root_dir=checkout.path, virtual_mode=True).edit(
@@ -992,7 +980,12 @@ async def test_a_block_the_merge_model_redoes_on_a_users_page_with_carriage_retu
                 b"# Notes\rfirst, mine\r\rthird\r"
             ),
         )
-        await save_checkout(checkout, settings, access, redo, (), "add")
+        with pytest.raises(EditsClashed):
+            await save_checkout(checkout, settings, access, (), "add")
+        (checkout.path / "notes.md").write_bytes(
+            (checkout.path / "notes.md").read_bytes() + b"\n\nA block.\n"
+        )
+        await save_checkout(checkout, settings, access, (), "add")
     async with open_checkout(settings, access) as checkout:
         found = await user_lines(settings, checkout.path, "notes.md")
 
@@ -1017,7 +1010,7 @@ async def test_a_run_that_joins_the_users_lines_with_a_carriage_return_is_refuse
     async with open_checkout(settings, access) as checkout:
         (checkout.path / "notes.md").write_bytes(b"first\rsecond\n\nA block.\n")
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "add")
+            await save_checkout(checkout, settings, access, (), "add")
 
     assert failed.value.failures == {"notes.md": [f'{ADDED}"first\\nsecond"']}
 
@@ -1101,7 +1094,7 @@ async def test_a_users_line_that_isnt_utf8_keeps_its_bytes(
     async with open_checkout(settings, access) as checkout:
         (checkout.path / "notes.md").write_bytes(written)
         try:
-            await save_checkout(checkout, settings, access, _no_redo, (), "add")
+            await save_checkout(checkout, settings, access, (), "add")
             refused = None
         except PagesFailedChecks as failed:
             refused = failed.failures
@@ -1141,7 +1134,7 @@ async def test_a_block_written_with_the_users_page_as_search_wiki_reads_it_keeps
         written = FilesystemBackend(root_dir=checkout.path, virtual_mode=True).write(
             "/notes.md", f"{shown}\nA block.\n"
         )
-        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+        await save_checkout(checkout, settings, access, (), "add")
     async with open_checkout(settings, access) as checkout:
         found = await user_lines(settings, checkout.path, "notes.md")
 
@@ -1163,7 +1156,7 @@ async def test_a_users_page_written_back_with_only_its_carriage_returns_as_line_
 
     async with open_checkout(settings, access) as checkout:
         (checkout.path / "notes.md").write_bytes(b"a\nb\n")
-        await save_checkout(checkout, settings, access, _no_redo, (), "rewrite")
+        await save_checkout(checkout, settings, access, (), "rewrite")
 
     assert _show(remote, "rev-parse", "main") == head
 
@@ -1247,7 +1240,7 @@ async def test_a_crlf_page_of_the_users_keeps_its_crlfs_when_their_gitattributes
 
     async with open_checkout(settings, access) as checkout:
         (checkout.path / "notes.md").write_bytes(written)
-        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+        await save_checkout(checkout, settings, access, (), "add")
 
     assert _git(remote, "show", "main:notes.md") == landed
     assert (_show(remote, "rev-parse", "main") != head) == pushed
@@ -1273,7 +1266,7 @@ async def test_a_file_the_user_last_committed_stays_as_it_is_when_their_gitattri
 
     async with open_checkout(settings, access) as checkout:
         (checkout.path / "notes.md").write_text("# Notes\n")
-        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+        await save_checkout(checkout, settings, access, (), "add")
 
     assert _git(remote, "show", "main:board.canvas") == b'{"nodes": []}\r\n'
     assert _git(remote, "show", "main:notes.md") == b"# Notes\n"
@@ -1304,7 +1297,7 @@ async def test_a_run_that_edits_nothing_in_a_wiki_with_a_users_file_out_of_lfs_p
     head = _show(remote, "rev-parse", "main")
 
     async with open_checkout(settings, access) as checkout:
-        await save_checkout(checkout, settings, access, _no_redo, (), "none")
+        await save_checkout(checkout, settings, access, (), "none")
 
     assert _show(remote, "rev-parse", "main") == head
 
@@ -1320,7 +1313,7 @@ async def test_a_users_file_out_of_lfs_stays_as_it_is_while_the_runs_files_land(
     async with open_checkout(settings, access) as checkout:
         (checkout.path / "notes.md").write_text("# Notes\n")
         (checkout.path / "chart.png").write_bytes(b"PNG\n")
-        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+        await save_checkout(checkout, settings, access, (), "add")
 
     assert _git(remote, "show", "main:pic.png") == b"PNG\n"
     assert _git(remote, "show", "main:notes.md") == b"# Notes\n"
@@ -1340,13 +1333,13 @@ async def test_a_run_that_changes_a_file_the_user_last_committed_named_like_a_pa
     access = _access(remote)
     async with open_checkout(settings, access) as checkout:
         (checkout.path / "ab.canvas").write_text("{}\n")
-        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+        await save_checkout(checkout, settings, access, (), "add")
     head = _show(remote, "rev-parse", "main")
 
     async with open_checkout(settings, access) as checkout:
         (checkout.path / "a*.canvas").write_text('{"nodes": []}\n')
         with pytest.raises(PagesFailedChecks) as failed:
-            await save_checkout(checkout, settings, access, _no_redo, (), "edit")
+            await save_checkout(checkout, settings, access, (), "edit")
 
     assert failed.value.failures == {
         "a*.canvas": [
@@ -1372,17 +1365,18 @@ async def test_a_users_file_out_of_lfs_stays_as_it_is_while_the_run_is_rebased(
     _push_a_picture_kept_out_of_lfs(remote, tmp_path)
     access = _access(remote)
 
-    async def redo(conflict: Conflict) -> str:
-        return "# First\n# Second\n"
-
     async with (
         open_checkout(settings, access) as first,
         open_checkout(settings, access) as second,
     ):
         (first.path / "a.md").write_text("# First\n")
         (second.path / page).write_text("# Second\n")
-        await save_checkout(first, settings, access, _no_redo, (), "first")
-        await save_checkout(second, settings, access, redo, (), "second")
+        await save_checkout(first, settings, access, (), "first")
+        try:
+            await save_checkout(second, settings, access, (), "second")
+        except EditsClashed:
+            (second.path / "a.md").write_text("# First\n# Second\n")
+            await save_checkout(second, settings, access, (), "second")
 
     assert _git(remote, "show", "main:pic.png") == b"PNG\n"
     assert _git(remote, "show", f"main:{page}") == landed
@@ -1404,18 +1398,18 @@ async def test_a_run_rebased_on_a_page_past_a_users_file_pushed_out_of_lfs_meanw
         (clone / ".git/info/attributes").write_text("*.png !filter\n")
         (clone / "pic.png").write_bytes(b"PNG2\n")
 
-    async def redo(conflict: Conflict) -> str:
-        return "# First\n# Second\n"
-
     async with (
         open_checkout(settings, access) as first,
         open_checkout(settings, access) as second,
     ):
         (first.path / "a.md").write_text("# First\n")
         (second.path / "a.md").write_text("# Second\n")
-        await save_checkout(first, settings, access, _no_redo, (), "first")
+        await save_checkout(first, settings, access, (), "first")
         _push_as_user(remote, tmp_path, push_the_picture_out_of_lfs)
-        await save_checkout(second, settings, access, redo, (), "second")
+        with pytest.raises(EditsClashed):
+            await save_checkout(second, settings, access, (), "second")
+        (second.path / "a.md").write_text("# First\n# Second\n")
+        await save_checkout(second, settings, access, (), "second")
 
     assert _git(remote, "show", "main:pic.png") == b"PNG2\n"
     assert _git(remote, "show", "main:a.md") == b"# First\n# Second\n"
@@ -1451,7 +1445,7 @@ async def test_a_run_lands_past_more_of_the_users_files_out_of_lfs_than_one_comm
         for picture in pictures:
             os.utime(checkout.path / picture, (1, 1))
         (checkout.path / "notes.md").write_text("# Notes\n")
-        await save_checkout(checkout, settings, access, _no_redo, (), "add")
+        await save_checkout(checkout, settings, access, (), "add")
 
     assert _git(remote, "show", "main:notes.md") == b"# Notes\n"
     assert _git(remote, "show", f"main:{pictures[-1]}") == pictures[-1].encode()
@@ -1482,6 +1476,6 @@ async def test_the_users_files_out_of_lfs_with_names_git_quotes_stay_as_they_are
     async with open_checkout(settings, access) as checkout:
         for picture in pictures:
             os.utime(checkout.path / picture, (1, 1))
-        await save_checkout(checkout, settings, access, _no_redo, (), "none")
+        await save_checkout(checkout, settings, access, (), "none")
 
     assert _show(remote, "rev-parse", "main") == head
