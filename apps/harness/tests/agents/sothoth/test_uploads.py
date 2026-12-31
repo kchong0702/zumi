@@ -95,7 +95,6 @@ def _sothoth(
                 _no_record,
                 _no_results,
                 CompletionGateSettings(max_repairs=1),
-                None,
             ),
         ],
         routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
