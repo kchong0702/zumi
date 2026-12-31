@@ -17,13 +17,13 @@ from agent_runtime.langgraph import SteerMiddleware
 from deepagents.backends import FilesystemBackend
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from fastmcp import FastMCP
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatResult
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
-from mcp.server.fastmcp import FastMCP
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from structlog.testing import capture_logs
@@ -176,7 +176,7 @@ def wiki_api(
 @pytest.fixture
 def browser() -> Iterator[BrowserServer]:
     """A Playwright MCP stand-in with no tools"""
-    for url in _serve(FastMCP("browser").streamable_http_app()):
+    for url in _serve(FastMCP("browser").http_app()):
         yield BrowserServer(transport="streamable_http", url=url)
 
 
@@ -828,14 +828,13 @@ async def test_a_research_call_taken_over_keeps_its_reads_and_saves_what_it_cite
         ]
     )
 
-    with pytest.raises(ExceptionGroup) as died:
+    with pytest.raises(_ProcessDied):
         async with _open(
             run_tokens, dying, browser, wiki, run_id=run_id, checkpointer=lambda: saver
         ) as graph:
             await graph.ainvoke(
                 {"messages": [HumanMessage("Compare pods with nodes.")]}, config
             )
-    assert died.group_contains(_ProcessDied)
     async with _open(
         run_tokens,
         resumed,
