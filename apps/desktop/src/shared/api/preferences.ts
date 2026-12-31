@@ -7,7 +7,6 @@ export interface Preferences {
   followUp: "queue" | "steer";
   approvals: ApprovalMode;
   capabilitiesOff: string[];
-  runLimit: number;
   dailyLimit: number;
 }
 
