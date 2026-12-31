@@ -64,9 +64,10 @@ async def run_research_agent(
     pictures: list[dict],
     pasted_links: list[str],
     answer_to_save: str | None,
-) -> AsyncGenerator[AsyncIterator[dict[str, Any]]]:
-    """The research agent's state after each step as it answers task with pictures,
-    given the links the user gave as pasted_links and the answer to save"""
+) -> AsyncGenerator[AsyncIterator[tuple[tuple[str, ...], dict[str, Any]]]]:
+    """The research agent's state, and its agent's, after each step as it answers
+    task with pictures, given pasted_links and the answer to save. Namespaces start
+    with the namespace of the graph that called it"""
     async with (
         open_research_agent() as graph,
         aclosing(
@@ -80,6 +81,7 @@ async def run_research_agent(
                 },
                 {"metadata": {"lc_agent_name": "research-agent"}},
                 stream_mode="values",
+                subgraphs=True,
             )
         ) as states,
     ):
@@ -107,6 +109,7 @@ async def _ask_research_agent(
     shared: dict[str, Any] = {}
     answer = "The research agent gave no answer."
     quizzes: list[str] = []
+    root: tuple[str, ...] | None = None
     try:
         async with run_research_agent(
             open_research_agent,
@@ -115,8 +118,13 @@ async def _ask_research_agent(
             pasted_links=user_links(runtime.state["messages"]),
             answer_to_save=runtime.state.get("answer_to_save"),
         ) as states:
-            async for state in states:
-                latest = {
+            async for namespace, state in states:
+                if root is None:
+                    root = namespace
+                depth = len(namespace) - len(root)
+                if depth > 1:
+                    continue
+                latest = shared | {
                     key: state[key] for key in ("notes", "saved_notes") if key in state
                 }
                 if latest != shared:
@@ -124,8 +132,9 @@ async def _ask_research_agent(
                     await adispatch_custom_event(
                         CustomEventNames.ManuallyEmitState, shared
                     )
-                answer = state["messages"][-1].text
-                quizzes = written_quizzes(state["messages"])
+                if depth == 0:
+                    answer = state["messages"][-1].text
+                    quizzes = written_quizzes(state["messages"])
     except GraphBubbleUp:
         raise
     except Exception as error:

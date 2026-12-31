@@ -36,8 +36,8 @@ from tests.app.agui.test_events import _run
 
 class SilentGraph:
     async def astream(self, *args: object, **kwargs: object) -> AsyncIterator[object]:
-        for state in ():
-            yield state
+        for chunk in ():
+            yield chunk
 
 
 @asynccontextmanager
@@ -50,27 +50,30 @@ QUIZ = '{"quiz_id": "q1", "topic": "Pods", "check": false, "questions": []}'
 
 class QuizzingGraph:
     async def astream(self, *args: object, **kwargs: object) -> AsyncIterator[object]:
-        yield {
-            "messages": [
-                HumanMessage("Quiz me on pods"),
-                AIMessage(
-                    "",
-                    tool_calls=[{"name": "write_quiz", "args": {}, "id": "bad"}],
-                ),
-                ToolMessage(
-                    "The quiz isn't sound.",
-                    name="write_quiz",
-                    tool_call_id="bad",
-                    status="error",
-                ),
-                AIMessage(
-                    "",
-                    tool_calls=[{"name": "write_quiz", "args": {}, "id": "good"}],
-                ),
-                ToolMessage(QUIZ, name="write_quiz", tool_call_id="good"),
-                AIMessage("Your quiz on pods is ready."),
-            ]
-        }
+        yield (
+            (),
+            {
+                "messages": [
+                    HumanMessage("Quiz me on pods"),
+                    AIMessage(
+                        "",
+                        tool_calls=[{"name": "write_quiz", "args": {}, "id": "bad"}],
+                    ),
+                    ToolMessage(
+                        "The quiz isn't sound.",
+                        name="write_quiz",
+                        tool_call_id="bad",
+                        status="error",
+                    ),
+                    AIMessage(
+                        "",
+                        tool_calls=[{"name": "write_quiz", "args": {}, "id": "good"}],
+                    ),
+                    ToolMessage(QUIZ, name="write_quiz", tool_call_id="good"),
+                    AIMessage("Your quiz on pods is ready."),
+                ]
+            },
+        )
 
 
 @asynccontextmanager
@@ -138,15 +141,26 @@ def test_links_in_a_task_report_are_not_counted_as_links_the_user_gave():
 
 class SavingGraph:
     async def astream(self, *args: object, **kwargs: object) -> AsyncIterator[object]:
-        yield {
-            "messages": [HumanMessage("What is Kamal?")],
-            "notes": {"kamal.md": ["Draft."]},
-        }
-        yield {
-            "messages": [AIMessage("Kamal deploys containers.")],
-            "notes": {"kamal.md": ["Saved."]},
-            "saved_notes": {"kamal.md": ["Saved."]},
-        }
+        yield (("tools:1",), {"messages": [HumanMessage("What is Kamal?")]})
+        yield (
+            ("tools:1", "agent:2"),
+            {
+                "messages": [HumanMessage("What is Kamal?")],
+                "notes": {"kamal.md": ["Draft."]},
+            },
+        )
+        yield (
+            ("tools:1", "agent:2", "tools:3"),
+            {"messages": [AIMessage("A researcher's answer.")], "notes": {}},
+        )
+        yield (
+            ("tools:1",),
+            {
+                "messages": [AIMessage("Kamal deploys containers.")],
+                "notes": {"kamal.md": ["Saved."]},
+                "saved_notes": {"kamal.md": ["Saved."]},
+            },
+        )
 
 
 @asynccontextmanager
@@ -159,6 +173,25 @@ async def test_a_research_call_keeps_the_notes_it_saved():
 
     assert state["notes"] == {"kamal.md": ["Saved."]}
     assert state["saved_notes"] == {"kamal.md": ["Saved."]}
+
+
+async def test_a_research_call_sends_its_agents_notes_but_not_a_subagents(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    sent: list[object] = []
+
+    async def send(_: object, shared: object) -> None:
+        sent.append(shared)
+
+    monkeypatch.setattr(
+        "src.agents.zumi.tools.research_agent.adispatch_custom_event", send
+    )
+    await research_turn(zumi_graph(_saving), "What is Kamal?")
+
+    assert sent == [
+        {"notes": {"kamal.md": ["Draft."]}},
+        {"notes": {"kamal.md": ["Saved."]}, "saved_notes": {"kamal.md": ["Saved."]}},
+    ]
 
 
 async def test_a_stop_while_the_notes_are_sent_closes_the_research_agent_with_the_turn(
@@ -199,11 +232,14 @@ async def test_a_stop_while_the_notes_are_sent_closes_the_research_agent_with_th
 
 class FailingAfterSaveGraph:
     async def astream(self, *args: object, **kwargs: object) -> AsyncIterator[object]:
-        yield {
-            "messages": [AIMessage("Kamal deploys containers.")],
-            "notes": {"kamal.md": ["Saved."]},
-            "saved_notes": {"kamal.md": ["Saved."]},
-        }
+        yield (
+            (),
+            {
+                "messages": [AIMessage("Kamal deploys containers.")],
+                "notes": {"kamal.md": ["Saved."]},
+                "saved_notes": {"kamal.md": ["Saved."]},
+            },
+        )
         raise RateLimitError(
             "Listing the sources failed",
             response=httpx.Response(
