@@ -687,7 +687,7 @@ def test_a_tool_error_the_model_sees_is_its_result_and_the_run_goes_on(
         (
             ScriptedChatModel(replies=[_call("look_up_name")]),
             "recursion_limit",
-            "Recursion limit of 15 reached",
+            "Recursion limit of 25 reached",
         ),
         (BrokenChatModel(replies=[]), "model_error", "model overloaded"),
     ],
@@ -793,7 +793,11 @@ def _resume(thread: str, run_id: str, interrupt_id: str) -> dict[str, object]:
         "runId": run_id,
         "messages": [],
         "resume": [
-            {"interruptId": interrupt_id, "status": "resolved", "payload": "yes"}
+            {
+                "interruptId": interrupt_id,
+                "status": "resolved",
+                "payload": {"type": "approve"},
+            }
         ],
     }
 
@@ -825,8 +829,8 @@ def test_a_run_that_waits_for_the_user_ends_interrupted_and_a_resume_goes_on(
 
     assert asked[-1]["type"] == "RUN_FINISHED"
     assert outcome["type"] == "interrupt"
-    assert outcome["interrupts"][0]["metadata"]["langgraph"]["raw"] == {
-        "greet": "Lovelace"
+    assert outcome["interrupts"][0]["metadata"]["langgraph"]["raw"]["args"] == {
+        "person": "Lovelace"
     }
     assert not any(e["type"] == "CUSTOM" for e in asked)
     assert waiting.json()["status"] == "interrupted"
@@ -834,7 +838,7 @@ def test_a_run_that_waits_for_the_user_ends_interrupted_and_a_resume_goes_on(
     assert "outcome" not in resumed[-1] or resumed[-1]["outcome"] is None
     assert _text(resumed) == "Hello, Ada!"
     assert [m.text for m in model.requests[1] if m.type == "tool"] == [
-        "The user said: yes"
+        "Greeted Lovelace"
     ]
     assert [(m["role"], m["content"], m["runId"]) for m in transcript.json()] == [
         ("user", "Greet Lovelace", RUN_1),

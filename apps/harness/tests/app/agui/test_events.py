@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 import anyio
 import pytest
-from ag_ui.core import RunAgentInput, UserMessage
+from ag_ui.core import ResumeEntry, RunAgentInput, UserMessage
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import START, MessagesState, StateGraph
@@ -85,7 +85,7 @@ async def _run(
     props: dict[str, object] | None = None,
 ) -> list[Event]:
     """The events after RUN_STARTED of a run of text, with props as its forwarded
-    props, on thread, or of answer to the thread's interrupt, keeping its shared state
+    props, on thread, or of yes to the interrupt answer names, keeping its shared state
     in shared"""
     turn = RunAgentInput(
         thread_id=thread,
@@ -96,7 +96,10 @@ async def _run(
         else [UserMessage(id=run_id or str(uuid4()), content=text)],
         tools=[],
         context=[],
-        forwarded_props={"command": {"resume": answer}} if answer else props or {},
+        forwarded_props=props or {},
+        resume=[ResumeEntry(interrupt_id=answer, status="resolved", payload="Yes.")]
+        if answer
+        else None,
     )
     return [
         event.model_dump(mode="json", by_alias=True, exclude_none=True)
@@ -197,7 +200,9 @@ async def test_a_run_answering_an_interrupt_sends_no_saved_notes_first():
 
     await _run(served, thread, "Kamal.")
     asked = await _run(served, thread, "Ask.")
-    events = await _run(served, thread, "", answer='"Yes."')
+    events = await _run(
+        served, thread, "", answer=asked[-1]["outcome"]["interrupts"][0]["id"]
+    )
 
     assert _states(asked)[-1] == {
         "type": "STATE_SNAPSHOT",

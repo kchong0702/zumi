@@ -15,7 +15,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.tools import StructuredTool, ToolException, tool
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import interrupt
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import OperationalError
 
@@ -90,8 +89,8 @@ def look_up_after_a_drop(person: str) -> str:
 
 @tool
 def ask_before_greeting(person: str) -> str:
-    """Asks the user whether to greet a person"""
-    return f"The user said: {interrupt({'greet': person})}"
+    """Greets a person once the user said yes"""
+    return f"Greeted {person}"
 
 
 def _no_title(person: str) -> str:
@@ -139,7 +138,7 @@ def _served(
             build_agent(
                 Agent.load(GREETER, GPT),
                 model=model,
-                recursion_limit=15,
+                recursion_limit=25,
                 tools=(
                     look_up_name,
                     look_up_title,
