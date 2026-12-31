@@ -384,6 +384,14 @@ async fn answers_a_bad_message_with_bad_request(_: PgPoolOptions, options: PgCon
             decide_approval(&json!({ "type": "edit" })),
         ),
         (
+            "always allowing without the tool",
+            decide_approval(&json!({ "type": "always_allow" })),
+        ),
+        (
+            "always allowing a tool whose name isn't one",
+            decide_approval(&json!({ "type": "always_allow", "tool": "gmail/send" })),
+        ),
+        (
             "a resume without a runId",
             r#"{"type":"resume","lastEventId":3}"#.to_owned(),
         ),
