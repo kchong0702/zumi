@@ -171,7 +171,7 @@ def test_an_open_answer_outside_a_run_is_marked_by_the_model(realm: Realm):
         client.app.state.mark_model = lambda: marker
         client.portal.call(create_quiz, client.app.state.sessions, quiz)
         answered = client.post(
-            f"/learner/quizzes/{quiz.id}/answers",
+            f"/learner/quizzes/{quiz.id}/answers?dailyLimit=5",
             headers=realm.headers(),
             json=[{"question": 1, "text": "To group containers"}],
         )
@@ -187,7 +187,7 @@ def test_an_answer_whose_level_cannot_be_saved_can_be_given_again(realm: Realm):
 
     def answer(client: TestClient) -> int:
         return client.post(
-            f"/learner/quizzes/{check}/answers",
+            f"/learner/quizzes/{check}/answers?dailyLimit=5",
             headers=realm.headers(),
             json=[{"question": 1, "choice": 1}],
         ).status_code
@@ -219,7 +219,7 @@ def test_the_last_two_answers_at_once_record_the_result_once(realm: Realm):
             responses = await asyncio.gather(
                 *(
                     client.post(
-                        f"/learner/quizzes/{quiz.id}/answers",
+                        f"/learner/quizzes/{quiz.id}/answers?dailyLimit=5",
                         headers=realm.headers(),
                         json=[{"question": question, "choice": 1}],
                     )
@@ -294,7 +294,7 @@ def test_a_threads_quizzes_show_what_was_answered_and_no_right_answer_before_tha
 
         def answer(question: int, choice: int) -> httpx.Response:
             return client.post(
-                f"/learner/quizzes/{quiz.id}/answers",
+                f"/learner/quizzes/{quiz.id}/answers?dailyLimit=5",
                 headers=realm.headers(),
                 json=[{"question": question, "choice": choice}],
             )
