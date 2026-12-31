@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from ag_ui_langgraph.utils import agui_messages_to_langchain
 from deepagents.backends import FilesystemBackend
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -264,7 +265,7 @@ async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumi
     ).ainvoke(
         {
             **(task.forwarded_props or {}),
-            "messages": [HumanMessage(message.content) for message in task.messages],
+            "messages": agui_messages_to_langchain(task.messages),
         },
         {"configurable": {"thread_id": task.thread_id}},
     )
