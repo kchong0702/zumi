@@ -318,7 +318,7 @@ The research agent Zumi runs gets Zumi's task, not the user's words, so it recor
 
 `GET /learner/topics` (`src/app/learner/router.py`) returns the caller's topics, each with its level, repeat and last explanation, for the app (#76). It takes the same bearer token as the agents' routes.
 
-`tests/features/quizzes/test_learner.py` checks that a topic goes from `new` to `known` after a passed quiz and to `fading` sixty days later, that a claim makes it `claimed` and a failed quiz `new`, the repeat rule and its log, that a follow-up in the same chat is no repeat but the same question in another chat is, the memory copy, that the research agent is told a new topic in full and a known one short, and that a failed tagging leaves the turn alone. `tests/agents/zumi/test_zumi.py` checks, on the real store, that a topic the user tells Zumi they know reaches the research agent in a subject chat as `claimed` and is listed by `GET /learner/topics`.
+`tests/features/quizzes/test_learner.py` checks that a topic goes from `new` to `known` after a passed quiz and to `fading` sixty days later, that a claim makes it `claimed` and a failed quiz `new`, the repeat rule and its log, that a follow-up in the same chat is no repeat but the same question in another chat is, that the research agent is told a new topic in full and a known one short, and that a failed tagging leaves the turn alone. `tests/agents/zumi/test_zumi.py` checks, on the real store, that a topic the user tells Zumi they know reaches the research agent in a subject chat as `claimed` and is listed by `GET /learner/topics`.
 
 ### Quizzes
 
