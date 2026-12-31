@@ -125,7 +125,11 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
         Some(json!({
             "threadId": user,
             "runId": run_id,
-            "messages": [{ "id": run_id, "role": "user", "content": "Hi Zumi" }],
+            "messages": [{
+                "id": run_id,
+                "role": "user",
+                "content": [{ "type": "text", "text": "Hi Zumi" }],
+            }],
             "state": {},
             "tools": [],
             "context": [],
