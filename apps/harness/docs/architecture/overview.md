@@ -1277,7 +1277,7 @@ When the diagrammer ends without a drawing that passes, its run fails, or the sa
 
 A redraw first deletes the path's drawing of the earlier spec. So when it falls back to Mermaid or fails, or the diagrammer asks a question instead, the note's embed names no file, `links_work` fails the save, and the research agent must take the embed out or draw again: a drawing of an old spec never stands in for the new one. Saving the fallback in its place wouldn't do, since a Mermaid block is no file.
 
-A path outside `/wiki/`, in `sources/` or a hidden folder, or not ending in `.drawio.svg`, is refused, and so is a file the run didn't draw, so a drawing never overwrites the user's. `draw_diagram` is the only way the research agent saves a drawing: the builder's filesystem rules refuse its `write_file` and `edit_file` on any `.svg` file in the wiki, so it can't write or change one past the checks. The saved file is a plain file in the checkout, which the wiki's save commits with the note.
+A path outside `/wiki/`, in `sources/` or a hidden folder, or not ending in `.drawio.svg`, is refused, and so is a file the run didn't draw, so a drawing never overwrites the user's. `draw_diagram` is the only way the research agent saves a drawing: Sothoth has no `write_file`, and the builder's filesystem rules refuse its `edit_file` on any `.svg` file in the wiki, so it can't write or change one past the checks. The saved file is a plain file in the checkout, which the wiki's save commits with the note.
 
 ```mermaid
 sequenceDiagram
