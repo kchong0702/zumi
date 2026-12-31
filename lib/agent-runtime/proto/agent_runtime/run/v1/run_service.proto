@@ -6,16 +6,6 @@ import "agent_runtime/run/v1/event.proto";
 import "agent_runtime/run/v1/run.proto";
 import "google/protobuf/timestamp.proto";
 
-service RunService {
-  rpc CreateRun(CreateRunRequest) returns (CreateRunResponse);
-  rpc GetRun(GetRunRequest) returns (GetRunResponse);
-  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
-  rpc UpdateRun(UpdateRunRequest) returns (UpdateRunResponse);
-  rpc SendRunNow(SendRunNowRequest) returns (SendRunNowResponse);
-  rpc CancelRun(CancelRunRequest) returns (CancelRunResponse);
-  rpc StreamRun(StreamRunRequest) returns (stream StreamRunResponse);
-}
-
 message CreateRunRequest {
   string run_id = 1;
   string thread_id = 2;
@@ -105,4 +95,14 @@ message StreamRunResponse {
     StoredEvent event = 2;
     End end = 3;
   }
+}
+
+service RunService {
+  rpc CreateRun(CreateRunRequest) returns (CreateRunResponse);
+  rpc GetRun(GetRunRequest) returns (GetRunResponse);
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
+  rpc UpdateRun(UpdateRunRequest) returns (UpdateRunResponse);
+  rpc SendRunNow(SendRunNowRequest) returns (SendRunNowResponse);
+  rpc CancelRun(CancelRunRequest) returns (CancelRunResponse);
+  rpc StreamRun(StreamRunRequest) returns (stream StreamRunResponse);
 }

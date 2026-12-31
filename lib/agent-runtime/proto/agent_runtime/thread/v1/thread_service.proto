@@ -4,13 +4,6 @@ package agent_runtime.thread.v1;
 
 import "agent_runtime/thread/v1/thread.proto";
 
-service ThreadService {
-  rpc GetThread(GetThreadRequest) returns (GetThreadResponse);
-  rpc CancelThread(CancelThreadRequest) returns (CancelThreadResponse);
-  rpc ReleaseThread(ReleaseThreadRequest) returns (ReleaseThreadResponse);
-  rpc DeleteThread(DeleteThreadRequest) returns (DeleteThreadResponse);
-}
-
 message GetThreadRequest {
   string thread_id = 1;
 }
@@ -41,3 +34,10 @@ message DeleteThreadRequest {
 }
 
 message DeleteThreadResponse {}
+
+service ThreadService {
+  rpc GetThread(GetThreadRequest) returns (GetThreadResponse);
+  rpc CancelThread(CancelThreadRequest) returns (CancelThreadResponse);
+  rpc ReleaseThread(ReleaseThreadRequest) returns (ReleaseThreadResponse);
+  rpc DeleteThread(DeleteThreadRequest) returns (DeleteThreadResponse);
+}

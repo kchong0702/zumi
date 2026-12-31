@@ -5,15 +5,6 @@ package agent_runtime.checkpoint.v1;
 import "agent_runtime/checkpoint/v1/checkpoint.proto";
 import "agent_runtime/checkpoint/v1/write.proto";
 
-service CheckpointService {
-  rpc GetCheckpointTuple(GetCheckpointTupleRequest) returns (GetCheckpointTupleResponse);
-  rpc ListCheckpoints(ListCheckpointsRequest) returns (stream ListCheckpointsResponse);
-  rpc GetDeltaChannelHistory(GetDeltaChannelHistoryRequest) returns (GetDeltaChannelHistoryResponse);
-  rpc PutCheckpoint(PutCheckpointRequest) returns (PutCheckpointResponse);
-  rpc PutWrites(PutWritesRequest) returns (PutWritesResponse);
-  rpc DeleteThreadCheckpoints(DeleteThreadCheckpointsRequest) returns (DeleteThreadCheckpointsResponse);
-}
-
 message GetCheckpointTupleRequest {
   string thread_id = 1;
   string checkpoint_ns = 2;
@@ -66,3 +57,12 @@ message DeleteThreadCheckpointsRequest {
 }
 
 message DeleteThreadCheckpointsResponse {}
+
+service CheckpointService {
+  rpc GetCheckpointTuple(GetCheckpointTupleRequest) returns (GetCheckpointTupleResponse);
+  rpc ListCheckpoints(ListCheckpointsRequest) returns (stream ListCheckpointsResponse);
+  rpc GetDeltaChannelHistory(GetDeltaChannelHistoryRequest) returns (GetDeltaChannelHistoryResponse);
+  rpc PutCheckpoint(PutCheckpointRequest) returns (PutCheckpointResponse);
+  rpc PutWrites(PutWritesRequest) returns (PutWritesResponse);
+  rpc DeleteThreadCheckpoints(DeleteThreadCheckpointsRequest) returns (DeleteThreadCheckpointsResponse);
+}
