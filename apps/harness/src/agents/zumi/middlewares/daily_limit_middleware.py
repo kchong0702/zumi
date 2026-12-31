@@ -1,22 +1,28 @@
-from typing import Any, override
+from typing import Annotated, Any, NotRequired, override
 from uuid import UUID, uuid4
 
 from ag_ui_langgraph import CustomEventNames
-from langchain.agents.middleware import AgentMiddleware, hook_config
+from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
+from langchain.agents.middleware.types import PrivateStateAttr
 from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AIMessage
+from langgraph.channels.untracked_value import UntrackedValue
 from langgraph.config import get_config
 from langgraph.runtime import Runtime
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.sothoth.middlewares.spend_limit_middleware import daily_limit_answer
-from src.agents.zumi.middlewares.research_mode_middleware import ModeState
 from src.core.config import SpendSettings
 from src.features.runs.repository import create_wake_tomorrow
 
 
-class DailyLimitMiddleware(AgentMiddleware[ModeState]):
-    state_schema = ModeState
+class DailyLimitState(AgentState):
+    over_daily_limit: NotRequired[Annotated[bool, UntrackedValue, PrivateStateAttr]]
+    """Whether the daily limit ended this run, never checkpointed"""
+
+
+class DailyLimitMiddleware(AgentMiddleware[DailyLimitState]):
+    state_schema = DailyLimitState
 
     def __init__(
         self,
@@ -34,7 +40,7 @@ class DailyLimitMiddleware(AgentMiddleware[ModeState]):
     @override
     @hook_config(can_jump_to=["end"])
     async def abefore_agent(
-        self, state: ModeState, runtime: Runtime
+        self, state: DailyLimitState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Ends the turn at the limit; one that adds no message, a wake, with no answer,
         waking the thread again the next day"""

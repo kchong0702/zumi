@@ -6,13 +6,16 @@ from string import Template
 from typing import Any, override
 
 from babel.numbers import format_currency
-from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    AgentState,
+    ModelRequest,
+    ModelResponse,
+)
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langgraph.runtime import Runtime
 
-from src.agents.enums import Mode
 from src.agents.prompt import read_prompt
-from src.agents.zumi.middlewares.research_mode_middleware import ModeState
 from src.core.config import SpendSettings
 
 
@@ -26,9 +29,7 @@ def _stop_prompt() -> Template:
     )
 
 
-class RunLimitMiddleware(AgentMiddleware[ModeState]):
-    state_schema = ModeState
-
+class RunLimitMiddleware(AgentMiddleware):
     def __init__(
         self, spend: SpendSettings, run_spent: Callable[[], Awaitable[Decimal]]
     ) -> None:
@@ -38,13 +39,9 @@ class RunLimitMiddleware(AgentMiddleware[ModeState]):
         self._spend = spend
         self._run_spent = run_spent
 
-    async def _reached(self, state: ModeState) -> bool:
-        """Whether the run reached its limit, never in the research modes, where Zumi
-        only hands the message over and the research agent keeps to the limit"""
-        return (
-            state.get("mode", Mode.normal) == Mode.normal
-            and await self._run_spent() >= self._spend.run_limit
-        )
+    async def _reached(self) -> bool:
+        """Whether the run reached its limit"""
+        return await self._run_spent() >= self._spend.run_limit
 
     @override
     async def awrap_model_call(
@@ -53,7 +50,7 @@ class RunLimitMiddleware(AgentMiddleware[ModeState]):
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelResponse:
         """Tells Zumi to answer, with no tool and no skill, once over the limit"""
-        if not await self._reached(request.state):
+        if not await self._reached():
             return await handler(request)
         prompt = _stop_prompt().substitute(
             limit=format_currency(
@@ -75,11 +72,11 @@ class RunLimitMiddleware(AgentMiddleware[ModeState]):
 
     @override
     async def aafter_model(
-        self, state: ModeState, runtime: Runtime
+        self, state: AgentState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Fails every tool call of a model call that ended over the limit"""
         last = state["messages"][-1]
-        if not isinstance(last, AIMessage) or not await self._reached(state):
+        if not isinstance(last, AIMessage) or not await self._reached():
             return None
         return {
             "messages": [
