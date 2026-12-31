@@ -33,6 +33,8 @@ pub fn build(config: Config, runs: AgentRunRepository) -> anyhow::Result<(Router
         .build()
         .context("failed to build the HTTP client")?;
 
+    let zumi_api = ZumiApi::new(http.clone(), &auth, &zumi_api);
+
     let keycloak =
         Arc::new(Keycloak::new(auth, http.clone()).context("failed to build the Keycloak client")?);
 
@@ -40,11 +42,11 @@ pub fn build(config: Config, runs: AgentRunRepository) -> anyhow::Result<(Router
     let users = Arc::new(Users::new(websocket.send_buffer, shutdown.clone()));
 
     let relays = Arc::new(Relays::new(
-        http,
+        Harness::new(http, &harness),
+        zumi_api,
         Arc::clone(&keycloak),
         runs.clone(),
         Arc::clone(&users),
-        &harness,
         relay,
         shutdown.clone(),
     ));
