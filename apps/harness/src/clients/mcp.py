@@ -58,6 +58,17 @@ def read_only(tool: BaseTool) -> bool:
     )
 
 
+MARKETPLACE_ITEM = "com.zumi/marketplace-item"
+"""The _meta key under which the Zumi API names the marketplace item a tool is of"""
+
+
+def switched_off(tool: BaseTool, capabilities_off: Collection[str]) -> bool:
+    """Whether the tool is of a marketplace item named in capabilities_off"""
+    return (tool.metadata or {}).get("mcp", {}).get("tool", {}).get("_meta", {}).get(
+        MARKETPLACE_ITEM
+    ) in capabilities_off
+
+
 def _client(url: str, mcp: McpSettings, run_tokens: RunTokenAuth) -> Client:
     """A client of the MCP server at url with the run's tokens"""
     return Client(
