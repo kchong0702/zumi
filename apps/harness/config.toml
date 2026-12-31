@@ -216,8 +216,6 @@ keep_messages = 20
 max_topics = 5
 max_listed_topics = 500
 known_retrievability = 0.9
-repeat_gap_days = 14
-max_log = 20
 
 [labels]
 model = "glm-5.3"

@@ -1,23 +1,27 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from fastmcp.client.client import CallToolResult
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
+from pydantic import JsonValue
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.sothoth.middlewares.sources_middleware import SourcesState
-from src.agents.sothoth.tools import mark_quiz_tool, write_quiz_tool
+from src.agents.sothoth.tools import (
+    mark_quiz_tool,
+    write_quiz_tool,
+)
 from src.core.config import LearnerSettings, QuizSettings
 from src.features.quizzes.learner_model import Level, get_levels
 from src.features.sources.enums import SourceKind
 from src.features.sources.schemas import SourceRead
 from src.shared.author.enums import Author
-from tests.conftest import DATABASE_URL, USER, ScriptedChatModel
+from tests.conftest import DATABASE_URL, USER, ScriptedChatModel, topic_tags
 
 pytestmark = [
     pytest.mark.postgres,
@@ -108,20 +112,41 @@ OPEN = {
 }
 
 
+class _Hindsight:
+    def __init__(self) -> None:
+        """Hindsight that keeps every retain"""
+        self.retained: list[dict[str, JsonValue]] = []
+
+    async def retain(self, args: dict[str, JsonValue]) -> CallToolResult:
+        """Keeps args"""
+        self.retained.append(args)
+        return CallToolResult(content=[], structured_content=None, meta=None, data=None)
+
+
 def _graph(
     sessions: async_sessionmaker[AsyncSession],
     run_id: UUID,
     model: ScriptedChatModel,
     marker: ScriptedChatModel,
-    store: InMemoryStore,
+    hindsight: _Hindsight,
+    *labels: str,
 ):
     return create_agent(
         model,
         [
-            write_quiz_tool(sessions, UUID(USER), run_id, _Reader(), QuizSettings(), 3),
+            write_quiz_tool(
+                sessions,
+                UUID(USER),
+                run_id,
+                _Reader(),
+                QuizSettings(),
+                3,
+                lambda: ScriptedChatModel(replies=[topic_tags(labels)]),
+                LearnerSettings(),
+            ),
             mark_quiz_tool(
                 sessions,
-                lambda: store,
+                hindsight.retain,
                 UUID(USER),
                 lambda: marker,
                 QuizSettings(),
@@ -138,10 +163,10 @@ def _tool_results(result: dict) -> list[str]:
 
 
 @pytest.mark.usefixtures("snapshot")
-async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_learner_model(
+async def test_a_requested_quiz_is_checked_saved_on_its_label_and_its_result_kept(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
-    store = InMemoryStore()
+    hindsight = _Hindsight()
     model = ScriptedChatModel(
         replies=[
             _call(
@@ -160,7 +185,7 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
     marker = ScriptedChatModel(
         replies=[_call("AnswerMark", reason="It says the pod gets an IP.", right=True)]
     )
-    graph = _graph(sessions, run_id, model, marker, store)
+    graph = _graph(sessions, run_id, model, marker, hindsight, "Kubernetes pods")
     config = {"configurable": {"thread_id": "t"}}
 
     first = await graph.ainvoke({"messages": [HumanMessage("Quiz me on pods")]}, config)
@@ -169,6 +194,7 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
     assert "Question 1 has 2 correct options; give it exactly one." in refused
     assert f"names a line {SOURCE} doesn't have" in refused
     shown = json.loads(saved)
+    assert shown["topic"] == "kubernetes pods"
     assert shown["questions"] == [
         {
             "number": 1,
@@ -203,14 +229,15 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
         "Recorded: passed, on Pods.",
     ]
     [level] = await get_levels(
-        store,
-        UUID(USER),
-        ["Pods"],
-        datetime.now(UTC),
-        LearnerSettings(),
-        thread_id=None,
+        sessions, UUID(USER), ["Kubernetes pods"], datetime.now(UTC), LearnerSettings()
     )
     assert level.level == Level.known
+    assert hindsight.retained == [
+        {
+            "content": "The user got 2 of 2 right in a quiz on kubernetes pods.",
+            "document_id": f"quiz-{shown['quiz_id']}",
+        }
+    ]
 
     model.replies.extend(
         [
@@ -224,13 +251,13 @@ async def test_a_requested_quiz_is_checked_saved_and_its_answers_update_the_lear
     )
     third = await graph.ainvoke({"messages": [HumanMessage("Again")]}, config)
     assert f"Quiz {shown['quiz_id']} was already answered." in _tool_results(third)[-1]
+    assert len(hindsight.retained) == 1
 
 
 @pytest.mark.usefixtures("snapshot")
 async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID
 ):
-    store = InMemoryStore()
     model = ScriptedChatModel(
         replies=[
             _call(
@@ -247,7 +274,7 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
         run_id,
         model,
         ScriptedChatModel(replies=[]),
-        store,
+        _Hindsight(),
     )
     config = {"configurable": {"thread_id": "t"}}
     first = await graph.ainvoke({"messages": [HumanMessage("What is a pod?")]}, config)
@@ -264,11 +291,10 @@ async def test_a_wrong_choice_fails_the_quiz_and_gives_the_right_option(
         "Recorded: not passed, on Pods.",
     ]
     [level] = await get_levels(
-        store,
+        sessions,
         UUID(USER),
         ["Pods"],
-        datetime.now(UTC),
+        datetime.now(UTC) + timedelta(days=1),
         LearnerSettings(),
-        thread_id=None,
     )
-    assert level.level == Level.new
+    assert level.level == Level.fading

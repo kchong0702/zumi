@@ -28,14 +28,13 @@ router = APIRouter(prefix="/learner")
 async def topic_levels(
     request: Request, user: Annotated[User, Depends(current_user)]
 ) -> list[TopicLevel]:
-    """How well the caller knows each of their topics now"""
+    """How well the caller knows each topic they have a marked quiz on now"""
     return await get_levels(
-        request.app.state.store,
+        request.app.state.sessions,
         user.id,
         None,
         datetime.now(UTC),
         request.app.state.learner,
-        thread_id=None,
     )
 
 
@@ -67,7 +66,6 @@ async def answer_quiz(
         ]
         await record_marks(
             request.app.state.sessions,
-            request.app.state.store,
             user.id,
             quiz,
             ordered,

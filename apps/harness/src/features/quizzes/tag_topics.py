@@ -22,9 +22,6 @@ class TopicTags(BaseModel):
     topics: list[str]
     """The topics the message asks or talks about, most central first"""
 
-    claimed: list[str]
-    """The topics the user says in the message that they already know"""
-
 
 @cache
 def _tag_prompt() -> Template:
@@ -37,9 +34,9 @@ async def tag_topics(
     message: str,
     known: Sequence[str],
     max_topics: int,
-) -> TopicTags:
-    """The first max_topics topics of message and those it claims, as a new chat
-    model from model names them, reusing the names of known topics"""
+) -> list[str]:
+    """The first max_topics topics of message, as a new chat model from model names
+    them, reusing the names of known topics"""
     tags = TopicTags.model_validate(
         await model()
         .with_structured_output(TopicTags, method="function_calling")
@@ -56,4 +53,4 @@ async def tag_topics(
             config={"metadata": {"lc_source": "learner", **internal_call_metadata()}},
         )
     )
-    return TopicTags(topics=tags.topics[:max_topics], claimed=tags.claimed[:max_topics])
+    return tags.topics[:max_topics]

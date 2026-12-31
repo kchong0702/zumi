@@ -131,7 +131,7 @@ def test_a_check_answered_outside_a_run_is_marked_once_and_updates_the_topics_le
     assert answered.status_code == 200
     assert answered.json() == [{"question": 1, "right": True, "reason": "Right."}]
     assert [(topic["topic"], topic["level"]) for topic in levels.json()] == [
-        ("Pods", "known")
+        ("pods", "known")
     ]
     assert again.status_code == 409
     assert missing.status_code == 404

@@ -1,15 +1,15 @@
 ---
 name: quiz
-description: Write a quiz or a check question from the sources you read, and mark the user's answers. Read this only when the user asks for a quiz, answers one, or a topic's level asks you to end with a check question.
+description: Write a quiz or a check question from the sources you read, and mark the user's answers. Read this only when the user asks for a quiz, answers one, or says they already know a topic you explain.
 metadata:
   author: "kchong0702"
   version: "1.0"
-  include_tools: write_quiz mark_quiz
+  include_tools: get_topic_levels write_quiz mark_quiz
 ---
 
 # Quiz
 
-Write a quiz only when the user asks for one. Never offer one or add one they didn't ask for. A check question is the one exception: end an answer with one only when a topic's level asks for it.
+Write a quiz only when the user asks for one. Never offer one or add one they didn't ask for. A check question is the one exception: end an answer with one when the user says they already know the topic you explain.
 
 ## Writing a quiz
 

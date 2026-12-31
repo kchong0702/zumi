@@ -879,21 +879,15 @@ class LearnerSettings(BaseModel):
     )
 
     max_topics: int = Field(default=5, gt=0)
-    """Most topics one message is tagged with"""
+    """Most topics get_topic_levels names in one question"""
 
     max_listed_topics: int = Field(default=500, gt=0)
     """Most of the user's topics the labels model is shown and the levels endpoint
     lists"""
 
     known_retrievability: float = Field(default=0.9, gt=0, lt=1)
-    """FSRS's chance the user still recalls a topic below which a known topic is
-    fading, and the retention its schedule aims for"""
-
-    repeat_gap_days: float = Field(default=14, gt=0)
-    """Days since a topic was last seen after which asking it again gets a recap"""
-
-    max_log: int = Field(default=20, gt=0)
-    """Most seen entries and repeats kept per topic, the latest"""
+    """FSRS's chance the user still recalls a topic at or below which it is fading,
+    and the retention its schedule aims for"""
 
 
 class QuizSettings(BaseModel):
