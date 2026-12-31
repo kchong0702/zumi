@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.outputs import ChatGenerationChunk
 from sqlalchemy import Engine
 
-from src.agents.sothoth.nodes import _noted
+from src.agents.sothoth.nodes import noted
 from src.clients.zumi_api import WikiAccess
 from src.core.config import BrowserServer, get_settings
 from tests.agents.sothoth.test_wiki import (
@@ -61,6 +61,17 @@ def _writer(section: str) -> ScriptedChatModel:
     return ScriptedChatModel(replies=[AIMessage(section)])
 
 
+def _shown(events: list[Event]) -> dict[str, object]:
+    """The shared state the client shows after events"""
+    state: dict[str, object] = {}
+    for event in events:
+        if event["type"] == "STATE_SNAPSHOT":
+            state = event["snapshot"]
+        elif event["type"] == "STATE_DELTA":
+            state = jsonpatch.apply_patch(state, event["delta"])
+    return state
+
+
 @dataclass
 class WikiApiStandIn(ZumiApiStandIn):
     wiki: WikiAccess | None = None
@@ -98,7 +109,7 @@ def api(
 @pytest.mark.parametrize(
     "thread", [("note", "deploy"), ("general",)], ids=["note", "general"]
 )
-def test_a_note_with_a_broken_link_is_sent_back_and_arrives_fixed_in_the_state(
+def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_delta(
     database: Engine,
     api: WikiApiStandIn,
     browser: BrowserServer,
@@ -137,14 +148,14 @@ def test_a_note_with_a_broken_link_is_sent_back_and_arrives_fixed_in_the_state(
         )
     events = [event for _, event in _events(response)]
 
-    state = [e for e in events if e["type"] in ("STATE_SNAPSHOT", "STATE_DELTA")]
-    assert [e["type"] for e in state] == ["STATE_SNAPSHOT"]
-    assert state[0]["snapshot"]["notes"]["deploy/kamal.md"] == [
-        "# Kamal",
-        "\n\n## What Kamal does",
-        f"\n\nKamal deploys containers to plain Docker hosts [{ARTICLE_ID}:2].",
+    shown = [
+        _shown(events[: i + 1]).get("notes")
+        for i, event in enumerate(events)
+        if event["type"] in ("STATE_SNAPSHOT", "STATE_DELTA")
+    ]
+    assert [notes["deploy/kamal.md"][3] for notes in shown if notes] == [
+        f" It is to Docker hosts what [[argocd]] is to Kubernetes [{ARTICLE_ID}:2].",
         f" It is to Docker hosts what ArgoCD is to Kubernetes [{ARTICLE_ID}:2].",
-        "\n",
     ]
     sent_back = research.requests[4][-1]
     assert isinstance(sent_back, HumanMessage)
@@ -152,9 +163,8 @@ def test_a_note_with_a_broken_link_is_sent_back_and_arrives_fixed_in_the_state(
         sent_back.text
     )
     landed = (_landed(wiki_repo, tmp_path) / "deploy/kamal.md").read_text()
-    shown = state[0]["snapshot"]
     assert (
-        "".join(shown["notes"]["deploy/kamal.md"])
+        "".join(_shown(events)["notes"]["deploy/kamal.md"])
         == landed
         == f"# Kamal\n\n## What Kamal does\n\n{KAMAL}\n".replace("[[argocd]]", "ArgoCD")
     )
@@ -163,6 +173,50 @@ def test_a_note_with_a_broken_link_is_sent_back_and_arrives_fixed_in_the_state(
         for e in events
         if e["type"] == "TEXT_MESSAGE_CONTENT" and e["metadata"]["agent"] != "zumi"
     ] == ["Kamal deploys containers to Docker hosts."]
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(
+    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+)
+def test_a_note_reaches_the_client_while_the_research_agent_still_works(
+    database: Engine,
+    api: WikiApiStandIn,
+    browser: BrowserServer,
+    web: None,
+):
+    research = ScriptedChatModel(
+        replies=[
+            *NOTED,
+            _call("ls", "call-ls", path="/wiki/deploy"),
+            AIMessage("Kamal deploys containers to Docker hosts."),
+        ]
+    )
+    writer = _writer(KAMAL.replace("[[argocd]]", "ArgoCD"))
+
+    with _app(
+        HandingOverChatModel(replies=[]), research, browser, writer=writer
+    ) as client:
+        response = client.post(
+            "/runs",
+            headers=api.realm.headers(),
+            json={
+                "threadId": _thread(client, api.realm, "note", "deploy"),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": "Note Kamal."}],
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT, "mode": "research"},
+            },
+        )
+    events = [event for _, event in _events(response)]
+
+    noted = next(i for i in range(len(events)) if _shown(events[: i + 1]).get("notes"))
+    listed = next(
+        i
+        for i, event in enumerate(events)
+        if event["type"] == "TOOL_CALL_START" and event["toolCallName"] == "ls"
+    )
+    assert noted < listed
+    assert list(_shown(events[: noted + 1])["notes"]) == ["deploy/kamal.md"]
 
 
 @pytest.mark.postgres
@@ -280,17 +334,6 @@ class _StuckChatModel(ScriptedChatModel):
             yield chunk
 
 
-def _shown(events: list[Event]) -> dict[str, object]:
-    """The shared state the client shows after events"""
-    state: dict[str, object] = {}
-    for event in events:
-        if event["type"] == "STATE_SNAPSHOT":
-            state = event["snapshot"]
-        elif event["type"] == "STATE_DELTA":
-            state = jsonpatch.apply_patch(state, event["delta"])
-    return state
-
-
 @pytest.mark.postgres
 @pytest.mark.skipif(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
@@ -299,7 +342,7 @@ def _shown(events: list[Event]) -> dict[str, object]:
     "thread", [("note", "deploy"), ("general",)], ids=["note", "general"]
 )
 @pytest.mark.parametrize("cancelled", [False, True], ids=["save fails", "cancelled"])
-def test_a_research_turn_that_keeps_no_notes_never_shows_them(
+def test_a_research_turn_that_keeps_no_notes_ends_showing_none(
     database: Engine,
     api: WikiApiStandIn,
     browser: BrowserServer,
@@ -349,11 +392,7 @@ def test_a_research_turn_that_keeps_no_notes_never_shows_them(
 
     assert events[-1]["type"] == "RUN_FINISHED"
     assert events[-1].get("outcome") == ({"type": "cancelled"} if cancelled else None)
-    assert all(
-        not _shown(events[: i + 1]).get("notes")
-        for i, event in enumerate(events)
-        if event["type"].startswith("STATE")
-    )
+    assert not _shown(events).get("notes")
     assert replayed == events
 
 
@@ -372,7 +411,7 @@ def test_a_page_shows_as_its_text_with_its_line_ends_and_any_bad_byte_as_ufffd(
 ):
     (tmp_path / "p.md").write_bytes(page)
 
-    notes = _noted(tmp_path, ["p.md"], 1000)
+    notes = noted(tmp_path, ["p.md"], 1000)
 
     assert "".join(notes["p.md"] or []) == shown
 
@@ -385,6 +424,6 @@ def test_a_page_past_what_the_notes_hold_shows_as_none(tmp_path: Path):
     }.items():
         (tmp_path / page).write_text(text)
 
-    notes = _noted(tmp_path, ["a.md", "b.md", "c.md"], 10)
+    notes = noted(tmp_path, ["a.md", "b.md", "c.md"], 10)
 
     assert notes == {"a.md": ["A one."], "b.md": None, "c.md": ["C."]}
