@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.actor import current_actor
 from src.features.runs import models
-from src.features.runs.constants import MEMORY_AGENT, WAKE_CLIENT
+from src.features.runs.constants import MEMORY_AGENT, SCHEDULE, WAKE_CLIENT
 from src.features.runs.enums import RunSignal
 from src.features.runs.schemas import ModelUsage, RunInputWrite, RunRead, ToolUsage
 from src.features.runs.selects import page_start
@@ -236,7 +236,7 @@ async def create_or_update_run(
                 id=run_id,
                 thread_id=thread_id,
                 client_id=run.client_id,
-                scheduled=(run.turn.forwarded_props or {}).get("source") == "schedule",
+                scheduled=(run.turn.forwarded_props or {}).get("source") == SCHEDULE,
             )
             .on_conflict_do_nothing()
             .returning(models.Run.id)
