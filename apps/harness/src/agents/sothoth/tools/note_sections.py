@@ -247,9 +247,8 @@ def note_tools(
     settings: WikiSettings,
     max_cited_lines: int,
 ) -> list[BaseTool]:
-    """plan_note, which plans a wiki page in the checkout at wiki on lines of snapshots
-    reader holds, and write_section, which has a new chat model from writer write its
-    next section, citing at most max_cited_lines lines at once"""
+    """plan_note, which plans a wiki page on lines of reader's snapshots, and
+    write_section, which has a chat model from writer write the plan's next section"""
     writing: set[str] = set()
     failures: dict[str, Counter[str]] = {}
 
