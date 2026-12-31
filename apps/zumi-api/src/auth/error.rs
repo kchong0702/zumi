@@ -29,7 +29,7 @@ impl ErrorCode {
             Self::InvalidRequest => "The request is not valid.",
             Self::InvalidGrant => "Keycloak refused the sign-in. Sign in again.",
             Self::Unauthorized => "Your session has ended. Sign in again.",
-            Self::Forbidden => "Only the harness may do this.",
+            Self::Forbidden => "This caller may not do this.",
             Self::NotFound => "There is no such run.",
             Self::SignInNeeded => "Sign in again so Zumi can act for you.",
             Self::RunEnded => "The run has ended.",
@@ -75,7 +75,7 @@ pub(crate) enum Error {
     Unauthorized,
     #[error("the caller's token was refused: {0}")]
     Caller(VerifyError),
-    #[error("the caller is not the harness")]
+    #[error("the caller is not the service the route is for")]
     Forbidden,
     #[error("no such run")]
     NotFound,

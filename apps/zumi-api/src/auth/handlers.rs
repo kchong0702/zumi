@@ -70,15 +70,8 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Error> {
         let auth = Arc::<Auth>::from_ref(state);
-        let token = bearer(&parts.headers).ok_or(Error::Caller(VerifyError::MissingBearer))?;
 
-        let client = auth
-            .keycloak
-            .verify_client(token)
-            .await
-            .map_err(Error::Caller)?;
-
-        if client == auth.runs.client_id {
+        if client_of(parts, &auth).await? == auth.runs.client_id {
             Ok(Self)
         } else {
             Err(Error::Forbidden)
