@@ -1543,9 +1543,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:
-        """Refuses a model [models] offers that [spend.prices] gives no price, and a
-        paid provider [spend.tool_prices] gives none or 0, and an E2B key without a
-        price"""
+        """Refuses a model, a paid provider or an E2B key that [spend] gives no price, or a
+        provider price of 0"""
         for name in self.models:
             if name not in self.spend.prices:
                 raise ValueError(f"{name} has no price in [spend.prices]")

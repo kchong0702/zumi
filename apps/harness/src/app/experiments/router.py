@@ -110,8 +110,7 @@ async def under_daily_limit(
     service: Annotated[ExperimentService, Depends(experiments)],
     daily_limit: Annotated[float, Query(alias="dailyLimit", gt=0, allow_inf_nan=False)],
 ) -> None:
-    """Refuses the caller's run with 402 once they reached their daily limit, which the
-    Zumi API sends"""
+    """Refuses the caller's run with 402 once they reached their daily limit"""
     refusal = await service.daily_limit_refusal(user.id, daily_limit)
     if refusal is not None:
         raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, refusal)
