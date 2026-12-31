@@ -157,7 +157,7 @@ A run another process starts from the queue or takes over skips the exchange and
 
 ## Sothoth
 
-Sothoth is the research agent, registered in `config.toml` on `openai` `gpt-6-luna`. Zumi hands research to it (see [Zumi](#zumi)), and its prompts call it only "a research agent", so its answers never name it. Its own tools live in `src/agents/sothoth/tools/` and its skills in `src/agents/sothoth/skills/`, because only Sothoth uses them; `web_search` comes from the MCP server:
+Sothoth is the research agent, registered in `config.toml` on `openai` `gpt-6-luna`. Its deep agent runs inside a small LangGraph graph (see [Sothoth's graph](#sothoths-graph)). Zumi hands research to it (see [Zumi](#zumi)), and its prompts call it only "a research agent", so its answers never name it. Its own tools live in `src/agents/sothoth/tools/` and its skills in `src/agents/sothoth/skills/`, because only Sothoth uses them; `web_search` comes from the MCP server:
 
 | Name                       | Kind       | Codename   | Does                                                                                                                                                                                |
 | -------------------------- | ---------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
