@@ -328,8 +328,9 @@ class RunTokenAuth(httpx.Auth):
         self._user_id = user_id
         """The user the run belongs to"""
 
-        self._registered = registered
-        """Whether the run may ask for tokens, false once registering it failed"""
+        self.registered = registered
+        """Whether the run may ask for tokens: not a wake, a harness run or one whose
+        registering failed"""
 
         self._renewing = asyncio.Lock()
         """Held while the run's token is fetched, so calls at once share one token"""
@@ -349,7 +350,7 @@ class RunTokenAuth(httpx.Auth):
     async def _current(self, renew: bool) -> RunToken:
         """The run's token, fetched again when renew is set or it nears expiry; raises
         RunTokenRefused for a run that isn't registered"""
-        if not self._registered:
+        if not self.registered:
             raise RunTokenRefused(
                 "This run could not be registered to act for the user"
             )
@@ -365,7 +366,7 @@ class RunTokenAuth(httpx.Auth):
     async def wiki_access(self) -> WikiAccess:
         """The run's token for its user's wiki, fetched again near expiry; raises
         WikiAccessUnavailable for a run that isn't registered"""
-        if not self._registered:
+        if not self.registered:
             raise WikiAccessUnavailable(
                 "This run could not be registered to act for the user"
             )
@@ -382,7 +383,7 @@ class RunTokenAuth(httpx.Auth):
     ) -> str | None:
         """Keeps a raw source file of the run by its SHA-256 and returns its link, none
         for a run that isn't registered or when it could not be kept"""
-        if not self._registered:
+        if not self.registered:
             return None
         return await self._api.store_source(
             self._run_id, self._user_id, sha256, media_type, content, from_user
