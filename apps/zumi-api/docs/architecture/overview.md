@@ -243,13 +243,13 @@ Errors are those of [chat history](#chat-history), with 502 `approvals_not_loade
 
 ## Usage
 
-`GET /api/usage` answers what the user's runs used and cost in the last 30 UTC days, today included, for the app's Usage page. It takes no query. The harness adds it up on each request (its `GET /usage`); the service checks, exchanges and sends the request on as for chat history, and keeps no copy: `{"days","models","tools","topRuns","defaultRunLimit","defaultDailyLimit","currency"}`.
+`GET /api/usage` answers what the user's runs used and cost in the last 30 UTC days, today included, for the app's Usage page. It takes no query. The harness adds it up on each request (its `GET /usage`); the service checks, exchanges and sends the request on as for chat history, and keeps no copy: `{"days","models","tools","topRuns","defaultDailyLimit","currency"}`.
 
 - **Days.** `[{"day","runs","cost"}]`, one for every day, oldest first, `day` such as `2026-12-26`.
 - **Models.** `[{"agent","model","tokens","cost"}]`, most expensive first. `tokens` is input and output together, and `model` is null when the harness doesn't know it.
 - **Tools.** `[{"tool","provider","calls","failures","cost"}]`, most expensive first. `provider` is null for a tool that reports none, and `cost` is null for one without a price.
 - **Top runs.** `[{"runId","threadId","kind","question","finishedAt","tokens","cost"}]`, the 5 most expensive runs that still exist. `question` is the user's text, null for a run without one.
-- **Default limits.** `defaultRunLimit` and `defaultDailyLimit` are the limits of a user who set none, from the harness's own config. A daily limit the user set is in the [preferences](#preferences), and runs get `[preferences] default_daily_limit` when they set none, so keep the two defaults the same until the harness takes it from each run's settings.
+- **Default limit.** `defaultDailyLimit` is the limit of a user who set none, from the harness's own config. A daily limit the user set is in the [preferences](#preferences), and runs get `[preferences] default_daily_limit` when they set none, so keep the two defaults the same until the harness takes it from each run's settings.
 - **Currency.** `currency`, such as `USD`, is the one of every amount here and of the limits.
 
 Errors are those of [chat history](#chat-history), with 502 `usage_not_loaded` when the usage can't be loaded.

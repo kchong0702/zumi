@@ -40,7 +40,6 @@ async fn passes_the_users_usage_through() {
                 "cost": 0.0
             }
         ],
-        "defaultRunLimit": 1.0,
         "defaultDailyLimit": 5.0,
         "currency": "USD"
     }"#;
