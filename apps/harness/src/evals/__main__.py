@@ -67,9 +67,7 @@ def main() -> None:
         print(f"{args.judge}: {state}")
         sys.exit(0 if state == "calibrated" else 1)
     calibrations = {
-        judge.name: calibration(settings, judge.name)
-        for judge in settings.judges
-        if judge.agent is None
+        judge.name: calibration(settings, judge.name) for judge in settings.judges
     }
     if args.command == "judges":
         names = (

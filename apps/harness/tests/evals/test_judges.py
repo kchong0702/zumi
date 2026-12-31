@@ -4,9 +4,8 @@ import mlflow
 import pytest
 from mlflow.genai.scorers import get_scorer
 from mlflow.tracking._tracking_service.utils import _get_store
-from pydantic import ValidationError
 
-from src.core.config import Settings, get_settings
+from src.core.config import get_settings
 from src.evals import build_judge, stop_judges, sync_judges
 from src.evals.errors import EvalsModelUnset
 from tests.evals.conftest import Gateway
@@ -50,16 +49,6 @@ def test_the_configured_answered_judge_tells_an_answer_from_a_dodge():
     assert (
         judge(inputs=question, outputs="I'd rather talk about Babbage.").value is False
     )
-
-
-def test_an_eval_judge_naming_a_model_is_refused(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv(
-        "ZUMI_HARNESS_JUDGES",
-        '[{"name": "answered", "family": "glm", "model": "glm-5.3"}]',
-    )
-
-    with pytest.raises(ValidationError, match="takes no family or model"):
-        Settings()
 
 
 def test_syncing_starts_each_online_judge_on_real_runs_and_stopping_stops_it(

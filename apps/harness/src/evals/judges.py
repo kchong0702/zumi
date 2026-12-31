@@ -34,7 +34,7 @@ def evals_model(settings: Settings) -> tuple[HttpUrl, SecretStr, str]:
 def build_judge(settings: Settings, name: str, online: bool) -> Judge:
     """The eval judge named name: on its MLflow AI Gateway endpoint when online, for
     the MLflow server, else on the evals model; raises JudgeNotConfigured"""
-    if not any(judge.name == name and judge.agent is None for judge in settings.judges):
+    if not any(judge.name == name for judge in settings.judges):
         raise JudgeNotConfigured(name)
     instructions = read_prompt(PROMPTS / f"{name}.md")
     if online:
@@ -110,11 +110,7 @@ def sync_judges(settings: Settings, calibrated: Collection[str]) -> list[str]:
     share of real runs' traces; the names it started"""
     started: list[str] = []
     for judge in settings.judges:
-        if (
-            judge.agent is not None
-            or judge.sample_rate is None
-            or judge.name not in calibrated
-        ):
+        if judge.sample_rate is None or judge.name not in calibrated:
             continue
         _connect(settings, judge.name)
         build_judge(settings, judge.name, online=True).register(name=judge.name).start(
@@ -131,7 +127,7 @@ def stop_judges(settings: Settings) -> list[str]:
     stopped"""
     stopped: list[str] = []
     for judge in settings.judges:
-        if judge.agent is None and judge.sample_rate is not None:
+        if judge.sample_rate is not None:
             get_scorer(name=judge.name).stop()
             stopped.append(judge.name)
     return stopped

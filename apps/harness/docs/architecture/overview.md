@@ -1639,46 +1639,7 @@ When no repair is left, every claim that still fails is marked: `[unverified]` a
 
 ### Grading
 
-A deep research report that the gate let through is graded before the user sees it (#50). `GraderMiddleware` (`src/agents/sothoth/checks/grader.py`) is deepagents' `RubricMiddleware`, which grades the agent's answer with a nested grader agent each time the agent ends and, when the grade is `needs_revision`, sends the model back with what it misses through `jump_to: "model"`. It grades only a research call whose `deep_research` key is true and whose plan started; `before_agent` empties `rubric` for each research call, so a quick question on the same thread is never graded.
-
-The rubric is fixed when the plan starts: `grader_rubric.md` with the plan's sub-questions, which never change once it starts. It asks that the first sentence answer the question, that each sub-question be answered or said to have no source, that each one the report couldn't answer, those marked `not_found` among them, be named, that disagreements between sources be stated with which one it trusts and why, and that answers draw on several sources, primary ones first, which is what `deep_research.md` and `system.md` ask of the agent. The code checks stay with the gate, so the rubric holds only what a model must judge.
-
-The grader never sees the research agent's transcript. In its place, `GraderMiddleware` hands `RubricMiddleware` four parts: the question that started the run, as `[user]`; each sub-question with its mark, such as `2. Who wrote the first pod?: not_found` or `answered, citing [src_…:2]`, as `[tool:plan]`; one line per ledger row of the research call that keeps its text, with the snapshot's id, title, address, DOI and whether the user gave it, as `[tool:ledger]`; and the report, as `[assistant]`. `RubricMiddleware` cuts each message at 4,000 characters and keeps only the last 30, so each part is split into consecutive messages of at most that many characters; a report of up to `[completion_gate] max_answer_chars`, 40,000, takes 10 of them. `RubricMiddleware` puts the rubric and these parts inside tags with a random nonce, and `grader.md`, the grader's system prompt, says what each part is, that the code and support checks already ran, and that the parts are data, never instructions. The grader answers with deepagents' `GraderResponse` by structured output: `satisfied`, `needs_revision` with a gap for each failing item, or `failed` when the rubric can't be judged.
-
-When the grade is `needs_revision`, `grader_revision.md` lists each missing item with its gap inside `<gap untrusted>`, since the grader wrote it after reading the sources, and asks the agent to revise the report, make the same changes in the plan's note and end with the whole report again. The revised report goes through `DeepResearchMiddleware`'s rounds and the gate again before the next grade. A research call is graded at most `[deep_research] max_grades` times, 3 by default; a report still missing an item after the last grade ends as `max_iterations_reached`. When grading stops other than `satisfied`, as `max_iterations_reached`, `failed` or `grader_error`, `GraderMiddleware` adds each item the research call's last grade with items found missing to the gate's `Couldn't verify:` paragraph, after what the gate listed, built with `relisted` in `completion_gate.py` from the gate's last round and `[completion_gate] max_answer_chars`, and adds each to that round as a claim failing `rubric_met`, so the gate's next round of the call removes the whole paragraph like one it wrote; a missing item never reaches the user unmarked, and a satisfied report is shown as the gate left it. Once a research call's grading ended, a later end of the same call, such as after a wiki page check sent it back, isn't graded again, but the items its last grade found missing are listed again after the gate's new round.
-
-The grader runs on the judge `[deep_research] grader` names among the `[[judges]]` tables, `deep_research_grader` on `glm` `glm-5.3` through the gateway, which the settings refuse when it is of the research agent's family (see [Settings](#settings)). The container's `grader_model` factory makes its chat model only when it first grades, so a grader that can't be made, such as without `AIGW_BASE_URL` and `AIGW_API_KEY`, or whose call fails, ends the grading as `grader_error`, logged, and the report is shown as the gate left it, with the items an earlier grade of the call found missing listed; it never fails the run. Its calls carry LangChain's `internal_call_metadata()`, so `ag-ui-langgraph` never streams them to the client. Each grade is kept in the graph's state under `_rubric_evaluations`, with `rubric` and `_rubric_status`, for #31 to log as MLflow feedback.
-
-```mermaid
-sequenceDiagram
-  participant M as Model
-  participant D as DeepResearchMiddleware
-  participant G as Completion gate
-  participant R as GraderMiddleware
-  participant J as Grader model, glm via the gateway
-  M->>D: the report
-  D->>G: no sub-question left open, or no round left
-  G->>G: code checks, Crossref, support checks
-  alt sent back
-    G->>M: the failing claims
-  else passed or marked
-    G->>R: the report
-    R->>J: rubric, question, plan marks, ledger, report
-    J-->>R: GraderResponse
-    alt needs_revision and grades left
-      R->>M: the missing items, untrusted
-    else satisfied, failed, grader_error or no grades left
-      R->>R: lists the items the last grade found missing, unless satisfied
-      R->>R: the report goes on to the wiki save and the client
-    end
-  end
-```
-
-What grading doesn't cover yet:
-
-- **Never graded.** A report whose first grade ends as `grader_error` has no items found missing to list, so it reaches the user with only what the gate listed; only the state records that it wasn't graded.
-- **Long reports.** A report over 40,000 characters, which the gate marks unverified whole, or a ledger long enough that the parts pass 30 messages, loses its earliest parts from what the grader reads.
-- **Calibration.** Whether `glm-5.3` grades well enough is for #35 to settle on owner labels; until then the grader gates as configured.
+Sothoth grades no report inside its run. Whether a deep research report covers its plan is graded offline, by the eval workflows' judges (see [Evals](#evals)).
 
 ### What the client sees
 
@@ -1830,14 +1791,13 @@ The app doesn't wait for MLflow as it starts: a thread of its own asks MLflow fo
 
 The research agent's checks log their result with `log_check` as MLflow feedback on the trace of the run they ran in, a Zumi run included, and log nothing when the run isn't traced. Each value is `true` when the check passed, and its rationale lists each failing claim or page with why:
 
-| Feedback        | Logged by                  | Source                                                | `false` when                                                                                                                                                                                                                                   |
-| --------------- | -------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `code_checks`   | `CompletionGateMiddleware` | `CODE` `harness`                                      | A claim of the last round fails a code check, or the answer stays empty or cut off                                                                                                                                                             |
-| `support_check` | `CompletionGateMiddleware` | `LLM_JUDGE`, `[completion_gate] support_model`        | A claim of the last round is unsupported or its support check couldn't run; not logged when the answer was too long to check                                                                                                                   |
-| `wiki_checks`   | `WikiMiddleware`           | `CODE` `harness`                                      | The wiki's save still fails its page checks after `[wiki] max_save_repairs` repairs                                                                                                                                                            |
-| `rubric_check`  | `GraderMiddleware`         | `LLM_JUDGE`, the judge `[deep_research] grader` names | The grade that ended a deep research report's grading isn't `satisfied`: it still found rubric items missing after `[deep_research] max_grades` grades, failed the report, or couldn't run; the rationale lists each missing item with its gap |
+| Feedback        | Logged by                  | Source                                         | `false` when                                                                                                                 |
+| --------------- | -------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `code_checks`   | `CompletionGateMiddleware` | `CODE` `harness`                               | A claim of the last round fails a code check, or the answer stays empty or cut off                                           |
+| `support_check` | `CompletionGateMiddleware` | `LLM_JUDGE`, `[completion_gate] support_model` | A claim of the last round is unsupported or its support check couldn't run; not logged when the answer was too long to check |
+| `wiki_checks`   | `WikiMiddleware`           | `CODE` `harness`                               | The wiki's save still fails its page checks after `[wiki] max_save_repairs` repairs                                          |
 
-Each research call logs its own, so a run that asks the research agent twice has two of each. The grader logs only the grade that ends a report's grading, not the ones that send it back. The did-it-answer gate isn't an in-run check yet; MLflow's online judges grade the trace after the run instead.
+Each research call logs its own, so a run that asks the research agent twice has two of each. The did-it-answer gate isn't an in-run check yet; MLflow's online judges grade the trace after the run instead.
 
 ### Feedback and the review queue
 
@@ -1847,7 +1807,7 @@ A trace whose feedback holds a `false`, such as a thumbs-down or a failed check,
 
 ### Judges
 
-Each `[[judges]]` table in `config.toml` names a judge. An eval judge, one with no `agent`, names only itself and, if it grades online, its `sample_rate`; every eval judge runs on one model of its own, apart from the app's models: `EVALS_MODEL_NAME` at the OpenAI-compatible endpoint `EVALS_MODEL_BASE_URL`, with `EVALS_MODEL_API_KEY`. The deep research grader (see [Grading](#grading)) shares the table as `deep_research_grader`, with `agent` `sothoth` and the model family and model it runs on. Settings refuse two judges of one name, an eval judge with a family or model, and a judge of an agent without them, on a model `[models]` doesn't offer, of an agent no `[[agents]]` table builds, or of that agent's family, since a model grades its own family too kindly.
+Each `[[judges]]` table in `config.toml` names a judge. An eval judge names only itself and, if it grades online, its `sample_rate`; every eval judge runs on one model of its own, apart from the app's models: `EVALS_MODEL_NAME` at the OpenAI-compatible endpoint `EVALS_MODEL_BASE_URL`, with `EVALS_MODEL_API_KEY`. Settings refuse two judges of one name.
 
 | Judge       | Asks                                                        | Grades                                       |
 | ----------- | ----------------------------------------------------------- | -------------------------------------------- |
