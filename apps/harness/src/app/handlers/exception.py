@@ -4,7 +4,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from src.core.exceptions import ServiceException
-from src.features.runs.errors import InvalidAnswer, RunRefused
+from src.features.runs.errors import InvalidAnswer, ResearchOff, RunRefused
 from src.features.runs.schemas import RunConflict
 
 
@@ -24,6 +24,15 @@ async def run_refused(_: Request, error: RunRefused) -> JSONResponse:
                 message=error.message, run_id=error.run_id
             ).model_dump(mode="json", by_alias=True)
         },
+    )
+
+
+async def research_off(_: Request, error: ResearchOff) -> JSONResponse:
+    """Answers a run that needs research the user switched off with why and its
+    code"""
+    return JSONResponse(
+        status_code=error.status_code,
+        content={"detail": {"code": error.code, "message": error.message}},
     )
 
 
