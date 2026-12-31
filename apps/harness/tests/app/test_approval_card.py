@@ -8,7 +8,7 @@ from pydantic import JsonValue
 from src.app.approvals.card import approval_card
 from src.app.approvals.router import draws_cards
 from src.features.approvals.enums import ApprovalStatus
-from src.features.approvals.schemas import Approval, ApprovalChoice, ApprovalQuestion
+from src.features.approvals.schemas import Approval
 
 BOUND = {
     "id": "root",
@@ -17,7 +17,6 @@ BOUND = {
     "args": {"@path": "/args"},
     "target": {"@path": "/target"},
     "reason": {"@path": "/reason"},
-    "question": {"@path": "/question"},
     "status": {"@path": "/status"},
 }
 
@@ -69,39 +68,9 @@ def test_a_waiting_action_is_a_card_with_a_button_for_each_answer():
                 "args": {"to": ["ali@example.com"], "@path": "/args", "cc": None},
                 "target": None,
                 "reason": "It goes to Ali.",
-                "question": None,
                 "status": "waiting",
             },
         },
-    }
-
-
-def test_the_providers_question_has_only_its_own_choices():
-    question = ApprovalQuestion(
-        provider="Google",
-        title="Allow Zumi to send this?",
-        message="**To** ali@example.com",
-        choices=(ApprovalChoice(value="ALLOW_ONCE", label="Allow once", kind="once"),),
-    )
-
-    card = approval_card(_approval(question=question), can_always_allow=False)
-
-    assert _root(card) == {
-        **BOUND,
-        "choices": [
-            {
-                "label": "Allow once",
-                "kind": "once",
-                "choose": {
-                    "event": {"name": "choose", "context": {"choice": "ALLOW_ONCE"}}
-                },
-            }
-        ],
-    }
-    assert card["createSurface"]["dataModel"]["question"] == {
-        "provider": "Google",
-        "title": "Allow Zumi to send this?",
-        "message": "**To** ali@example.com",
     }
 
 

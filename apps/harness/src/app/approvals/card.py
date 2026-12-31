@@ -23,20 +23,10 @@ def approval_card(approval: Approval, can_always_allow: bool) -> dict[str, JsonV
             "target": True,
             "reason": True,
             "status": True,
-            "question": {"provider", "title", "message"},
         },
     )
     answers: dict[str, JsonValue] = {}
-    if approval.status == ApprovalStatus.waiting and approval.question:
-        answers["choices"] = [
-            {
-                "label": choice.label,
-                "kind": choice.kind,
-                "choose": _action("choose", choice=choice.value),
-            }
-            for choice in approval.question.choices
-        ]
-    elif approval.status == ApprovalStatus.waiting:
+    if approval.status == ApprovalStatus.waiting:
         answers["allow"] = _action("allow")
         if can_always_allow:
             answers["alwaysAllow"] = _action("always_allow")

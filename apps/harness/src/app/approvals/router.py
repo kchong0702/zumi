@@ -108,9 +108,7 @@ async def thread_approvals(
             status=approval.status,
             card=approval_card(
                 approval,
-                not asks_all
-                and approval.question is None
-                and POLICY.can_always_allow(approval.tool),
+                not asks_all and POLICY.can_always_allow(approval.tool),
             )
             if cards
             else None,
