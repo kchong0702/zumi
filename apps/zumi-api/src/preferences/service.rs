@@ -8,7 +8,7 @@ use super::{domain::UserPreferences, repository::PreferencesRepository};
 #[derive(Clone)]
 pub(crate) struct Preferences {
     pool: PgPool,
-    default_daily_limit: f64,
+    pub(crate) default_daily_limit: f64,
     pub(crate) channel_client_id: String,
 }
 
