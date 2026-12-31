@@ -25,7 +25,6 @@ from src.agents.sothoth.middlewares.research_limits_middleware import (
     ResearchLimitsMiddleware,
 )
 from src.agents.sothoth.middlewares.sources_middleware import (
-    SourcesMiddleware,
     UnreadSearchResultsMiddleware,
 )
 from src.agents.sothoth.middlewares.tag_evidence_middleware import TagEvidenceMiddleware
@@ -38,7 +37,7 @@ from src.core.config import (
     get_settings,
 )
 from src.core.wiki import WIKI_PERMISSIONS
-from tests.agents.sothoth.test_completion_gate import PODS
+from tests.agents.sothoth.test_citation_checks import PODS
 from tests.agents.sothoth.test_deep_research import _kept
 from tests.agents.sothoth.test_research_limits import SPEND
 from tests.agents.sothoth.test_sources import _call, _reader
@@ -200,7 +199,6 @@ def _graph(
                 WikiSettings(),
                 3,
             ),
-            SourcesMiddleware(reader),
             DeepResearchMiddleware(deep, _kept),
             ResearchLimitsMiddleware(
                 QuickResearchSettings(), deep, SPEND, usage.spent_today

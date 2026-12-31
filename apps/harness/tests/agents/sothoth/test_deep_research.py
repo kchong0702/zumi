@@ -8,25 +8,21 @@ import pytest
 from deepagents.backends import FilesystemBackend
 from langchain.agents.middleware import HumanInTheLoopMiddleware, TodoListMiddleware
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
 from src.agents.middlewares import ForceToolCallMiddleware, ForceToolContext
-from src.agents.sothoth.checks.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.middlewares.deep_research import (
     DeepResearchMiddleware,
     UnsavedPage,
     discarded,
     todos_prompt,
 )
-from src.agents.sothoth.middlewares.sources_middleware import (
-    CitedReadsMiddleware,
-    SourcesMiddleware,
-)
+from src.agents.sothoth.middlewares.sources_middleware import without_source_list
 from src.agents.sothoth.tools import fetch_source_tool
+from src.app.agui.events import NOT_FINISHED, _turn_down
 from src.core.config import (
     CompletionGateSettings,
     DeepResearchSettings,
@@ -35,13 +31,12 @@ from src.core.config import (
 )
 from src.core.wiki import WIKI_PERMISSIONS
 from src.infrastructure.wiki import Checkout, Unsaved, WikiFailed, unsaved_page
-from tests.agents.sothoth.test_completion_gate import (
+from tests.agents.sothoth.test_citation_checks import (
     CONTAINERS,
     FETCH_PODS,
-    Crossref,
     Support,
 )
-from tests.agents.sothoth.test_sources import _call, _reader
+from tests.agents.sothoth.test_sources import _call, _reader, _wrapped
 from tests.agents.sothoth.test_unverified_notice import _no_results
 from tests.conftest import DATABASE_URL, ScriptedChatModel
 
@@ -84,39 +79,39 @@ def _graph(
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(sessions, run_id, wiki)
-    return build_agent(
-        load_agents(settings.agents, settings.models)["sothoth"],
-        model=model,
-        recursion_limit=load_agents(settings.agents, settings.models)[
-            "sothoth"
-        ].profile.recursion_limit,
-        tools=[fetch_source_tool(reader, 2000, 100)],
-        middleware=[
-            CitedReadsMiddleware(reader),
-            HumanInTheLoopMiddleware(
-                {
-                    "write_research_plan": {
-                        "allowed_decisions": ["approve", "edit", "reject"]
-                    }
-                },
-                interrupt_mode="per_call",
-            ),
-            SourcesMiddleware(reader),
-            CompletionGateMiddleware(
-                reader,
-                support,
-                Crossref(),
-                _no_results,
-                CompletionGateSettings(max_repairs=1),
-            ),
-            TodoListMiddleware(system_prompt=todos_prompt()),
-            DeepResearchMiddleware(DeepResearchSettings(), unsaved),
-            ForceToolCallMiddleware(),
-        ],
-        routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
-        permissions=WIKI_PERMISSIONS,
-        context_schema=ForceToolContext,
-    ).copy(update={"checkpointer": InMemorySaver()})
+    return _wrapped(
+        build_agent(
+            load_agents(settings.agents, settings.models)["sothoth"],
+            model=model,
+            recursion_limit=load_agents(settings.agents, settings.models)[
+                "sothoth"
+            ].profile.recursion_limit,
+            tools=[fetch_source_tool(reader, 2000, 100)],
+            middleware=[
+                HumanInTheLoopMiddleware(
+                    {
+                        "write_research_plan": {
+                            "allowed_decisions": ["approve", "edit", "reject"]
+                        }
+                    },
+                    interrupt_mode="per_call",
+                ),
+                TodoListMiddleware(system_prompt=todos_prompt()),
+                DeepResearchMiddleware(DeepResearchSettings(), unsaved),
+                ForceToolCallMiddleware(),
+            ],
+            routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+            permissions=WIKI_PERMISSIONS,
+            context_schema=ForceToolContext,
+        ),
+        sessions,
+        run_id,
+        wiki,
+        reader,
+        gate=CompletionGateSettings(max_repairs=1),
+        support=support,
+        results=_no_results,
+    )
 
 
 async def _step(
@@ -177,7 +172,7 @@ async def test_deep_research_plans_first_and_ticks_off_the_plan_as_its_todos(
     assert "plan's note at /wiki/kubernetes/pods.md" in model.requests[1][0].text
     assert state["research_plan"] == PLAN
     assert state["todos"] == TICKED.tool_calls[0]["args"]["todos"]
-    assert state["messages"][-1].text == CONTAINERS
+    assert without_source_list(state["messages"][-1].text) == CONTAINERS
 
 
 async def test_a_started_plan_becomes_the_todos(
@@ -376,3 +371,24 @@ async def test_a_discarded_plan_ends_the_research_with_nothing_researched(
     assert len(model.requests) == 1
     assert state.get("research_plan") is None
     assert support.asked == []
+
+
+async def test_a_message_while_the_plan_waits_turns_it_down_and_is_answered(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    model = ScriptedChatModel(replies=[WRITE_PLAN, AIMessage("Pods run containers.")])
+    graph = _graph(sessions, run_id, tmp_path, model, Support())
+
+    await _planned(graph)
+    await _turn_down(graph, CONFIG)
+    state = await _step(graph, {"messages": [HumanMessage("Just say it briefly.")]})
+
+    assert not (await graph.aget_state(CONFIG)).interrupts
+    assert [type(m).__name__ for m in model.requests[1]][-3:] == [
+        "AIMessage",
+        "ToolMessage",
+        "HumanMessage",
+    ]
+    assert model.requests[1][-2].text == NOT_FINISHED
+    assert model.requests[1][-1].text.endswith("Just say it briefly.")
+    assert without_source_list(state["messages"][-1].text) == "Pods run containers."

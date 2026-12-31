@@ -286,7 +286,7 @@ Deep research (#44) runs in the background on a `research` thread of Sothoth's t
 flowchart LR
   zumi[Zumi's graph: AsyncSubAgentMiddleware, ForceToolCallMiddleware] -- "Agent Protocol over HTTP, the run token: POST /tasks/threads, POST /tasks/threads/{id}/runs" --> tasks[task endpoints: TaskService]
   tasks -- "research thread, parent = Zumi's thread; run as client harness, forwardedProps.deep_research" --> runner[Runner]
-  runner -- "detached run" --> sothoth["Sothoth: HumanInTheLoopMiddleware, CompletionGateMiddleware, TodoListMiddleware, DeepResearchMiddleware, ForceToolCallMiddleware"]
+  runner -- "detached run" --> sothoth["Sothoth graph: HumanInTheLoopMiddleware, TodoListMiddleware, DeepResearchMiddleware, ForceToolCallMiddleware, check_citations"]
   sothoth -- "RUN_FINISHED with an interrupt outcome; the plan and its todos in the checkpoint" --> tables[(runs, checkpoints)]
   sothoth -- "task: one researcher per sub-question, side by side" --> researchers["researcher subagents: own context and limits"]
   researchers -- "findings: cited snapshot lines" --> sothoth
@@ -325,7 +325,7 @@ sequenceDiagram
     S->>S: write_todos from the findings, streamed as its tool call
   end
   S->>S: write the report once, into the plan's note from the findings' lines when the run has the wiki
-  S->>S: completion gate
+  S->>S: check_citations
   S-->>R: RUN_FINISHED: status finished, the report
   R->>Z: wake from the threads.wake message; TaskService.news adds deepagents' notification, status success, the report up to max_report_chars
   Z-->>C: Zumi tells the user it is done
