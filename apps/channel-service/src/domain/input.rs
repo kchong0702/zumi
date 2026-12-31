@@ -20,7 +20,7 @@ pub(crate) enum PlanDecision {
 pub(crate) enum Input {
     Message {
         mode: Mode,
-        text: String,
+        content: Content,
     },
     PlanDecision {
         interrupt_id: String,

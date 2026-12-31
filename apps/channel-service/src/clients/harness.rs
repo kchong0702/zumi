@@ -125,7 +125,7 @@ impl Harness {
 
         match input {
             Input::Message { mode, text } => {
-                body["messages"] = json!([{ "id": run.id, "role": "user", "content": text }]);
+                body["messages"] = json!([{ "id": run.id, "role": "user", "content": content }]);
                 body["forwardedProps"] = json!({ "mode": mode });
             }
             Input::PlanDecision {

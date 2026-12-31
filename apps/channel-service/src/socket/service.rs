@@ -181,12 +181,11 @@ impl Peer {
     }
 
     async fn run(&self, id: AgentRunId, thread_id: Uuid, input: Input) {
-        if let Input::Message { text, .. }
-        | Input::PlanDecision {
-            decision: PlanDecision::Edit { change: text },
+        if let Input::PlanDecision {
+            decision: PlanDecision::Edit { change },
             ..
         } = &input
-            && text.trim().is_empty()
+            && change.trim().is_empty()
         {
             let reason = "The text must not be empty.".to_owned();
             return self.fail(Some(id), ErrorCode::BadRequest, reason).await;
