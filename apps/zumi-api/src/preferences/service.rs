@@ -9,6 +9,7 @@ use super::{domain::UserPreferences, repository::PreferencesRepository};
 pub(crate) struct Preferences {
     pool: PgPool,
     default_daily_limit: f64,
+    pub(crate) channel_client_id: String,
 }
 
 impl Preferences {
@@ -16,6 +17,7 @@ impl Preferences {
         Self {
             pool,
             default_daily_limit: config.default_daily_limit,
+            channel_client_id: config.channel_client_id,
         }
     }
 

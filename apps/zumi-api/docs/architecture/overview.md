@@ -105,22 +105,24 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 
 The service keeps each user's preferences in its own `preferences` table, one row per user, made on their first save. A user without a row has the defaults.
 
-| Route                                 | Caller and credential                                    | Answers                                       |
-| ------------------------------------- | -------------------------------------------------------- | --------------------------------------------- |
-| `GET /api/preferences`                | The app, app token                                       | The user's settings                           |
-| `PUT /api/preferences`                | The app, app token, any of the fields below but the list | The user's settings, after saving those given |
-| `GET /api/users/{userId}/daily-limit` | The harness, its own client-credentials token            | `{"dailyLimit"}`, the user's or the default   |
+| Route                                           | Caller and credential                                    | Answers                                               |
+| ----------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------- |
+| `GET /api/preferences`                          | The app, app token                                       | The user's settings                                   |
+| `PUT /api/preferences`                          | The app, app token, any of the fields below but the list | The user's settings, after saving those given         |
+| `GET /api/users/{userId}/settings`              | The channel service, its own client-credentials token    | The user's settings                                   |
+| `PUT /api/users/{userId}/always-allowed/{tool}` | The channel service, its own client-credentials token    | The tools the user always allows, after adding `tool` |
 
 - **Settings.** One set for every chat: `{"approvals","followUp","capabilitiesOff","alwaysAllowedTools","dailyLimit"}`. `approvals` is `ask` (where Zumi asks before every action), `auto` (the default, where a checker decides which actions it asks about) or `always_approve` (where it asks only about what it always asks about, such as deleting an event). `followUp` is `queue` (the default, where a message sent while a run is busy waits for the run to end) or `steer` (where it joins the run before its next model call). `capabilitiesOff` lists what the user switched off, `research` or the ids of marketplace items, at most 100 of 1 to 100 characters each. `alwaysAllowedTools` lists the tools that no longer ask (see [Approvals](#approvals)); `PUT` doesn't take it. `dailyLimit` is the most one day may cost, in the `currency` that [`GET /api/usage`](#usage) answers: the user's own, above 0, or `[preferences] default_daily_limit` (5) when they set none. There is no limit per run.
 - **Saving.** `PUT` saves only the fields it is given, under a lock per user, so two saves at once both land. A body the service can't parse or accept, such as an unknown `followUp` or a `dailyLimit` of 0, is 422 `invalid_request` and saves nothing. Unknown fields are ignored.
-- **Runs.** Every run the service starts, a [scheduled job](#starting-a-due-job) or a [source refresh](#source-refreshes), carries the user's settings at the top of its AG-UI `forwardedProps`, beside what it already sends, such as `source`: `approvals`, `followUp`, `capabilitiesOff`, `alwaysAllowedTools` and `dailyLimit`, the user's or the default.
-- **The harness.** It asks for a user's daily limit with its own client-credentials token, checked as for [run tokens](#sign-in-and-run-tokens): another caller is 403 `forbidden`, a user id that isn't a UUID 404 `not_found`.
+- **Runs.** Every run the service starts, a [scheduled job](#starting-a-due-job) or a [source refresh](#source-refreshes), carries the user's settings at the top of its AG-UI `forwardedProps`, beside what it already sends, such as `source`: `approvals`, `followUp`, `capabilitiesOff`, `alwaysAllowedTools` and `dailyLimit`, the user's or the default. The channel service gets the same settings from `GET /api/users/{userId}/settings` and puts them in every run it posts, so the harness never asks this service for them.
+- **The channel service.** It calls its two routes with its own client-credentials token, checked as a service account whose `client_id` is `[preferences] channel_client_id` (`zumi-channel`), as the harness is for [run tokens](#sign-in-and-run-tokens): another caller, the harness or an app token included, is 403 `forbidden`, and a user id that isn't a UUID 404 `not_found`. `PUT .../always-allowed/{tool}` adds the tool when the user answers an action with `always_allow`, under the same lock as a save; a tool already there is left as it is, so sending it again changes nothing. A tool name with anything but letters, digits, `_` and `-` is 404 before Postgres is asked.
 
-| Status | `code`                 | When                                     |
-| ------ | ---------------------- | ---------------------------------------- |
-| 422    | `invalid_request`      | A body the service can't parse or accept |
-| 503    | `settings_not_loaded`  | Postgres can't be reached on a read      |
-| 503    | `settings_not_applied` | Postgres can't be reached on a save      |
+| Status | `code`                     | When                                                          |
+| ------ | -------------------------- | ------------------------------------------------------------- |
+| 422    | `invalid_request`          | A body the service can't parse or accept                      |
+| 503    | `settings_not_loaded`      | Postgres can't be reached on a read                           |
+| 503    | `settings_not_applied`     | Postgres can't be reached on a save                           |
+| 503    | `always_allowed_not_added` | Postgres can't be reached while adding an always-allowed tool |
 
 A missing or invalid token gets the `keycloak-auth` extractor's 401, as for [chat history](#chat-history).
 

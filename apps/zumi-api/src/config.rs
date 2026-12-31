@@ -134,6 +134,11 @@ mod tests {
             "runs.scopes",
         ),
         (
+            "no channel service client",
+            ("ZUMI_API_PREFERENCES__CHANNEL_CLIENT_ID", "\"\""),
+            "preferences.channel_client_id",
+        ),
+        (
             "no search providers",
             ("ZUMI_API_SEARCH__PRIORITY", "[]"),
             "search.priority: must list at least one provider",

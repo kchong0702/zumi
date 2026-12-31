@@ -16,6 +16,7 @@ pub(crate) enum ErrorCode {
     SettingsNotApplied,
     ApprovalsNotLoaded,
     AlwaysAllowedNotChanged,
+    AlwaysAllowedNotAdded,
 }
 
 impl ErrorCode {
@@ -27,6 +28,7 @@ impl ErrorCode {
             Self::SettingsNotApplied => "Unable to apply your settings right now. Try again.",
             Self::ApprovalsNotLoaded => "Unable to load what needs your OK right now. Try again.",
             Self::AlwaysAllowedNotChanged => "Unable to turn this off right now. Try again.",
+            Self::AlwaysAllowedNotAdded => "Unable to always allow this tool right now. Try again.",
         }
     }
 }
@@ -67,6 +69,13 @@ impl Error {
         Self::Database {
             error,
             code: ErrorCode::AlwaysAllowedNotChanged,
+        }
+    }
+
+    pub(crate) fn adding_always_allowed(error: sqlx::Error) -> Self {
+        Self::Database {
+            error,
+            code: ErrorCode::AlwaysAllowedNotAdded,
         }
     }
 }

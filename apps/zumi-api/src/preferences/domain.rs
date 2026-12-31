@@ -4,6 +4,13 @@ use validator::{Validate, ValidationError};
 
 use crate::domain::{ApprovalMode, FollowUp, Settings};
 
+pub(crate) fn is_tool_name(tool: &str) -> bool {
+    !tool.is_empty()
+        && tool
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '-'))
+}
+
 fn validate_capabilities(capabilities: &[String]) -> Result<(), ValidationError> {
     if capabilities
         .iter()
@@ -62,6 +69,16 @@ impl UserPreferences {
 
         if let Some(daily_limit) = change.daily_limit {
             self.daily_limit = Some(daily_limit);
+        }
+    }
+
+    pub(crate) fn always_allow(&mut self, tool: &str) {
+        if !self
+            .always_allowed_tools
+            .iter()
+            .any(|allowed| allowed == tool)
+        {
+            self.always_allowed_tools.push(tool.to_owned());
         }
     }
 

@@ -94,14 +94,10 @@ impl Api {
         self.send_with(method, path, Some(&token), body).await
     }
 
-    async fn daily_limit(&self, user: Uuid, token: Option<&str>) -> (StatusCode, Value) {
-        self.send_with(
-            Method::GET,
-            &format!("/api/users/{user}/daily-limit"),
-            token,
-            None,
-        )
-        .await
+    async fn as_channel(&self, method: Method, path: &str) -> (StatusCode, Value) {
+        let token = self.keycloak.client_token("zumi-channel");
+
+        self.send_with(method, path, Some(&token), None).await
     }
 }
 
@@ -222,51 +218,128 @@ async fn refuses_preferences_without_an_app_token(_: PgPoolOptions, options: PgC
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_harness_reads_a_users_daily_limit_or_the_default(
+async fn the_channel_service_reads_a_users_settings_or_the_defaults(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
     let (api, _db) = Api::start(options).await;
-    let harness = api.keycloak.client_token("zumi-harness");
 
-    let default = api.daily_limit(ME, Some(&harness)).await;
+    let default = api
+        .as_channel(Method::GET, &format!("/api/users/{ME}/settings"))
+        .await;
 
-    api.send(
-        ME,
-        Method::PUT,
-        "/api/preferences",
-        Some(r#"{"dailyLimit":2.5}"#),
-    )
-    .await;
+    let (_, saved) = api
+        .send(
+            ME,
+            Method::PUT,
+            "/api/preferences",
+            Some(r#"{"followUp":"steer","dailyLimit":2.5}"#),
+        )
+        .await;
 
-    assert_eq!(default, (StatusCode::OK, json!({ "dailyLimit": 5.0 })));
+    assert_eq!(default, (StatusCode::OK, defaults()));
     assert_eq!(
-        api.daily_limit(ME, Some(&harness)).await,
-        (StatusCode::OK, json!({ "dailyLimit": 2.5 }))
+        api.as_channel(Method::GET, &format!("/api/users/{ME}/settings"))
+            .await,
+        (StatusCode::OK, saved)
     );
     assert_eq!(
-        api.daily_limit(SOMEONE_ELSE, Some(&harness)).await,
-        (StatusCode::OK, json!({ "dailyLimit": 5.0 }))
+        api.as_channel(Method::GET, &format!("/api/users/{SOMEONE_ELSE}/settings"))
+            .await,
+        (StatusCode::OK, defaults())
     );
-
-    let other_client = api.keycloak.client_token("zumi-channel");
-
     assert_eq!(
-        api.daily_limit(ME, Some(&other_client)).await.0,
-        StatusCode::FORBIDDEN
+        api.as_channel(Method::GET, "/api/users/me/settings")
+            .await
+            .0,
+        StatusCode::NOT_FOUND
     );
-    assert_eq!(api.daily_limit(ME, None).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_channel_service_always_allows_a_tool_once(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let (api, db) = Api::start(options).await;
+    let path = format!("/api/users/{ME}/always-allowed/gmail_send_message");
+
+    let first = api.as_channel(Method::PUT, &path).await;
+    let again = api.as_channel(Method::PUT, &path).await;
+
+    let other = api
+        .as_channel(
+            Method::PUT,
+            &format!("/api/users/{ME}/always-allowed/google_calendar_create_event"),
+        )
+        .await;
+
+    assert_eq!(first, (StatusCode::OK, json!(["gmail_send_message"])));
+    assert_eq!(again, first);
     assert_eq!(
-        api.send_with(
-            Method::GET,
-            "/api/users/me/daily-limit",
-            Some(&harness),
-            None
+        other,
+        (
+            StatusCode::OK,
+            json!(["gmail_send_message", "google_calendar_create_event"])
+        )
+    );
+    assert_eq!(
+        api.send(ME, Method::GET, "/api/approvals/always-allowed", None)
+            .await,
+        other
+    );
+    assert_eq!(
+        api.as_channel(
+            Method::PUT,
+            &format!("/api/users/{ME}/always-allowed/gmail.send")
         )
         .await
         .0,
         StatusCode::NOT_FOUND
     );
+    assert_eq!(saved_users(&db).await, 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_the_channel_service_reads_settings_and_always_allows(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let (api, db) = Api::start(options).await;
+    let harness = api.keycloak.client_token("zumi-harness");
+    let app = api.keycloak.app_token(ME, |_| {});
+
+    for (method, path) in [
+        (Method::GET, format!("/api/users/{ME}/settings")),
+        (
+            Method::PUT,
+            format!("/api/users/{ME}/always-allowed/gmail_send_message"),
+        ),
+    ] {
+        let (status, answer) = api
+            .send_with(method.clone(), &path, Some(&harness), None)
+            .await;
+
+        assert_eq!(
+            (status, &answer["code"]),
+            (StatusCode::FORBIDDEN, &json!("forbidden")),
+            "{path}"
+        );
+        assert_eq!(
+            api.send_with(method.clone(), &path, Some(&app), None)
+                .await
+                .0,
+            StatusCode::FORBIDDEN,
+            "{path}"
+        );
+        assert_eq!(
+            api.send_with(method, &path, None, None).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{path}"
+        );
+    }
+
+    assert_eq!(saved_users(&db).await, 0);
 }
 
 #[sqlx::test(migrations = false)]
@@ -357,6 +430,24 @@ async fn says_so_when_the_preferences_cannot_be_read_or_saved() {
         ),
     ] {
         let (status, answer) = api.send(ME, method, path, body).await;
+
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        assert_eq!(answer["code"], code, "{path}");
+    }
+
+    for (method, path, code) in [
+        (
+            Method::GET,
+            format!("/api/users/{ME}/settings"),
+            "settings_not_loaded",
+        ),
+        (
+            Method::PUT,
+            format!("/api/users/{ME}/always-allowed/gmail_send_message"),
+            "always_allowed_not_added",
+        ),
+    ] {
+        let (status, answer) = api.as_channel(method, &path).await;
 
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
         assert_eq!(answer["code"], code, "{path}");
