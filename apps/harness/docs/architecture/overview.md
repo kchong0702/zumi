@@ -325,9 +325,6 @@ sequenceDiagram
   end
   S->>S: write the report into the plan's note from the findings' lines, when the run has the wiki
   S->>S: completion gate with plan_covered and note_written
-  loop up to [deep_research] max_grades
-    S->>S: the grader grades the report against the rubric; a missing item sends it back through the gate
-  end
   S-->>R: RUN_FINISHED: status finished, the report
   R->>Z: wake from the threads.wake message; TaskService.news adds deepagents' notification, status success, the report up to max_report_chars
   Z-->>C: Zumi tells the user it is done
