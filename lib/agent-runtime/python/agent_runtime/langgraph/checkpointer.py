@@ -19,6 +19,7 @@ from langgraph.checkpoint.base import (
 )
 from langgraph.checkpoint.serde.base import SerializerProtocol
 
+from agent_runtime.bridge.rpc import refusals, traceparent
 from agent_runtime.errors import LeaseLost
 from agent_runtime.generated.checkpoint.v1 import (
     checkpoint_pb2,
@@ -26,9 +27,8 @@ from agent_runtime.generated.checkpoint.v1 import (
     checkpoint_service_pb2_grpc,
     write_pb2,
 )
-from agent_runtime.rpc import refusals, traceparent
 from agent_runtime.runtime import AgentRuntime
-from agent_runtime.worker import RunContext, find_lease
+from agent_runtime.worker.worker import RunContext, find_lease
 
 
 async def _collect[T](items: AsyncIterator[T]) -> list[T]:

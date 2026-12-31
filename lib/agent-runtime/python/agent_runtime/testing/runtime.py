@@ -9,10 +9,10 @@ from psycopg import sql
 from pydantic import SecretStr
 from uuid_utils import uuid7
 
-from agent_runtime.binary import find_agent_runtime_bin
+from agent_runtime.bridge.binary import find_agent_runtime_bin
+from agent_runtime.bridge.process import runtime_environment
 from agent_runtime.config import RuntimeSettings
 from agent_runtime.errors import RuntimeStartError
-from agent_runtime.process import runtime_environment
 from agent_runtime.runtime import AgentRuntime
 
 

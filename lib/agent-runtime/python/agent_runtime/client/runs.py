@@ -6,9 +6,9 @@ from uuid import UUID
 
 import grpc
 
+from agent_runtime.bridge.rpc import refusals, traceparent
 from agent_runtime.enums import MultitaskStrategy, RunStatus
 from agent_runtime.generated.run.v1 import run_service_pb2, run_service_pb2_grpc
-from agent_runtime.rpc import refusals, traceparent
 from agent_runtime.schemas import (
     CreatedRunRead,
     RunEndRead,

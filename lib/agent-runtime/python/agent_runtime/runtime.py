@@ -6,13 +6,13 @@ from typing import Self
 
 import grpc
 
+from agent_runtime.bridge.process import open_channel, spawn
+from agent_runtime.client.runs import RunsClient
+from agent_runtime.client.threads import ThreadsClient
 from agent_runtime.config import RuntimeSettings
 from agent_runtime.errors import RuntimeExited
-from agent_runtime.process import open_channel, spawn
-from agent_runtime.runs import RunsClient
 from agent_runtime.schemas import RunRead
-from agent_runtime.threads import ThreadsClient
-from agent_runtime.worker import GraphHandler, Worker
+from agent_runtime.worker.worker import GraphHandler, Worker
 
 
 class AgentRuntime:

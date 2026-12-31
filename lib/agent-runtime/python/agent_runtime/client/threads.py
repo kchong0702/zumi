@@ -2,11 +2,11 @@ from uuid import UUID
 
 import grpc
 
+from agent_runtime.bridge.rpc import refusals, traceparent
 from agent_runtime.generated.thread.v1 import (
     thread_service_pb2,
     thread_service_pb2_grpc,
 )
-from agent_runtime.rpc import refusals, traceparent
 from agent_runtime.schemas import ThreadRead
 
 

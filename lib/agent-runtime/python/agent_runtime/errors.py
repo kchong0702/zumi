@@ -1,11 +1,7 @@
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from agent_runtime.enums import ThreadStatus
-
-if TYPE_CHECKING:
-    from langgraph.types import Interrupt
 
 
 class RuntimeStartError(Exception):
@@ -62,7 +58,7 @@ class PayloadTooLarge(Exception):
 
 class RunInterrupted(Exception):
     def __init__(
-        self, *, interrupts: Sequence["Interrupt"] = (), result: bytes | None = None
+        self, *, interrupts: Sequence[object] = (), result: bytes | None = None
     ) -> None:
         """End the run as interrupted, waiting for an answer to its interrupts"""
         super().__init__("the run is waiting for an answer")

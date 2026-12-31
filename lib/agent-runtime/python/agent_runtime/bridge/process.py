@@ -11,7 +11,7 @@ from pathlib import Path
 import grpc
 from grpc_health.v1 import health_pb2
 
-from agent_runtime.binary import find_agent_runtime_bin
+from agent_runtime.bridge.binary import find_agent_runtime_bin
 from agent_runtime.config import RuntimeSettings
 from agent_runtime.errors import RuntimeStartError
 

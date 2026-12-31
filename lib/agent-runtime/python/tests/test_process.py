@@ -11,7 +11,7 @@ from agent_runtime import (
     RuntimeSettings,
     RuntimeStartError,
 )
-from agent_runtime.process import runtime_environment
+from agent_runtime.bridge.process import runtime_environment
 from agent_runtime.testing import start_test_runtime
 
 
