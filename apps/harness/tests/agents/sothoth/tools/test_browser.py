@@ -3,9 +3,11 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
+from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.agents import build_agent, load_agents
+from src.agents.sothoth.middlewares.browser_page_middleware import BrowserPageMiddleware
 from src.agents.sothoth.tools import BROWSER_TOOLS, open_browser
 from src.core.config import BrowserCommand, get_settings
 from tests.conftest import ScriptedChatModel
@@ -41,7 +43,11 @@ async def test_sothoth_browses_a_page_and_answers_from_it(site: str):
 
     async with open_browser(BrowserCommand(), uuid4()) as tools:
         result = await build_agent(
-            agent, model=model, recursion_limit=25, tools=tools
+            agent,
+            model=model,
+            recursion_limit=25,
+            tools=tools,
+            middleware=[BrowserPageMiddleware(1)],
         ).ainvoke({"messages": [HumanMessage("What are the field notes called?")]})
 
     opened, snapshot = [m for m in result["messages"] if isinstance(m, ToolMessage)]
@@ -114,20 +120,36 @@ async def test_a_navigation_right_after_a_failed_one_loads_the_page():
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))
         closed_port = closed.getsockname()[1]
+    urls = [f"http://127.0.0.1:{port}/" for port in (closed_port, server.server_port)]
+    model = ScriptedChatModel(
+        replies=[
+            *(
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "browser_navigate",
+                            "args": {"url": url},
+                            "id": f"call-{attempt}-{url}",
+                        }
+                    ],
+                )
+                for attempt in range(5)
+                for url in urls
+            ),
+            AIMessage("Done."),
+        ]
+    )
     try:
         async with open_browser(BrowserCommand(), uuid4()) as tools:
-            navigate = next(tool for tool in tools if tool.name == "browser_navigate")
-            for _ in range(5):
-                failed = str(
-                    await navigate.ainvoke({"url": f"http://127.0.0.1:{closed_port}/"})
-                )
-                assert "net::ERR_CONNECTION_REFUSED" in failed, failed
-                opened = str(
-                    await navigate.ainvoke(
-                        {"url": f"http://127.0.0.1:{server.server_port}/"}
-                    )
-                )
-                assert "### Error" not in opened, opened
-                assert "Ran Playwright code" in opened, opened
+            result = await create_agent(
+                model, tools, middleware=[BrowserPageMiddleware(1)]
+            ).ainvoke({"messages": [HumanMessage("Open the pages.")]})
     finally:
         server.shutdown()
+
+    opened = [m.text for m in result["messages"] if isinstance(m, ToolMessage)]
+    for failed, loaded in zip(opened[::2], opened[1::2], strict=True):
+        assert "net::ERR_CONNECTION_REFUSED" in failed, failed
+        assert "### Error" not in loaded, loaded
+        assert "Ran Playwright code" in loaded, loaded
