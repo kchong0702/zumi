@@ -2,6 +2,10 @@ use std::{sync::Arc, time::Duration};
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use uuid::Uuid;
 use zumi_api::db;
 
@@ -28,12 +32,6 @@ impl Env {
             common::search("http://127.0.0.1:9"),
         );
 
-        let unused = db::connect(
-            "postgresql://localhost/unused".parse().unwrap(),
-            "zumi_api",
-            Duration::from_secs(1),
-        );
-
         let router = common::router(config, unused.clone()).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
@@ -44,6 +42,22 @@ impl Env {
             harness,
             address,
         }
+    }
+
+    pub async fn start() -> Self {
+        Self::serve(db::connect(
+            "postgresql://localhost/unused".parse().unwrap(),
+            "zumi_api",
+            Duration::from_secs(1),
+        ))
+        .await
+    }
+
+    pub async fn with_database(options: PgConnectOptions) -> Self {
+        let pool = db::connect(options, "zumi_api", Duration::from_secs(5));
+        db::migrate(&pool, "zumi_api").await.unwrap();
+
+        Self::serve(pool).await
     }
 
     fn harness_answers(&self, status: StatusCode, body: &'static str) {
@@ -141,9 +155,12 @@ async fn lists_a_chats_quizzes_without_anything_else_the_harness_adds() {
     assert_eq!(requests[0].claims["sub"], ME.to_string());
 }
 
-#[tokio::test]
-async fn records_an_answer_to_a_quick_check_as_the_user() {
-    let env = Env::start().await;
+#[sqlx::test(migrations = false)]
+async fn records_an_answer_to_a_quick_check_as_the_user(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::with_database(options).await;
     let marks = r#"[{ "question": 1, "right": true, "reason": "Right." }]"#;
     env.harness_answers(StatusCode::OK, marks);
 
@@ -158,6 +175,7 @@ async fn records_an_answer_to_a_quick_check_as_the_user() {
 
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].path, format!("/learner/quizzes/{QUIZ}/answers"));
+    assert_eq!(requests[0].query.as_deref(), Some("dailyLimit=5.0"));
     assert_eq!(
         requests[0].body,
         Some(json!([{ "question": 1, "choice": 2 }]))
@@ -165,9 +183,17 @@ async fn records_an_answer_to_a_quick_check_as_the_user() {
     assert_eq!(requests[0].claims["sub"], ME.to_string());
 }
 
-#[tokio::test]
-async fn passes_on_an_answer_in_the_users_own_words() {
-    let env = Env::start().await;
+#[sqlx::test(migrations = false)]
+async fn passes_on_an_answer_in_the_users_own_words(_: PgPoolOptions, options: PgConnectOptions) {
+    let env = Env::with_database(options.clone()).await;
+
+    let db = PgPoolOptions::new().connect_with(options).await.unwrap();
+
+    sqlx::query("INSERT INTO zumi_api.preferences (user_id, daily_limit) VALUES ($1, 2.5)")
+        .bind(ME)
+        .execute(&db)
+        .await
+        .unwrap();
 
     env.harness_answers(
         StatusCode::OK,
@@ -180,11 +206,15 @@ async fn passes_on_an_answer_in_the_users_own_words() {
 
     assert_eq!(status, StatusCode::OK, "{answered}");
     assert_eq!(env.harness.requests()[0].body, Some(answers));
+    assert_eq!(
+        env.harness.requests()[0].query.as_deref(),
+        Some("dailyLimit=2.5")
+    );
 }
 
-#[tokio::test]
-async fn refuses_an_answer_it_cannot_record() {
-    let env = Env::start().await;
+#[sqlx::test(migrations = false)]
+async fn refuses_an_answer_it_cannot_record(_: PgPoolOptions, options: PgConnectOptions) {
+    let env = Env::with_database(options).await;
     let quiz = QUIZ.to_string();
     let answers = json!([{ "question": 1, "choice": 1 }]);
 
