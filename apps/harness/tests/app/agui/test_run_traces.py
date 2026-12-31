@@ -26,7 +26,7 @@ from src.app.container import Container
 from src.core.config import get_settings
 from src.features.threads.enums import ThreadKind
 from src.infrastructure import log_check
-from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
+from tests.conftest import DAILY_LIMIT, DATABASE_URL, USER, Realm, ScriptedChatModel
 from tests.features.conftest import GPT, GREETER, _app, _body, _events, _run, _thread
 
 pytestmark = [
@@ -170,13 +170,19 @@ def test_only_the_eval_commands_client_may_mark_a_run_as_an_eval(
         refused = client.post(
             "/runs",
             headers=realm.headers(),
-            json={**_body(thread, str(uuid4())), "forwardedProps": {"source": "eval"}},
+            json={
+                **_body(thread, str(uuid4())),
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT, "source": "eval"},
+            },
         )
         events = _events(
             client.post(
                 "/runs",
                 headers=realm.headers(azp="zumi-evals"),
-                json={**_body(thread, run_id), "forwardedProps": {"source": "eval"}},
+                json={
+                    **_body(thread, run_id),
+                    "forwardedProps": {"dailyLimit": DAILY_LIMIT, "source": "eval"},
+                },
             )
         )
 

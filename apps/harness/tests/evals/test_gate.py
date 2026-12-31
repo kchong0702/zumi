@@ -94,7 +94,12 @@ def _results(
         return run_cases(
             settings,
             cases,
-            harness_ask(client, _eval_headers(realm), settings.evals.run_timeout_s),
+            harness_ask(
+                client,
+                _eval_headers(realm),
+                settings.evals.run_timeout_s,
+                settings.evals.daily_limit,
+            ),
             _judges(),
         )
 
@@ -112,7 +117,12 @@ def _gate(
         comparison, text = run_gate(
             settings,
             [LOVELACE, CURIE],
-            harness_ask(client, _eval_headers(realm), settings.evals.run_timeout_s),
+            harness_ask(
+                client,
+                _eval_headers(realm),
+                settings.evals.run_timeout_s,
+                settings.evals.daily_limit,
+            ),
             _judges(),
             ["checklist is uncalibrated"],
         )

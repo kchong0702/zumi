@@ -74,7 +74,10 @@ def eval_token(settings: Settings) -> Callable[[], Mapping[str, str]]:
 
 
 def harness_ask(
-    client: httpx.Client, headers: Callable[[], Mapping[str, str]], timeout_s: float
+    client: httpx.Client,
+    headers: Callable[[], Mapping[str, str]],
+    timeout_s: float,
+    daily_limit: float,
 ) -> Ask:
     """Asks a case as an eval run at client, signed in by headers: quick in research
     mode on the general thread, deep on a new research thread, approving its plan"""
@@ -83,6 +86,7 @@ def harness_ask(
         props = {
             "mode": "research" if case.mode == "quick" else "deep_research",
             "source": "eval",
+            "dailyLimit": daily_limit,
         }
         thread = client.post(
             "/threads",
