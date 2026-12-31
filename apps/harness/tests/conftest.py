@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -392,6 +393,15 @@ def topic_tags(topics: Sequence[str] = ()) -> AIMessage:
             {"name": "TopicTags", "args": {"topics": list(topics)}, "id": "tags"}
         ],
     )
+
+
+STAMP = re.compile(r"\[\w{3} \d{2} \w{3} \d{4}, \d{2}:\d{2} [\w/+-]+\] ")
+"""The time stamp each of the user's messages starts with"""
+
+
+def unstamped(text: str) -> str:
+    """text without the time stamp it starts with"""
+    return STAMP.sub("", text, count=1) if STAMP.match(text) else text
 
 
 @dataclass

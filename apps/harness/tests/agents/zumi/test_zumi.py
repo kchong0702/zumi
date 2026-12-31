@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -1921,23 +1922,26 @@ def test_a_due_job_waits_for_the_running_answer_even_when_the_user_steers(
 
 
 @pytest.mark.parametrize(
-    ("timezone", "told"),
-    [
-        ("Asia/Singapore", "for the user, whose timezone is Asia/Singapore."),
-        ("Mars/Base", "in UTC. The user's timezone isn't known"),
-        (None, "in UTC. The user's timezone isn't known"),
-    ],
+    ("timezone", "shown"),
+    [("Asia/Singapore", "Asia/Singapore"), ("Mars/Base", "UTC"), (None, "UTC")],
 )
-def test_zumi_is_told_the_time_where_the_user_is(
+def test_each_user_message_starts_with_when_it_was_sent_where_the_user_is(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
     timezone: str | None,
-    told: str,
+    shown: str,
 ):
     zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
 
     with _app(zumi, zumi, browser) as client:
         _run(client, realm, "Hi", timezone=timezone)
+        transcript = client.get(
+            f"/threads/{_thread(client, realm)}/messages", headers=realm.headers()
+        ).json()
 
-    assert told in _system(zumi, 0)
+    assert re.fullmatch(
+        rf"\[\w{{3}} \d{{2}} \w{{3}} \d{{4}}, \d{{2}}:\d{{2}} {shown}\] Hi",
+        zumi.requests[0][-1].text,
+    )
+    assert transcript[0]["content"] == "Hi"
