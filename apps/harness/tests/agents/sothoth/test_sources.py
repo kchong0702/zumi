@@ -40,6 +40,7 @@ from src.agents.sothoth.tools import (
     search_source_tool,
     write_quiz_tool,
 )
+from src.agents.sothoth.tools.fetch_source import Retracted
 from src.agents.sothoth.tools.write_page_note import write_page_note
 from src.core.config import (
     CompletionGateSettings,
@@ -223,6 +224,7 @@ async def _run(
     usage: KeptUsage | None = None,
     section: str | None = None,
     gate: CompletionGateSettings = NO_REPAIRS,
+    retracted: Retracted | None = None,
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     settings = get_settings()
     reader = _reader(sessions, run_id, wiki, write_note, page_chars)
@@ -236,7 +238,7 @@ async def _run(
                 "sothoth"
             ].profile.recursion_limit,
             tools=[
-                fetch_source_tool(reader, page_chars, listed_pages),
+                fetch_source_tool(reader, page_chars, listed_pages, retracted),
                 reuse_source_tool(reader, page_chars, listed_pages),
                 search_source_tool(reader, 60, 2),
                 StructuredTool.from_function(
@@ -1090,3 +1092,63 @@ async def test_a_later_run_on_the_thread_reads_its_sources_again(
         (True, False),
         (False, False),
     ]
+
+
+async def test_a_paper_crossref_records_retracted_is_read_with_a_notice_saying_so(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    asked: list[str] = []
+
+    async def retracted(doi: str) -> bool | None:
+        asked.append(doi)
+        return True
+
+    state, _ = await _run(
+        sessions,
+        run_id,
+        tmp_path,
+        "Read these.",
+        [
+            _call("fetch_source", "call-old", url="https://example.org/old-pods"),
+            _call("fetch_source", "call-pods", url="https://example.org/pods"),
+            AIMessage("Read."),
+        ],
+        page_chars=2000,
+        retracted=retracted,
+    )
+
+    results = {
+        message.tool_call_id: message.text
+        for message in state["messages"]
+        if isinstance(message, ToolMessage)
+    }
+    notice = "Crossref records this paper, DOI 10.1000/old-pods, as retracted"
+    assert notice in results["call-old"]
+    assert "Crossref" not in results["call-pods"]
+    assert asked == ["10.1000/old-pods"]
+
+
+async def test_a_paper_whose_retraction_lookup_fails_is_read_without_a_notice(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    async def retracted(doi: str) -> bool | None:
+        raise httpx.ConnectError("Crossref is down")
+
+    state, _ = await _run(
+        sessions,
+        run_id,
+        tmp_path,
+        "Read this.",
+        [
+            _call("fetch_source", "call-old", url="https://example.org/old-pods"),
+            AIMessage("Read."),
+        ],
+        page_chars=2000,
+        retracted=retracted,
+    )
+
+    [result] = [
+        message for message in state["messages"] if isinstance(message, ToolMessage)
+    ]
+    assert result.status == "success"
+    assert "Crossref" not in result.text
