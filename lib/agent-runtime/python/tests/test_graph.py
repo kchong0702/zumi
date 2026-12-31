@@ -12,8 +12,8 @@ from uuid_utils.compat import uuid7
 
 from agent_runtime import (
     AgentRuntime,
-    GraphHandler,
     RunContext,
+    RunHandler,
     RunStatus,
     ThreadStatus,
 )
@@ -45,7 +45,7 @@ async def test_run_graph_runs_a_graph_on_the_runs_thread(runtime: AgentRuntime) 
         return None
 
     thread_id, run_id = uuid7(), uuid7()
-    async with runtime.worker({"greeter": GraphHandler(chat)}):
+    async with runtime.worker({"greeter": RunHandler(chat)}):
         await runtime.runs.create(
             thread_id, "greeter", run_id=run_id, input=b'{"steps": ["start"]}'
         )
@@ -80,7 +80,7 @@ async def test_an_interrupted_graph_resumes_with_the_answer(
         return None
 
     thread_id, asking, answering = uuid7(), uuid7(), uuid7()
-    async with runtime.worker({"asker": GraphHandler(chat)}):
+    async with runtime.worker({"asker": RunHandler(chat)}):
         await runtime.runs.create(
             thread_id, "asker", run_id=asking, input=b'{"steps": []}'
         )
@@ -133,7 +133,7 @@ async def test_a_drained_graph_resumes_from_its_checkpoint(
             pass
         return None
 
-    handlers = {"drained": GraphHandler(chat)}
+    handlers = {"drained": RunHandler(chat)}
     thread_id, run_id = uuid7(), uuid7()
     async with runtime.worker(handlers):
         await runtime.runs.create(
@@ -182,7 +182,7 @@ async def test_delta_channels_rebuild_from_parallel_writes(
         return None
 
     thread_id = uuid7()
-    async with runtime.worker({"delta": GraphHandler(chat)}):
+    async with runtime.worker({"delta": RunHandler(chat)}):
         for word in ("one", "two"):
             run_id = uuid7()
             await runtime.runs.create(

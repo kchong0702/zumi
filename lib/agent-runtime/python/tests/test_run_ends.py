@@ -2,7 +2,7 @@ import asyncio
 
 from uuid_utils.compat import uuid7
 
-from agent_runtime import AgentRuntime, GraphHandler, RunContext, RunRead, RunStatus
+from agent_runtime import AgentRuntime, RunContext, RunHandler, RunRead, RunStatus
 
 
 async def finish(ctx: RunContext) -> bytes:
@@ -19,7 +19,7 @@ async def test_an_end_hook_runs_until_it_succeeds(runtime: AgentRuntime) -> None
             raise RuntimeError("not yet")
         acknowledged.set()
 
-    async with runtime.worker({"hooked": GraphHandler(finish)}, on_end=on_end):
+    async with runtime.worker({"hooked": RunHandler(finish)}, on_end=on_end):
         created = await runtime.runs.create(
             uuid7(), "hooked", run_id=uuid7(), input=b""
         )

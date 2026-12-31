@@ -26,13 +26,12 @@ from agent_runtime.schemas import (
     TakenRunRead,
     ThreadRead,
 )
-from agent_runtime.worker.worker import GraphHandler, RunContext
+from agent_runtime.worker.worker import RunContext, RunHandler
 
 __all__ = [
     "AgentRuntime",
     "CancelReason",
     "CreatedRunRead",
-    "GraphHandler",
     "LeaseLost",
     "MultitaskStrategy",
     "PayloadTooLarge",
@@ -41,6 +40,7 @@ __all__ = [
     "RunEndRead",
     "RunEventRead",
     "RunFailed",
+    "RunHandler",
     "RunInterrupted",
     "RunNotFound",
     "RunNotQueued",

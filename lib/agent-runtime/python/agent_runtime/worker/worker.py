@@ -114,7 +114,7 @@ class RunContext:
 
 
 @dataclass(frozen=True)
-class GraphHandler:
+class RunHandler:
     run: Callable[[RunContext], Awaitable[bytes | None]]
     """Runs a leased run and returns its result"""
 
@@ -147,9 +147,7 @@ def _finish(
     )
 
 
-async def _run(
-    handler: GraphHandler, ctx: RunContext
-) -> worker_service_pb2.LeaseRequest:
+async def _run(handler: RunHandler, ctx: RunContext) -> worker_service_pb2.LeaseRequest:
     """Run the handler and return the frame that ends the lease"""
     timeout = asyncio.timeout(handler.timeout.total_seconds())
     try:
@@ -264,7 +262,7 @@ class Worker:
     def __init__(
         self,
         channel: grpc.aio.Channel,
-        handlers: Mapping[str, GraphHandler],
+        handlers: Mapping[str, RunHandler],
         *,
         on_end: Callable[[RunRead], Awaitable[None]] | None,
         concurrency: int,

@@ -12,7 +12,7 @@ from agent_runtime.client.threads import ThreadsClient
 from agent_runtime.config import RuntimeSettings
 from agent_runtime.errors import RuntimeExited
 from agent_runtime.schemas import RunRead
-from agent_runtime.worker.worker import GraphHandler, Worker
+from agent_runtime.worker.worker import RunHandler, Worker
 
 
 class AgentRuntime:
@@ -55,7 +55,7 @@ class AgentRuntime:
     @asynccontextmanager
     async def worker(
         self,
-        handlers: Mapping[str, GraphHandler],
+        handlers: Mapping[str, RunHandler],
         *,
         on_end: Callable[[RunRead], Awaitable[None]] | None = None,
         concurrency: int = 10,
