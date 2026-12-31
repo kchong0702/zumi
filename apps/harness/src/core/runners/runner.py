@@ -75,11 +75,7 @@ def _refused(run: RuntimeRunRead) -> bool:
     nothing"""
     if run.status != RunStatus.interrupted or run.result is None:
         return False
-    event = json.loads(run.result)
-    return (
-        event.get("code") in REFUSED_DECISION_CODES
-        or (event.get("result") or {}).get("refused") in REFUSED_DECISION_CODES
-    )
+    return json.loads(run.result).get("code") in REFUSED_DECISION_CODES
 
 
 def _end(run: RuntimeRunRead) -> str:
