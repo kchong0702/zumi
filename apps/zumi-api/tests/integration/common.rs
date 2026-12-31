@@ -843,6 +843,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             max_bytes: 64,
             max_picture_bytes: 16,
         },
+        preferences: preferences(),
     }
 }
 

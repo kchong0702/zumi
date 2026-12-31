@@ -59,6 +59,7 @@ impl AppState {
             gitea,
             sources,
             uploads,
+            preferences,
             ..
         } = config;
 
