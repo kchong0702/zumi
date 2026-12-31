@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::{
     clients::harness::{Error, Harness},
     history::MessagesQuery,
+    preferences::{self, Preferences},
     state::AppState,
 };
 
@@ -50,41 +51,37 @@ async fn approvals(
 }
 
 async fn always_allowed(
-    State(harness): State<Arc<Harness>>,
+    State(preferences): State<Preferences>,
     user: User,
-) -> Result<Json<Vec<String>>, Error> {
-    let request = harness.request(Method::GET, "approvals/always-allowed");
+) -> Result<Json<Vec<String>>, preferences::Error> {
+    let settings = preferences
+        .settings(user.id)
+        .await
+        .map_err(preferences::Error::loading_approvals)?;
 
-    Ok(Json(
-        harness
-            .send(&user, request)
-            .await
-            .map_err(Error::loading_approvals)?,
-    ))
+    Ok(Json(settings.always_allowed_tools))
 }
 
 async fn ask_again(
-    State(harness): State<Arc<Harness>>,
+    State(preferences): State<Preferences>,
     user: User,
     tool: Result<Path<String>, PathRejection>,
-) -> Result<Json<Vec<String>>, Error> {
+) -> Result<Json<Vec<String>>, preferences::Error> {
     let Path(tool) = tool?;
 
     if !tool
         .chars()
         .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '-'))
     {
-        return Err(Error::NotFound);
+        return Err(preferences::Error::NotFound);
     }
 
-    let request = harness.request(Method::DELETE, &format!("approvals/always-allowed/{tool}"));
+    let settings = preferences
+        .change(user.id, |saved| saved.ask_again(&tool))
+        .await
+        .map_err(preferences::Error::changing_always_allowed)?;
 
-    Ok(Json(
-        harness
-            .send(&user, request)
-            .await
-            .map_err(Error::changing_always_allowed)?,
-    ))
+    Ok(Json(settings.always_allowed_tools))
 }
 
 pub(crate) fn router() -> Router<AppState> {

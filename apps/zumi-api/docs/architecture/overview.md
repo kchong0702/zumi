@@ -80,7 +80,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `preferences`   | The user's preferences and always-allowed tools in `preferences`, their routes, and the settings each run gets                           |
 | `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `clients::harness`                                             |
 | `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `clients::harness`                         |
-| `approvals`     | The approval list and always-allowed routes, sent to the harness through `clients::harness`                                              |
+| `approvals`     | The approval list, sent to the harness through `clients::harness`, and the always-allowed routes, served from `preferences`              |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools, connected and memory tools and the rerun dedupe                                  |
 | `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                                       |
 | `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
@@ -207,18 +207,18 @@ Errors are those of [chat history](#chat-history), with these besides:
 
 ## Approvals
 
-The harness keeps each action Zumi asked the user about. The app answers one through the channel service. The service checks, exchanges and sends each request on as for chat history, and keeps no copy.
+The harness keeps each action Zumi asked the user about. The app answers one through the channel service. The service checks, exchanges and sends the approvals request on as for chat history, and keeps no copy. The tools the user always allows are in their [preferences](#preferences).
 
-| Route                                         | Query or body                 | Harness route                             |
-| --------------------------------------------- | ----------------------------- | ----------------------------------------- |
-| `GET /api/approvals`                          | `threadId`, `before`, `limit` | `GET /approvals`                          |
-| `GET /api/approvals/always-allowed`           | none                          | `GET /approvals/always-allowed`           |
-| `DELETE /api/approvals/always-allowed/{tool}` | none                          | `DELETE /approvals/always-allowed/{tool}` |
+| Route                                         | Query or body                 | Harness route            |
+| --------------------------------------------- | ----------------------------- | ------------------------ |
+| `GET /api/approvals`                          | `threadId`, `before`, `limit` | `GET /approvals`         |
+| `GET /api/approvals/always-allowed`           | none                          | none, from `preferences` |
+| `DELETE /api/approvals/always-allowed/{tool}` | none                          | none, from `preferences` |
 
 - **Approvals.** The actions that belong to one page of a chat's messages, oldest first. `before` and `limit` name the page as for the [messages](#chat-history), so each page of messages brings its own, and one that waits is on the newest: `[{"id","runId","threadId","tool","args","details","canAlwaysAllow","status"}]`. `status` is `waiting` while it needs the user, `allowed`, `denied`, `replaced` or `expired` once settled, and `auto` or `always` for one that ran without asking since the user had already allowed it.
-- **Always allowed.** The names of the tools that no longer ask, such as `gmail_send_message`. `DELETE` makes one ask again and answers those left. A name with anything but letters, digits, `_` and `-` is 404 before the harness is called.
+- **Always allowed.** The names of the tools that no longer ask, such as `gmail_send_message`, from the user's `always_allowed_tools`. `DELETE` makes one ask again and answers those left. A name with anything but letters, digits, `_` and `-` is 404 before Postgres is asked. Nothing adds a tool yet: the app's `always_allow` answer goes to the harness through the channel service, not through this service.
 
-Errors are those of [chat history](#chat-history), with 502 `approvals_not_loaded` when either list can't be loaded and 502 `always_allowed_not_changed` when a tool can't be turned off.
+Errors are those of [chat history](#chat-history), with 502 `approvals_not_loaded` when the approvals can't be loaded, and 503 `approvals_not_loaded` when the always-allowed tools can't be read and 503 `always_allowed_not_changed` when one can't be turned off, while Postgres can't be reached.
 
 ## Experiments
 

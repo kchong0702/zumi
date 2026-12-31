@@ -46,33 +46,6 @@ async fn lists_a_chats_approvals_without_anything_else_the_harness_adds() {
 }
 
 #[tokio::test]
-async fn lists_and_turns_off_what_the_user_always_allows() {
-    let env = Env::start().await;
-    env.harness_answers(StatusCode::OK, r#"["gmail_send_message"]"#);
-
-    let (_, allowed) = env
-        .send(Method::GET, "/api/approvals/always-allowed", None)
-        .await;
-
-    env.harness_answers(StatusCode::OK, "[]");
-
-    let (status, left) = env
-        .send(
-            Method::DELETE,
-            "/api/approvals/always-allowed/gmail_send_message",
-            None,
-        )
-        .await;
-
-    assert_eq!(allowed, json!(["gmail_send_message"]));
-    assert_eq!((status, left), (StatusCode::OK, json!([])));
-    assert_eq!(
-        env.harness.requests()[1].path,
-        "/approvals/always-allowed/gmail_send_message"
-    );
-}
-
-#[tokio::test]
 async fn asks_the_harness_nothing_for_a_name_no_tool_has() {
     let env = Env::start().await;
 
