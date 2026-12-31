@@ -932,11 +932,6 @@ def test_with_research_off_a_refresh_and_a_normal_message_still_run(
     )
 
     with TestClient(_app(model)) as client:
-        client.put(
-            "/preferences",
-            headers=realm.headers(),
-            json={"capabilitiesOff": ["research"]},
-        )
         refreshed = client.post(
             "/runs",
             headers=realm.headers(),
@@ -945,11 +940,19 @@ def test_with_research_off_a_refresh_and_a_normal_message_still_run(
                     _thread(client, realm, kind="background", subject="source_refresh"),
                     RUN_1,
                 ),
-                "forwardedProps": {"refresh": "01890000-0000-7000-8000-000000000001"},
+                "forwardedProps": {
+                    "refresh": "01890000-0000-7000-8000-000000000001",
+                    "capabilitiesOff": ["research"],
+                },
             },
         )
         greeted = client.post(
-            "/runs", headers=realm.headers(), json=_body(_thread(client, realm), RUN_2)
+            "/runs",
+            headers=realm.headers(),
+            json={
+                **_body(_thread(client, realm), RUN_2),
+                "forwardedProps": {"capabilitiesOff": ["research"]},
+            },
         )
 
     assert _text([event for _, event in _events(refreshed)]) == "Refreshed."

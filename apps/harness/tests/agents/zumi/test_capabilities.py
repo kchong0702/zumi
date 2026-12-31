@@ -2,7 +2,6 @@ from collections.abc import Iterator
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 from fastmcp import FastMCP
 from fastmcp.skills.extension import SkillsExtension
 from httpx import Response
@@ -112,12 +111,6 @@ def marketplace(
         yield found
 
 
-def _prefer(client: TestClient, realm: Realm, **preferences: object) -> None:
-    """Saves preferences as the user"""
-    saved = client.put("/preferences", headers=realm.headers(), json=preferences)
-    assert saved.status_code == 200
-
-
 def _spent(database: Engine, cost: str) -> None:
     """Records a call of the user's at cost today"""
     with database.begin() as connection:
@@ -152,8 +145,7 @@ def test_an_items_tools_and_skill_are_gone_only_while_it_is_off(
 
     with _app(zumi, UncallableChatModel(replies=[]), browser) as client:
         _run(client, realm, "Hi")
-        _prefer(client, realm, capabilitiesOff=["google-calendar", "daily-plan"])
-        _run(client, realm, "Hi")
+        _run(client, realm, "Hi", capabilitiesOff=["google-calendar", "daily-plan"])
 
     before, off = zumi.offered_tools
     assert {*CALENDAR_TOOLS, "list_schedules", "read_file"} <= before
@@ -185,8 +177,9 @@ def test_an_action_allowed_after_its_item_was_switched_off_does_not_run(
     with test_approvals._app(zumi)[0] as client:
         _run(client, realm, "Hi")
         [card] = _cards(client, realm)
-        _prefer(client, realm, capabilitiesOff=off)
-        events = _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
+        events = _streamed(
+            _answer(client, realm, card["id"], {"type": "approve"}, capabilitiesOff=off)
+        )
 
     assert card["status"] == "waiting"
     assert marketplace.ran == ran
@@ -200,8 +193,7 @@ def test_with_research_off_zumi_has_no_research_tools_and_its_prompt_claims_none
     zumi = ScriptedChatModel(replies=[AIMessage("Hello.")])
 
     with _app(zumi, UncallableChatModel(replies=[]), browser) as client:
-        _prefer(client, realm, capabilitiesOff=["research"])
-        events = _run(client, realm, "Hi")
+        events = _run(client, realm, "Hi", capabilitiesOff=["research"])
 
     [offered] = zumi.offered_tools
     assert _text(events) == "Hello."
@@ -241,7 +233,6 @@ def test_a_run_that_needs_research_is_refused_with_research_off(
     uncalled = UncallableChatModel(replies=[])
 
     with _app(uncalled, uncalled, browser, tagger=uncalled) as client:
-        _prefer(client, realm, capabilitiesOff=["research"])
         response = client.post(
             "/runs",
             headers=realm.headers(),
@@ -249,7 +240,7 @@ def test_a_run_that_needs_research_is_refused_with_research_off(
                 "threadId": _thread(client, realm, kind, subject),
                 "runId": RUN_ID,
                 "messages": [{"id": "m", "role": "user", "content": "Explain this"}],
-                "forwardedProps": {"mode": mode},
+                "forwardedProps": {"mode": mode, "capabilitiesOff": ["research"]},
             },
         )
 
@@ -267,7 +258,6 @@ def test_an_answer_is_not_saved_to_the_wiki_with_research_off(
         answer = next(
             e["messageId"] for e in asked if e["type"] == "TEXT_MESSAGE_START"
         )
-        _prefer(client, realm, capabilitiesOff=["research"])
         saved = client.post(
             "/runs",
             headers=realm.headers(),
@@ -276,7 +266,8 @@ def test_an_answer_is_not_saved_to_the_wiki_with_research_off(
                 "runId": str(uuid4()),
                 "messages": [{"id": "s", "role": "user", "content": "Save to wiki"}],
                 "forwardedProps": {
-                    "save": {"runId": asked[0]["runId"], "messageId": answer}
+                    "save": {"runId": asked[0]["runId"], "messageId": answer},
+                    "capabilitiesOff": ["research"],
                 },
             },
         )
@@ -293,11 +284,12 @@ def test_a_running_task_goes_on_with_research_off_but_its_plan_does_not_start(
 
     with _app(zumi, research, browser) as client:
         _run(client, realm, "Who wrote the first program?", mode="deep_research")
-        _prefer(client, realm, capabilitiesOff=["research"])
         RESEARCH_MAY_ANSWER.set()
         _settled(client, 3)
         planned = zumi.requests[0][-1]
-        started = test_async_tasks._answer(client, realm, database, {"type": "approve"})
+        started = test_async_tasks._answer(
+            client, realm, database, {"type": "approve"}, capabilitiesOff=["research"]
+        )
 
     assert isinstance(planned, HumanMessage)
     assert "<status>waiting</status>" in planned.text
@@ -328,7 +320,6 @@ def test_no_run_starts_once_the_users_spend_today_reached_their_daily_limit(
     uncalled = UncallableChatModel(replies=[])
 
     with _app(uncalled, uncalled, browser) as client:
-        _prefer(client, realm, dailyLimit=2.0)
         refused = client.post(
             "/runs",
             headers=realm.headers(),
@@ -336,7 +327,7 @@ def test_no_run_starts_once_the_users_spend_today_reached_their_daily_limit(
                 "threadId": _thread(client, realm, kind, subject),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": "What is on?"}],
-                "forwardedProps": props,
+                "forwardedProps": {**props, "dailyLimit": 2.0},
             },
         )
 
@@ -346,6 +337,32 @@ def test_no_run_starts_once_the_users_spend_today_reached_their_daily_limit(
         "resets."
     )
     assert _rows(database, "SELECT id FROM runs") == []
+
+
+def test_at_the_daily_limit_an_action_can_be_turned_down_but_not_allowed(
+    database: Engine, realm: Realm, marketplace: McpServer
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("google_calendar_notes_add", text="Bring the slides"),
+            AIMessage("Not added."),
+        ]
+    )
+
+    with test_approvals._app(zumi)[0] as client:
+        _run(client, realm, "Hi")
+        [card] = _cards(client, realm)
+        _spent(database, "2")
+        allowed = _answer(
+            client, realm, card["id"], {"type": "approve"}, dailyLimit=2.0
+        )
+        denied = _streamed(
+            _answer(client, realm, card["id"], {"type": "reject"}, dailyLimit=2.0)
+        )
+
+    assert allowed.status_code == 402
+    assert _text(denied) == "Not added."
+    assert marketplace.ran == []
 
 
 def test_a_run_under_the_daily_limit_may_pass_it(
