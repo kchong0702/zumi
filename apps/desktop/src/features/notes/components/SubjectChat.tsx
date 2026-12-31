@@ -1,6 +1,6 @@
 import { Sparkles, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Conversation, useSendMessage } from "@/features/chat";
+import { Conversation, contentOf, useSendMessage } from "@/features/chat";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
 import NoteAnswer from "./NoteAnswer";
