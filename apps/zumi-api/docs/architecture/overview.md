@@ -78,7 +78,6 @@ The harness is the only store of threads, messages and preferences. The Zumi API
 | --------------------------------------- | ----------------------------------------- | ----------------------------------- |
 | `GET /api/threads`                      | `kind`, `subject`, `limit`, `offset`      | `GET /threads`                      |
 | `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit`      | `GET /threads/{thread_id}/messages` |
-| `GET /api/preferences`                  | none                                      | `GET /preferences`                  |
 | `PUT /api/preferences`                  | `{"followUp"}`                            | `PUT /preferences`                  |
 | `GET /health`                           | none; answers `{"status":"ok","version"}` | none                                |
 
@@ -94,14 +93,36 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 - While the realm's keys can't be fetched, every request that carries a bearer token gets `WWW-Authenticate: Bearer` and an `{"error":...}` body, so a Keycloak outage asks every user to sign in again.
 - A session that has ended gets `WWW-Authenticate: Bearer error="invalid_token"` and the `unauthorized` body below.
 
-| Status | `code`                                        | When                                                                                                |
-| ------ | --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| 401    | none                                          | No bearer token, or one that fails the check or isn't a user's, or Keycloak's keys can't be fetched |
-| 401    | `unauthorized`                                | The token passed the check but Keycloak refuses to exchange it because the user signed out          |
-| 404    | `not_found`                                   | A path that isn't valid UTF-8, a thread id that isn't a UUID, or a thread that isn't theirs         |
-| 422    | `invalid_request`                             | A query or body the service or the harness can't accept                                             |
-| 502    | `harness_unavailable`                         | Any other exchange failure, or the harness can't be reached, times out or answers otherwise         |
-| 502    | `settings_not_loaded`, `settings_not_applied` | The same failures on `GET` or `PUT /api/preferences`, with a message about the user's settings      |
+| Status | `code`                | When                                                                                                |
+| ------ | --------------------- | --------------------------------------------------------------------------------------------------- |
+| 401    | none                  | No bearer token, or one that fails the check or isn't a user's, or Keycloak's keys can't be fetched |
+| 401    | `unauthorized`        | The token passed the check but Keycloak refuses to exchange it because the user signed out          |
+| 404    | `not_found`           | A path that isn't valid UTF-8, a thread id that isn't a UUID, or a thread that isn't theirs         |
+| 422    | `invalid_request`     | A query or body the service or the harness can't accept                                             |
+| 502    | `harness_unavailable` | Any other exchange failure, or the harness can't be reached, times out or answers otherwise         |
+
+## Preferences
+
+The service keeps each user's preferences in its own `preferences` table, one row per user, made on their first save. A user without a row has the defaults.
+
+| Route                                 | Caller and credential                                    | Answers                                       |
+| ------------------------------------- | -------------------------------------------------------- | --------------------------------------------- |
+| `GET /api/preferences`                | The app, app token                                       | The user's settings                           |
+| `PUT /api/preferences`                | The app, app token, any of the fields below but the list | The user's settings, after saving those given |
+| `GET /api/users/{userId}/daily-limit` | The harness, its own client-credentials token            | `{"dailyLimit"}`, the user's or the default   |
+
+- **Settings.** One set for every chat: `{"approvals","followUp","capabilitiesOff","alwaysAllowedTools","dailyLimit"}`. `approvals` is `ask` (where Zumi asks before every action), `auto` (the default, where a checker decides which actions it asks about) or `always_approve` (where it asks only about what it always asks about, such as deleting an event). `followUp` is `queue` (the default, where a message sent while a run is busy waits for the run to end) or `steer` (where it joins the run before its next model call). `capabilitiesOff` lists what the user switched off, `research` or the ids of marketplace items, at most 100 of 1 to 100 characters each. `alwaysAllowedTools` lists the tools that no longer ask (see [Approvals](#approvals)); `PUT` doesn't take it. `dailyLimit` is the most one day may cost, in the `currency` that [`GET /api/usage`](#usage) answers: the user's own, above 0, or `[preferences] default_daily_limit` (5) when they set none. There is no limit per run.
+- **Saving.** `PUT` saves only the fields it is given, under a lock per user, so two saves at once both land. A body the service can't parse or accept, such as an unknown `followUp` or a `dailyLimit` of 0, is 422 `invalid_request` and saves nothing. Unknown fields are ignored.
+- **Runs.** Every run the service starts, a [scheduled job](#starting-a-due-job) or a [source refresh](#source-refreshes), carries the user's settings at the top of its AG-UI `forwardedProps`, beside what it already sends, such as `source`: `approvals`, `followUp`, `capabilitiesOff`, `alwaysAllowedTools` and `dailyLimit`, the user's or the default.
+- **The harness.** It asks for a user's daily limit with its own client-credentials token, checked as for [run tokens](#sign-in-and-run-tokens): another caller is 403 `forbidden`, a user id that isn't a UUID 404 `not_found`.
+
+| Status | `code`                 | When                                     |
+| ------ | ---------------------- | ---------------------------------------- |
+| 422    | `invalid_request`      | A body the service can't parse or accept |
+| 503    | `settings_not_loaded`  | Postgres can't be reached on a read      |
+| 503    | `settings_not_applied` | Postgres can't be reached on a save      |
+
+A missing or invalid token gets the `keycloak-auth` extractor's 401, as for [chat history](#chat-history).
 
 ## Sign-in and run tokens
 

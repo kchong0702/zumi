@@ -64,42 +64,8 @@ async fn messages(
     ))
 }
 
-async fn preferences(
-    State(harness): State<Arc<Harness>>,
-    user: User,
-) -> Result<Json<Preferences>, Error> {
-    let request = harness.request(Method::GET, "preferences");
-
-    Ok(Json(
-        harness
-            .send(&user, request)
-            .await
-            .map_err(Error::loading_settings)?,
-    ))
-}
-
-async fn set_preferences(
-    State(harness): State<Arc<Harness>>,
-    user: User,
-    preferences: Result<Json<Preferences>, JsonRejection>,
-) -> Result<Json<Preferences>, Error> {
-    let Json(preferences) = preferences?;
-
-    let request = harness
-        .request(Method::PUT, "preferences")
-        .json(&preferences);
-
-    Ok(Json(
-        harness
-            .send(&user, request)
-            .await
-            .map_err(Error::applying_settings)?,
-    ))
-}
-
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/preferences", get(preferences).put(set_preferences))
         .route("/api/threads", get(threads))
         .route("/api/threads/{thread_id}/messages", get(messages))
 }

@@ -174,6 +174,11 @@ mod tests {
             "rerank.timeout",
         ),
         (
+            "a zero default daily limit",
+            ("ZUMI_API_PREFERENCES__DEFAULT_DAILY_LIMIT", "0"),
+            "preferences.default_daily_limit",
+        ),
+        (
             "a default above the most results",
             ("ZUMI_API_SEARCH__DEFAULT_RESULTS", "11"),
             "default_results must be from 1 to max_results",
