@@ -11,8 +11,15 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy.exc import OperationalError
 
 from src.agents import Agent, build_agent
-from src.agents.middlewares import model_call_middleware
-from src.core.config import AgentSettings, ModelRetrySettings, ModelSettings
+from src.agents.middlewares import model_call_middleware, model_router_middleware
+from src.agents.sothoth.checks.repairs import REPAIR, sent_back
+from src.core.config import (
+    AgentSettings,
+    ModelChoiceSettings,
+    ModelRetrySettings,
+    ModelRouterSettings,
+    ModelSettings,
+)
 from src.core.wiki import WIKI_PERMISSIONS
 from tests.conftest import FailingChatModel, ScriptedChatModel
 
@@ -595,3 +602,51 @@ async def test_a_model_call_that_hits_a_brief_database_error_is_not_tried_again(
         )
 
     assert model.calls == 1
+
+
+async def test_the_model_router_routes_on_the_users_message_not_a_skipped_one():
+    picker = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                "",
+                tool_calls=[
+                    {"name": "LabelPick", "args": {"label": "deep"}, "id": "p"}
+                ],
+            )
+        ]
+    )
+    [router] = model_router_middleware(
+        Agent.load(
+            GREETER.model_copy(
+                update={
+                    "choices": {
+                        "quick": ModelChoiceSettings(model="glm-5.3", criteria="Chat"),
+                        "deep": ModelChoiceSettings(
+                            model="glm-5.3", criteria="Research"
+                        ),
+                    }
+                }
+            ),
+            GPT,
+        ),
+        lambda *args, **kwargs: ScriptedChatModel(replies=[]),
+        ModelRouterSettings(enabled=True),
+        lambda: picker,
+        {"glm-5.3": ModelSettings(family="glm", provider="gateway")},
+        REPAIR,
+    )
+
+    await router.abefore_agent(
+        {
+            "messages": [
+                HumanMessage("Who wrote the first program?"),
+                AIMessage("Ada."),
+                sent_back("Fix the citation."),
+            ]
+        },
+        None,
+    )
+
+    [request] = picker.requests
+    assert "Who wrote the first program?" in request[0].text
+    assert "Fix the citation." not in request[0].text
