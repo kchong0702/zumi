@@ -206,7 +206,7 @@ async def test_the_user_adds_an_experiment_to_a_note_edits_its_code_and_reruns_i
     )
     _git(filed, "push", "--quiet", "origin", "HEAD:main")
     edited = client.get("/experiments/modulo-hits", headers=headers)
-    rerun = client.post("/experiments/modulo-hits/runs", headers=headers)
+    rerun = client.post("/experiments/modulo-hits/runs?dailyLimit=5", headers=headers)
     after = client.get("/experiments/modulo-hits", headers=headers)
     landed = _clone(api, tmp_path, "landed")
 
@@ -285,7 +285,10 @@ async def test_another_users_experiment_is_not_found(
 
     assert client.get("/experiments/modulo-hits", headers=other).status_code == 404
     assert (
-        client.post("/experiments/modulo-hits/runs", headers=other).status_code == 404
+        client.post(
+            "/experiments/modulo-hits/runs?dailyLimit=5", headers=other
+        ).status_code
+        == 404
     )
 
 
@@ -316,7 +319,9 @@ async def test_a_rerun_streams_what_the_code_prints_while_it_runs(
     _git(clone, "push", "--quiet", "origin", "HEAD:main")
 
     events = _sse(
-        client.post("/experiments/modulo-hits/runs", headers=realm.headers()).text
+        client.post(
+            "/experiments/modulo-hits/runs?dailyLimit=5", headers=realm.headers()
+        ).text
     )
 
     outputs = [data["output"] for event, data in events if event == "output"]
@@ -341,7 +346,9 @@ async def test_a_rerun_whose_sandbox_fails_streams_why_and_is_logged_failed(
 
     monkeypatch.setattr(AsyncSandbox, "create", refused)
     events = _sse(
-        client.post("/experiments/modulo-hits/runs", headers=realm.headers()).text
+        client.post(
+            "/experiments/modulo-hits/runs?dailyLimit=5", headers=realm.headers()
+        ).text
     )
     runs = client.get("/experiments/modulo-hits", headers=realm.headers())
 
@@ -429,7 +436,9 @@ async def test_a_rerun_whose_code_cannot_run_streams_why_it_failed(
     _git(clone, "push", "--quiet", "origin", "HEAD:main")
 
     events = _sse(
-        client.post("/experiments/modulo-hits/runs", headers=realm.headers()).text
+        client.post(
+            "/experiments/modulo-hits/runs?dailyLimit=5", headers=realm.headers()
+        ).text
     )
 
     assert events == [
@@ -502,7 +511,7 @@ async def test_runs_past_a_cap_get_429_before_the_wiki_is_reached(
         async def run(after_s: float) -> httpx.Response:
             await asyncio.sleep(after_s)
             return await client.post(
-                "/experiments/modulo-hits/runs", headers=realm.headers()
+                "/experiments/modulo-hits/runs?dailyLimit=5", headers=realm.headers()
             )
 
         responses = await asyncio.gather(run(0), run(0), run(0), run(1))
@@ -568,7 +577,7 @@ async def test_a_rerun_whose_client_leaves_is_logged_cancelled_with_its_output(
                 "path": "/experiments/modulo-hits/runs",
                 "raw_path": b"/experiments/modulo-hits/runs",
                 "root_path": "",
-                "query_string": b"",
+                "query_string": b"dailyLimit=5",
                 "headers": [
                     (b"authorization", realm.headers()["Authorization"].encode())
                 ],
