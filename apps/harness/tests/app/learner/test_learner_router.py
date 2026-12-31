@@ -372,12 +372,12 @@ def test_only_a_choice_is_marked_outside_a_run_at_the_daily_limit(
     quiz = _check(uuid4()).model_copy(
         update={"type": QuizType.full, "questions": (CHOICE, OPEN)}
     )
-    _spent(database, "5")
+    _spent(database, "2")
     marker = ScriptedChatModel(replies=[])
 
     def answer(client: TestClient, *answers: dict[str, object]) -> httpx.Response:
         return client.post(
-            f"/learner/quizzes/{quiz.id}/answers",
+            f"/learner/quizzes/{quiz.id}/answers?dailyLimit=2",
             headers=realm.headers(),
             json=answers,
         )
@@ -395,7 +395,7 @@ def test_only_a_choice_is_marked_outside_a_run_at_the_daily_limit(
 
     assert [both.status_code, choice.status_code, opened.status_code] == [402, 200, 402]
     assert opened.json()["detail"] == (
-        "You've reached your daily limit of $5.00. You can raise it in Usage, or carry "
+        "You've reached your daily limit of $2.00. You can raise it in Usage, or carry "
         "on after it resets."
     )
     assert marker.requests == []
@@ -428,7 +428,7 @@ def _open_quiz(run_id: str | None) -> QuizWrite:
 def _mark_open(client: TestClient, realm: Realm, quiz: QuizWrite, question: int) -> int:
     """Answers the open question of the quiz, returning the status"""
     return client.post(
-        f"/learner/quizzes/{quiz.id}/answers",
+        f"/learner/quizzes/{quiz.id}/answers?dailyLimit=5",
         headers=realm.headers(),
         json=[{"question": question, "text": "To group containers"}],
     ).status_code

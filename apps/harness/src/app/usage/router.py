@@ -83,6 +83,5 @@ async def usage(
             )
             for run, thread, kind, question, finished_at, tokens, cost in top_runs
         ],
-        default_daily_limit=spend.daily_limit,
         currency=spend.currency,
     )

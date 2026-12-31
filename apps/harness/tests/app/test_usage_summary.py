@@ -138,7 +138,6 @@ def test_a_user_who_used_nothing_gets_30_empty_days_and_the_default_limits(
         "models": [],
         "tools": [],
         "topRuns": [],
-        "defaultDailyLimit": 5.0,
         "currency": "USD",
     }
 

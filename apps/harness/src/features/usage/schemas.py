@@ -125,8 +125,5 @@ class UsageSummary(BaseModel):
     top_runs: list[RunCost]
     """The most expensive runs that still exist, most expensive first"""
 
-    default_daily_limit: float
-    """The most a UTC day may cost for a user who set no limit"""
-
     currency: str
     """The currency of every cost and limit here, such as USD"""
