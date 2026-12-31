@@ -28,8 +28,14 @@ from ag_ui.core import (
     UserMessage,
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
+from ag_ui_langgraph.utils import agui_messages_to_langchain
 from anthropic import AnthropicError
-from langchain_core.messages import AIMessage, MessageLikeRepresentation, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    MessageLikeRepresentation,
+    ToolMessage,
+)
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, StateUpdate
@@ -41,6 +47,7 @@ from src.app.agui.usage import RunUsage
 from src.db.engine import BRIEF_DATABASE_ERRORS
 from src.features.quizzes.quizzes import WRITE_QUIZ
 from src.features.runs.enums import RunErrorCode
+from src.features.runs.schemas import RunInputWrite
 
 NOT_FINISHED = (
     "This didn't finish: the user didn't say yes to it, or stopped it while it ran. "
@@ -55,6 +62,13 @@ def user_text(message: UserMessage) -> str:
         return message.content
     return "".join(
         part.text for part in message.content if isinstance(part, TextInputContent)
+    )
+
+
+def steered_messages(input: bytes) -> list[BaseMessage]:
+    """The messages of a steer run, read from its stored input"""
+    return agui_messages_to_langchain(
+        RunInputWrite.model_validate_json(input).turn.messages
     )
 
 
