@@ -10,14 +10,13 @@ from ag_ui.core import (
     RunFinishedEvent,
     RunFinishedInterruptOutcome,
     StateSnapshotEvent,
-    UserMessage,
 )
 from agent_runtime import RunContext, RunFailed, RunHandler, RunInterrupted
 from agent_runtime.langgraph import graph_config
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.app.actor import set_actor, user_actor
-from src.app.agui.events import RunTally, agent_events, user_text
+from src.app.agui.events import RunTally, agent_events
 from src.app.agui.executable import Executable
 from src.app.agui.run_registry import RunRegistry
 from src.app.agui.usage import RunUsage
@@ -145,9 +144,7 @@ async def _run(
             ctx.run.run_id,
             str(props.get("mode", "normal")),
             "eval" if props.get("source") == "eval" else "real",
-            user_text(run.turn.messages[-1])
-            if run.turn.messages and isinstance(run.turn.messages[-1], UserMessage)
-            else "",
+            run.user_text or "",
         ) as span,
     ):
         terminal: RunFinishedEvent | RunErrorEvent | None = None
