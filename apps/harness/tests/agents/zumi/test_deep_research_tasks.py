@@ -1,10 +1,11 @@
 import json
 import time
 from functools import partial
-from typing import cast
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import httpx
+import jsonpatch
 import pytest
 from agent_runtime import RunRead, RunStatus
 from fastapi import FastAPI
@@ -41,17 +42,26 @@ pytestmark = [
 
 QUESTION = "Who wrote the first program?"
 REPORT = "No source I read says who wrote the first program."
-SHOWN = (
-    "Couldn't verify: ` Sub-question 1: Who wrote the first program? `, "
-    f"` Sub-question 2: When? `\n\n{REPORT}"
-)
+SHOWN = REPORT
 WRITE_PLAN = _call(
     "write_research_plan",
     sub_questions=["Who wrote the first program?", "When?"],
     note="history/first-program.md",
 )
-MARK_FIRST = _call("mark_sub_question", number=1, status="not_found")
-MARK_SECOND = _call("mark_sub_question", number=2, status="not_found")
+MARK_FIRST = _call(
+    "write_todos",
+    todos=[
+        {"content": "Who wrote the first program?", "status": "completed"},
+        {"content": "When?", "status": "pending"},
+    ],
+)
+MARK_SECOND = _call(
+    "write_todos",
+    todos=[
+        {"content": "Who wrote the first program?", "status": "completed"},
+        {"content": "When?", "status": "completed"},
+    ],
+)
 browser = test_zumi.browser
 api = test_zumi.api
 mcp = test_zumi.mcp
@@ -137,6 +147,23 @@ def _approve(
     )
 
 
+def _todo_statuses(events: list[dict[str, Any]]) -> list[list[str]]:
+    """The statuses of the shared todos after each state event that changed them"""
+    shared: dict[str, Any] = {}
+    seen: list[list[str]] = []
+    for event in events:
+        if event["type"] == "STATE_SNAPSHOT":
+            shared = event["snapshot"]
+        elif event["type"] == "STATE_DELTA":
+            shared = jsonpatch.apply_patch(shared, event["delta"])
+        else:
+            continue
+        statuses = [todo["status"] for todo in shared.get("todos", [])]
+        if statuses and (not seen or seen[-1] != statuses):
+            seen.append(statuses)
+    return seen
+
+
 def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     database: Engine,
     realm: Realm,
@@ -187,6 +214,10 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     )
     assert _humans(research, 0) == [QUESTION]
     assert "The user asked for deep research" in _system(research, 0)
+    assert [
+        e["toolCallName"] for e in researched if e["type"] == "TOOL_CALL_START"
+    ] == ["write_research_plan", "write_todos", "write_todos"]
+    assert _todo_statuses(researched) == [["completed", "completed"]]
     assert _text(researched) == SHOWN
     assert runs == [
         {"client_id": "zumi-channel", "status": "success"},

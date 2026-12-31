@@ -26,8 +26,9 @@ class ForceToolCallMiddleware(AgentMiddleware[AgentState, ForceToolContext]):
         handler: Callable[[ModelRequest[ForceToolContext]], Awaitable[ModelResponse]],
     ) -> ModelResponse:
         """Makes the turn's first model call after the user's message call the tool the
-        run's context names"""
-        tool = request.runtime.context.force_tool
+        run's context names, when the run has a context"""
+        context = request.runtime.context
+        tool = None if context is None else context.force_tool
         if tool is None:
             return await handler(request)
 

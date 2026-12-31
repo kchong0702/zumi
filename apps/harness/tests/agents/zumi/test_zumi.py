@@ -93,7 +93,6 @@ class UncallableChatModel(ScriptedChatModel):
 
 
 class HandingOverChatModel(ScriptedChatModel):
-    tool_choices: list[str | None] = Field(default_factory=list)
     handed_over: list[list[BaseMessage]] = Field(default_factory=list)
 
     def relays(self, messages: list[BaseMessage]) -> bool:
@@ -104,7 +103,6 @@ class HandingOverChatModel(ScriptedChatModel):
     @override
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> Runnable:
         super().bind_tools(tools, **kwargs)
-        self.tool_choices.append(kwargs.get("tool_choice"))
         return self.bind(tool_choice=kwargs.get("tool_choice"))
 
     @override
