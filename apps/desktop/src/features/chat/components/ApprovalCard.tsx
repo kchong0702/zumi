@@ -18,7 +18,7 @@ import styles from "./ApprovalCard.module.css";
 export default function ApprovalCard({ approval }: { approval: Approval }) {
   const { t, i18n } = useTranslation();
   const [draft, setDraft] = useState<Record<string, string> | null>(null);
-  const { tool, args, details, status, canAlwaysAllow } = approval;
+  const { tool, args, details, question, status, canAlwaysAllow } = approval;
   const { busy, failed } = useApprovalActions(approval);
   const waiting = status === "waiting";
   const done = status === "allowed" || status === "auto" || status === "always";
@@ -121,7 +121,31 @@ export default function ApprovalCard({ approval }: { approval: Approval }) {
                 {textOf(name, value)}
               </p>
             ))}
-          {waiting && (
+          {waiting && question && (
+            <div className={styles.question}>
+              <p className={styles.label}>
+                {t("chat.approval.asks", { provider: question.provider })}
+              </p>
+              <p className={styles.title}>{question.title}</p>
+              <Markdown>{question.message}</Markdown>
+              <div className={styles.actions}>
+                {question.choices.map(({ value, label, kind }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={
+                      kind === "once" ? button.primary : button.outline
+                    }
+                    disabled={busy}
+                    onClick={() => decide({ type: "choose", choice: value })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {waiting && !question && (
             <div className={styles.actions}>
               <button
                 type="button"

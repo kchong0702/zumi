@@ -15,7 +15,7 @@ const ORDER = [
   "timezone",
 ];
 
-const LONG = new Set(["body", "htmlBody", "description", "task"]);
+const LONG = new Set(["body", "description", "task"]);
 
 const EDITABLE = new Set([
   "to",
@@ -27,6 +27,8 @@ const EDITABLE = new Set([
   "location",
   "description",
 ]);
+
+const TIME = /^(.+T.+?)(Z|[+-]\d{2}:?\d{2})?$/;
 
 const place = (name: string) => {
   const index = ORDER.indexOf(name);
@@ -61,9 +63,15 @@ export function textOf(name: string, value: unknown): string {
       ? String(value.email)
       : JSON.stringify(value);
   if (name.endsWith("Time") && typeof value === "string") {
-    const at = new Date(value);
-    if (!Number.isNaN(at.getTime()))
-      return at.toLocaleString([], { dateStyle: "full", timeStyle: "short" });
+    const [, local, offset] = value.match(TIME) ?? [];
+    const at = new Date(local ?? value);
+    if (!Number.isNaN(at.getTime())) {
+      const text = at.toLocaleString([], {
+        dateStyle: "full",
+        timeStyle: "short",
+      });
+      return offset ? `${text} (UTC${offset.replace("Z", "")})` : text;
+    }
   }
   return String(value);
 }
@@ -73,7 +81,6 @@ export const editedArgs = (
   draft: Record<string, string>,
 ) => ({
   ...args,
-  ...("body" in draft && draft.body !== args.body && { htmlBody: undefined }),
   ...Object.fromEntries(
     Object.entries(draft).map(([name, text]) => [
       name,
