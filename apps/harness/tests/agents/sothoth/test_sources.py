@@ -21,8 +21,8 @@ from src.agents import build_agent, load_agents
 from src.agents.sothoth.middlewares.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.middlewares.sources_middleware import (
     CitedReadsMiddleware,
-    SnippetsMiddleware,
     SourcesMiddleware,
+    UnreadSearchResultsMiddleware,
 )
 from src.agents.sothoth.middlewares.wiki_middleware import WikiMiddleware
 from src.agents.sothoth.tools import (
@@ -158,7 +158,7 @@ async def _run(
     settings = get_settings()
     reader = _reader(sessions, run_id, wiki, write_note, page_chars)
     model = ScriptedChatModel(replies=replies)
-    snippets = SnippetsMiddleware(reader)
+    snippets = UnreadSearchResultsMiddleware(reader)
     state = (
         await build_agent(
             load_agents(settings.agents, settings.models)["sothoth"],
@@ -687,7 +687,7 @@ async def test_web_search_leaves_out_the_results_this_research_already_read(
     tmp_path: Path,
 ):
     reader = _reader(sessions, run_id, tmp_path)
-    snippets = SnippetsMiddleware(reader)
+    snippets = UnreadSearchResultsMiddleware(reader)
     state = await build_agent(
         load_agents(get_settings().agents, get_settings().models)["sothoth"],
         model=ScriptedChatModel(

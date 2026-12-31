@@ -131,7 +131,7 @@ def _answer(state: SourcesState) -> str:
     )
 
 
-class SnippetsMiddleware(AgentMiddleware[SourcesState]):
+class UnreadSearchResultsMiddleware(AgentMiddleware[SourcesState]):
     state_schema = SourcesState
 
     def __init__(self, reader: SourceReader) -> None:
