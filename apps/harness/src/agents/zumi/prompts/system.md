@@ -2,7 +2,7 @@
 version: "1.0"
 description: "System prompt for Zumi, the assistant every general chat message goes through, followed by research.md or research_off.md"
 author: "kchong0702"
-date: "2026-12-26"
+date: "2026-12-31"
 status: "active"
 ---
 
