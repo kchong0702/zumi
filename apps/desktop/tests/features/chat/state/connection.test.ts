@@ -187,7 +187,12 @@ test("research started before the app restarted can be stopped, and says so when
 
   cancelResearch("research-1", "run-1");
   expect(socket.received.at(-1)).toEqual({ type: "cancel", runId: "run-1" });
-  socket.say({ type: "error", runId: "run-1", code: "harness_error" });
+  socket.say({
+    type: "error",
+    runId: "run-1",
+    code: "harness_error",
+    message: "Bad Gateway",
+  });
 
   expect(useChatStore.getState().runs).toMatchObject([
     { id: "run-1", state: { status: "running" }, notice: "not_done" },
