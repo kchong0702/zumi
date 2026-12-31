@@ -190,6 +190,11 @@ async def _stage(
     return text if code == 0 else None
 
 
+def line_of(text: str, at: int) -> int:
+    """The number of the line text's character at is on, as user_lines numbers it"""
+    return len(_LINE_END.split(text[:at]))
+
+
 async def user_lines(
     settings: WikiSettings, path: Path, page: str, ref: str | None = None
 ) -> list[tuple[int, str]]:

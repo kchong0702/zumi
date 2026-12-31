@@ -984,6 +984,22 @@ async def test_a_failing_claim_on_the_users_line_is_listed_but_never_marked(
     assert answer == f"Couldn't verify: ` {wrong} `\n\n{CONTAINERS}"
 
 
+async def test_a_failing_claim_under_a_users_line_with_a_lone_cr_is_marked(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    wrong = f"A pod runs one or more containers [{PODS}:40]."
+
+    page, _ = await _marked_page(
+        sessions,
+        run_id,
+        tmp_path,
+        "# Pods\rUser line.\n",
+        f"# Pods\rUser line.\n{wrong}\n",
+    )
+
+    assert page.endswith(f"{wrong} [unverified]\n")
+
+
 async def test_a_page_mark_rewrites_only_the_claims_line_and_never_stacks(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
