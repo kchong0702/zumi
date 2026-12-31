@@ -529,6 +529,12 @@ impl ConnectedTools {
         id: &str,
         request: CallToolRequestParams,
     ) -> Result<Option<CallToolResponse>, marketplace::Error> {
+        if let Some(tool) = request.name.strip_prefix(HINDSIGHT_TOOL) {
+            let tool = tool.to_owned();
+
+            return Ok(Some(self.remember(user, tool, request).await));
+        }
+
         let name = request.name.as_ref();
         let arguments = request.arguments.clone().unwrap_or_default();
 
