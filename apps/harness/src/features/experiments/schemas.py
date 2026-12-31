@@ -117,7 +117,7 @@ class ExperimentCard(BaseModel):
     """Whether the run's metric met the prediction, or the run failed"""
 
     result: dict[str, str]
-    """Each metric the run logged, as the gate renders it"""
+    """Each metric the run logged, as the citation checks render it"""
 
     run: str
     """The run's id as a citation names it, such as run_12"""

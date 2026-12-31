@@ -22,7 +22,7 @@ def test_the_support_model_writes_at_most_its_own_max_tokens():
                     "model_gateway": ModelGatewaySettings(
                         url=HttpUrl("http://gateway.invalid"), key=SecretStr("key")
                     ),
-                    "completion_gate": settings.completion_gate.model_copy(
+                    "citations": settings.citations.model_copy(
                         update={
                             "support_model": "glm-5.3",
                             "support_max_tokens": 321,
