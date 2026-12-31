@@ -1,11 +1,7 @@
+import type { ListedNote } from "@/shared/api/notes";
 import type { Topic } from "@/shared/api/topics";
 import { isWebAddress } from "@/shared/lib/isWebAddress";
-import type { Citation, ListedNote, Source } from "../api/notes";
-
-export const wikiPath = (path: string) =>
-  path.split("/").map(encodeURIComponent).join("/");
-
-export const noteLink = (path: string) => `/notes/${wikiPath(path)}`;
+import type { Citation, Source } from "../api/notes";
 
 export const citedSources = (citations: Pick<Citation, "sourceId">[]) => [
   ...new Set(citations.map(({ sourceId }) => sourceId)),

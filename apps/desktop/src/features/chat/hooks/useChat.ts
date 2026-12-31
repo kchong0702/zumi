@@ -1,25 +1,35 @@
-import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Message } from "../api/chat";
+import type { Experiment } from "../api/experiments";
 import type { Quiz } from "../api/quizzes";
 import {
-  messagesQueryOptions,
   sendMessageMutationOptions,
   threadQueryOptions,
 } from "../queries/chat";
+import { reloadExperiments } from "../queries/experiments";
+import { messagesQueryOptions } from "../queries/messages";
 import { useChatStore, type Run } from "../state/chatStore";
 import { connect, followUnanswered } from "../state/connection";
+import { useExperiments } from "./useExperiments";
 import { useQuizzes } from "./useQuizzes";
 
 export type Entry =
   | { kind: "message"; message: Message }
   | { kind: "run"; run: Run }
+  | { kind: "experiment"; experiment: Experiment }
   | { kind: "quiz"; quiz: Quiz };
 
 export function conversationOf(
   threadId: string | undefined,
   messages: Message[],
   allRuns: Run[],
+  experiments: Experiment[],
   quizzes: Quiz[],
 ) {
   const runs = allRuns.filter((run) => run.threadId === threadId);
@@ -34,6 +44,8 @@ export function conversationOf(
     else if (run.state.status !== "unknown")
       byRun.set(run.id, [{ kind: "run", run }]);
   }
+  for (const experiment of experiments)
+    byRun.get(experiment.runId)?.push({ kind: "experiment", experiment });
   for (const quiz of quizzes)
     byRun.get(quiz.runId)?.push({ kind: "quiz", quiz });
   return {
@@ -52,6 +64,7 @@ export function useSendMessage() {
 }
 
 export function useConversation(subject?: string) {
+  const queryClient = useQueryClient();
   const thread = useQuery(threadQueryOptions(subject));
   const threadId = thread.data?.id;
   const history = useInfiniteQuery({
@@ -59,6 +72,7 @@ export function useConversation(subject?: string) {
     enabled: threadId !== undefined,
   });
   const runs = useChatStore((state) => state.runs);
+  const experiments = useExperiments(threadId, runs);
   const quizzes = useQuizzes(threadId, runs);
   const newest = history.data?.pages[0];
   const conversation = useMemo(
@@ -67,18 +81,27 @@ export function useConversation(subject?: string) {
         threadId,
         [...(history.data?.pages ?? [])].reverse().flat(),
         runs,
+        experiments.data ?? [],
         quizzes.data ?? [],
       ),
-    [history.data, quizzes.data, runs, threadId],
+    [history.data, experiments.data, quizzes.data, runs, threadId],
   );
 
   useEffect(() => {
     if (threadId && newest) followUnanswered(threadId, newest);
   }, [newest, threadId]);
 
+  const loaded = history.data?.pageParams;
+
+  useEffect(() => {
+    if (!loaded || loaded.length === 1) return;
+    void reloadExperiments(queryClient);
+  }, [loaded, queryClient]);
+
   return {
     ...conversation,
     history,
+    experiments,
     quizzes,
     error: thread.error ?? history.error,
     retry: () => void (thread.error ? thread : history).refetch(),

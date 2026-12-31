@@ -4,10 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import type { Message } from "@/features/chat/api/chat";
 import Conversation from "@/features/chat/components/Conversation";
-import {
-  messagesQueryOptions,
-  threadQueryOptions,
-} from "@/features/chat/queries/chat";
+import { threadQueryOptions } from "@/features/chat/queries/chat";
+import { messagesQueryOptions } from "@/features/chat/queries/messages";
 import { queryClient } from "@/shared/api/queryClient";
 import "@/i18n";
 

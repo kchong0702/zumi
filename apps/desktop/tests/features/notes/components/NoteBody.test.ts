@@ -3,10 +3,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { afterEach, expect, test } from "vitest";
-import type { ListedNote, Note } from "@/features/notes/api/notes";
+import type { Note } from "@/features/notes/api/notes";
 import NoteBody from "@/features/notes/components/NoteBody";
 import SourceList from "@/features/notes/components/SourceList";
-import { notesQueryOptions } from "@/features/notes/queries/notes";
+import { notesQueryOptions, type ListedNote } from "@/shared/api/notes";
 import { queryClient } from "@/shared/api/queryClient";
 import "@/i18n";
 
@@ -19,6 +19,7 @@ const listed: ListedNote = {
   title: "Pods",
   updatedAt: "2026-12-23T09:00:00Z",
   sourceCount: 2,
+  experiments: [],
 };
 
 const noteWith = (content: string, parts: Partial<Note> = {}): Note => ({

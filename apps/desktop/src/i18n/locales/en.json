@@ -150,6 +150,39 @@
       "timeout": "Zumi took too long to answer. Send your message again.",
       "failed": "Something went wrong. Send your message again."
     },
+    "experiment": {
+      "name": "Experiment: {{claim}}",
+      "status": {
+        "running": "Experiment · running",
+        "supported": "Experiment · supported",
+        "refuted": "Experiment · not supported",
+        "failed": "Experiment · failed"
+      },
+      "verdicts": {
+        "supported": "The claim needed “{{metric}}” to be {{needed}}. It came out at {{value}}, so the result supports the claim.",
+        "refuted": "The claim needed “{{metric}}” to be {{needed}}. It came out at {{value}}, so the result doesn't support the claim.",
+        "failed": "The experiment ended without a result, so the claim is still untested."
+      },
+      "needed": {
+        ">": "more than {{threshold}}",
+        ">=": "at least {{threshold}}",
+        "<": "less than {{threshold}}",
+        "<=": "at most {{threshold}}"
+      },
+      "seconds": "{{seconds}} s",
+      "code": "Code saved in {{path}}",
+      "codeOnly": "Code saved in {{path}} · not in a note yet",
+      "add": "Add to note",
+      "adding": "Adding…",
+      "addedTo": "Added to",
+      "undo": "Undo",
+      "undoing": "Undoing…",
+      "pickNote": "Choose a note to add this to",
+      "addFailed": "This couldn't be added to the note. Try again.",
+      "undoFailed": "This couldn't be undone. Try again.",
+      "edited": "You changed this result in the note, so it was left as it is.",
+      "loadFailed": "Your experiments couldn't be loaded."
+    },
     "quiz": {
       "name": "Quiz on {{topic}}",
       "position": "question {{number}} of {{count}}",

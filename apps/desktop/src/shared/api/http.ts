@@ -3,6 +3,12 @@ import { ZUMI_API_URL } from "@/shared/config";
 import { queryClient } from "./queryClient";
 import { currentSession, sessionQueryOptions } from "./session";
 
+export class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(`The Zumi API answered ${status}`);
+  }
+}
+
 async function request(
   path: string,
   init: RequestInit & ClientOptions = {},
@@ -20,8 +26,7 @@ async function request(
     void queryClient.invalidateQueries({
       queryKey: sessionQueryOptions.queryKey,
     });
-  if (response.status >= 400)
-    throw new Error(`The Zumi API answered ${response.status}`);
+  if (response.status >= 400) throw new HttpError(response.status);
   return response;
 }
 
@@ -32,6 +37,8 @@ export const http = {
     (
       await request(path, { method: "POST", body: JSON.stringify(body) })
     ).json() as Promise<T>,
+  delete: async <T>(path: string) =>
+    (await request(path, { method: "DELETE" })).json() as Promise<T>,
   file: async (path: string, signal: AbortSignal) => {
     const response = await request(path, { signal });
     return new Blob([await response.arrayBuffer()], {

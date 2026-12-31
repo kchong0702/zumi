@@ -1,14 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { http } from "@/shared/api/http";
-import { wikiPath } from "../lib/notes";
-
-export interface ListedNote {
-  path: string;
-  subject: string | null;
-  title: string;
-  updatedAt: string;
-  sourceCount: number;
-}
+import type { ListedNote } from "@/shared/api/notes";
+import { wikiPath } from "@/shared/lib/wikiPath";
 
 export interface Citation {
   marker: string;
@@ -42,9 +35,6 @@ export interface Note extends ListedNote {
   sources: Source[];
   visuals: Visual[];
 }
-
-export const fetchNotes = (signal: AbortSignal) =>
-  http.get<ListedNote[]>("/api/wiki/notes", signal);
 
 export const fetchNote = (path: string, signal: AbortSignal) =>
   http.get<Note>(`/api/wiki/notes/${wikiPath(path)}`, signal);

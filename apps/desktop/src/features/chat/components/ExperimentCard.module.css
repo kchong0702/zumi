@@ -1,0 +1,100 @@
+.card {
+  width: 88%;
+  padding: 14px 16px;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+
+.label {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.running {
+  color: var(--acc);
+}
+
+.supported {
+  color: var(--grn);
+}
+
+.refuted {
+  color: var(--amb);
+}
+
+.failed {
+  color: var(--err);
+}
+
+.claim,
+.verdict {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--t1);
+}
+
+.verdict {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--t2);
+}
+
+.results {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.results th,
+.results td {
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  color: var(--t3);
+}
+
+.results td {
+  padding-left: 16px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--t1);
+}
+
+.details {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--t3);
+}
+
+.add {
+  margin-top: 12px;
+}
+
+.added {
+  margin: 12px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: 12px;
+  color: var(--grn);
+}
+
+.added a {
+  margin-right: 6px;
+  color: var(--t1);
+}
+
+.failure {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--err);
+}

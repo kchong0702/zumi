@@ -7,6 +7,7 @@ const note = (path: string, title: string, subject: string | null) => ({
   subject,
   updatedAt: "2026-12-23T09:00:00Z",
   sourceCount: 0,
+  experiments: [],
 });
 
 test("a note has the level of the topic named like its title or its file", () => {
