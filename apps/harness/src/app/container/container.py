@@ -1,6 +1,5 @@
 from dependency_injector import containers, providers
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.store.postgres.aio import AsyncPostgresStore
 
 from src.agents import load_agents
 from src.core.config import get_settings
@@ -26,10 +25,6 @@ class Container(containers.DeclarativeContainer):
     checkpointer = providers.Singleton(AsyncPostgresSaver, pool)
     """Where agents keep each user's lifelong conversation; made inside the running
     event loop, as AsyncPostgresSaver must be"""
-
-    store = providers.Singleton(AsyncPostgresStore, pool)
-    """LangGraph's Postgres store: what each user knows, one item per topic; made
-    inside the running event loop"""
 
     executables = providers.List()
     """Agents served over AG-UI; add an agent's container above and its Executable

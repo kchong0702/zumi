@@ -1,7 +1,6 @@
 import asyncio
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from langgraph.store.postgres.aio import AsyncPostgresStore
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from sqlalchemy import text
@@ -34,7 +33,6 @@ async def setup_postgres(
     pool: AsyncConnectionPool,
     schema_name: str,
     checkpointer: AsyncPostgresSaver,
-    store: AsyncPostgresStore,
 ) -> None:
     """Opens the pool and creates the schema and LangGraph's tables, one process
     at a time, holding no transaction that LangGraph's index builds wait on"""
@@ -49,7 +47,6 @@ async def setup_postgres(
             async with engine.begin() as ddl:
                 await ddl.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}"'))
             await checkpointer.setup()
-            await store.setup()
         finally:
             await lock.execute(
                 text("SELECT pg_advisory_unlock(hashtext('harness setup'))")
