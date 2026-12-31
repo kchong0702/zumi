@@ -57,8 +57,7 @@ pub(crate) enum ClientMessage {
     },
     Message {
         id: AgentRunId,
-        #[serde(default)]
-        text: String,
+        content: Content,
     },
     Resume {
         run_id: AgentRunId,
