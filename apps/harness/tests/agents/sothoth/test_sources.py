@@ -43,7 +43,7 @@ from src.agents.sothoth.tools import (
 from src.agents.sothoth.tools.fetch_source import Retracted
 from src.agents.sothoth.tools.write_page_note import write_page_note
 from src.core.config import (
-    CompletionGateSettings,
+    CitationSettings,
     LearnerSettings,
     QuizSettings,
     SourceRefreshSettings,
@@ -159,7 +159,7 @@ def web_search(query: str) -> tuple[str, dict[str, Any]]:
 FILE_TOOLS = ["ls", "read_file", "edit_file", "delete", "glob", "grep"]
 """Sothoth's file tools"""
 
-NO_REPAIRS = CompletionGateSettings(max_repairs=0)
+NO_REPAIRS = CitationSettings(max_repairs=0)
 
 
 def _wrapped(
@@ -169,7 +169,7 @@ def _wrapped(
     wiki: Path,
     reader: SourceReader,
     save: Callable[[], Awaitable[None]] | None = None,
-    gate: CompletionGateSettings = NO_REPAIRS,
+    citations: CitationSettings = NO_REPAIRS,
     support: CheckSupport | None = None,
     results: Results | None = None,
     checkpointer: BaseCheckpointSaver | None = None,
@@ -186,7 +186,7 @@ def _wrapped(
             reader,
             support,
             results or partial(list_run_results, sessions, run_id),
-            gate,
+            citations,
         ),
         SourceRefreshMiddleware(
             reader,
@@ -205,8 +205,8 @@ def _wrapped(
             "settings": WikiSettings(),
             "save": save,
         },
-        gate,
-        None if support is None else gate.support_model,
+        citations,
+        None if support is None else citations.support_model,
     ).compile(checkpointer=checkpointer or InMemorySaver())
 
 
@@ -223,7 +223,7 @@ async def _run(
     listed_pages: int = 100,
     usage: KeptUsage | None = None,
     section: str | None = None,
-    gate: CompletionGateSettings = NO_REPAIRS,
+    citations: CitationSettings = NO_REPAIRS,
     retracted: Retracted | None = None,
 ) -> tuple[dict[str, Any], ScriptedChatModel]:
     settings = get_settings()
@@ -262,7 +262,7 @@ async def _run(
                         wiki,
                         lambda: ScriptedChatModel(replies=[AIMessage(section)]),
                         settings.wiki,
-                        settings.completion_gate.max_cited_lines,
+                        settings.citations.max_cited_lines,
                     )
                 ),
             ],
@@ -280,7 +280,7 @@ async def _run(
         wiki,
         reader,
         save,
-        gate,
+        citations,
         checkpointer=checkpointer,
     ).ainvoke(
         {"messages": [HumanMessage(prompt)]},
@@ -1015,7 +1015,7 @@ async def test_a_snapshot_cited_after_a_failed_page_check_is_kept(
             AIMessage(f"Pods run containers [{pods_id}:2]."),
         ],
         save,
-        gate=CompletionGateSettings(),
+        citations=CitationSettings(),
         section=f"A pod runs containers [{pods_id}:2].",
     )
 
