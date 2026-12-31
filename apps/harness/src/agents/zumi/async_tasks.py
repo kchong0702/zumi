@@ -30,7 +30,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid_utils.compat import uuid7
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.enums import Mode
 from src.agents.prompt import read_prompt
@@ -77,7 +77,7 @@ def _cut_prompt() -> Template:
 def _report(answer: str, max_chars: int) -> str:
     """answer inside <result untrusted>, cut to max_chars characters with a note
     saying so when longer"""
-    shown = untrusted("result", answer[:max_chars])
+    shown = AGENT_TRUST.wrap("result", answer[:max_chars], Origin.ai)
     if len(answer) <= max_chars:
         return shown
     return f"{shown}\n{_cut_prompt().substitute(max_report_chars=max_chars)}"

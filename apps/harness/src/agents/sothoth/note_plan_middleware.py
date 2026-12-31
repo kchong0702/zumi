@@ -15,7 +15,7 @@ from langchain_core.tools import StructuredTool, ToolException
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.sothoth.deep_research import DeepResearchState
 from src.agents.sothoth.write_note_section import write_note_section
@@ -549,7 +549,8 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 "messages": [
                     ToolMessage(
                         f"Added {heading!r}, section {done + 1} of {len(headings)}, to "
-                        f"/wiki/{path}.{rest}\n" + untrusted("write_section", text),
+                        f"/wiki/{path}.{rest}\n"
+                        + AGENT_TRUST.wrap("write_section", text, Origin.ai),
                         tool_call_id=runtime.tool_call_id,
                     )
                 ],

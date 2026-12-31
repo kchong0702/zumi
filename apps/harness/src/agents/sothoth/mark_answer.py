@@ -10,7 +10,7 @@ from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, ConfigDict
-from z0_guardrail import untrusted
+from z0_guardrail import HELPER_TRUST, Origin
 
 from src.agents.learner.errors import QuizAnswersInvalid
 from src.agents.learner.quizzes import Answer, Mark, mark_choice
@@ -53,9 +53,9 @@ async def mark_answer(
             [
                 HumanMessage(
                     _mark_prompt().substitute(
-                        question=untrusted("question", question),
-                        reference=untrusted("reference", reference),
-                        answer=untrusted("answer", answer),
+                        question=HELPER_TRUST.wrap("question", question, Origin.ai),
+                        reference=HELPER_TRUST.wrap("reference", reference, Origin.ai),
+                        answer=HELPER_TRUST.wrap("answer", answer, Origin.user),
                     )
                 )
             ],

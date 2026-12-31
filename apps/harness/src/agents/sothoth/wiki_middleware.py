@@ -16,7 +16,7 @@ from langchain.agents.middleware import (
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langgraph.runtime import Runtime
 from langgraph.types import Command
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 from src.clients.errors import WikiAccessUnavailable
@@ -99,7 +99,7 @@ class UntrustedWikiMiddleware(AgentMiddleware):
             return result
         return result.model_copy(
             update={
-                "content": untrusted(name, result.content)
+                "content": AGENT_TRUST.wrap(name, result.content, Origin.outside)
                 if isinstance(result.content, str)
                 else [
                     {"type": "text", "text": f"<{name} untrusted>"},
@@ -188,7 +188,7 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
                     "messages": [
                         HumanMessage(
                             "None of your wiki edits were saved, because these pages "
-                            f"fail checks:\n{untrusted('failures', str(failed))}\nFix "
+                            f"fail checks:\n{AGENT_TRUST.wrap('failures', str(failed), Origin.outside)}\nFix "
                             "the pages, then end with your whole answer again, since "
                             "only your last message is kept as it."
                         )

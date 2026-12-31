@@ -22,7 +22,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Command
 from mcp.types import CallToolResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from z0_guardrail import ApprovalCheckSettings
+from z0_guardrail import AGENT_TRUST, ApprovalCheckSettings, Origin
 
 from src.agents import (
     Agent,
@@ -96,12 +96,13 @@ class OpenSothoth(Protocol):
 MARKETPLACE_ITEM = "com.zumi/marketplace-item"
 """The _meta key under which the Zumi API names the marketplace item a tool is of"""
 
-SCHEDULE_TOOLS = {
-    "list_schedules",
-    "create_schedule",
-    "update_schedule",
-    "delete_schedule",
+TOOL_ORIGINS = {
+    "list_schedules": Origin.user,
+    "create_schedule": Origin.user,
+    "update_schedule": Origin.user,
+    "delete_schedule": Origin.user,
 }
+"""Where the answer of an MCP tool comes from; outside for a tool not listed"""
 
 
 async def _untrusted_accounts(
@@ -110,9 +111,9 @@ async def _untrusted_accounts(
         [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
     ],
 ) -> CallToolResult | ToolMessage | Command:
-    """The MCP tool's answer as text alone, marked untrusted and private unless the tool
-    is about the user's own jobs"""
-    if request.name in SCHEDULE_TOOLS:
+    """The MCP tool's answer as text alone, marked untrusted and private unless Zumi may
+    take instructions from its origin"""
+    if not AGENT_TRUST.is_untrusted(TOOL_ORIGINS.get(request.name, Origin.outside)):
         return await handler(request)
     result = await untrusted_results(request, handler, PRIVATE)
     if not isinstance(result, CallToolResult):

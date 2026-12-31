@@ -19,7 +19,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.completion_gate import GateState, relisted
@@ -139,7 +139,9 @@ class GraderMiddleware(RubricMiddleware):
             if not criterion["passed"]
         ] or [evaluation["explanation"]]
         return _revision_prompt().substitute(
-            gaps="\n".join(f"- {untrusted('gap', gap)}" for gap in missing)
+            gaps="\n".join(
+                f"- {AGENT_TRUST.wrap('gap', gap, Origin.ai)}" for gap in missing
+            )
         )
 
     async def _materials(

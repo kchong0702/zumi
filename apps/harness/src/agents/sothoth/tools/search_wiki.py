@@ -3,7 +3,7 @@ from functools import partial, update_wrapper
 
 from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import ConfigDict, Field, create_model
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.infrastructure.wiki import Checkout, search
 
@@ -15,7 +15,7 @@ async def _search_wiki(checkout: Checkout, limit: int, query: str) -> str:
     hits = await asyncio.to_thread(search, checkout.index, checkout.path, query, limit)
     if not hits:
         return "No page holds every word."
-    return untrusted(
+    return AGENT_TRUST.wrap(
         "search_wiki",
         "\n\n".join(
             f"/wiki/{hit.path}\n{hit.snippet.strip()}\n"
@@ -23,6 +23,7 @@ async def _search_wiki(checkout: Checkout, limit: int, query: str) -> str:
             f"Linked from: {', '.join(f'/wiki/{page}' for page in hit.linked_from) or 'none'}"
             for hit in hits
         ),
+        Origin.outside,
     )
 
 

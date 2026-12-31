@@ -26,7 +26,7 @@ from langgraph.config import get_config
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from openai import OpenAIError
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.learner.learner_model import (
     SeenHow,
@@ -160,7 +160,7 @@ class LearnerMiddleware(AgentMiddleware[LearnerState]):
         if not lines:
             return await handler(request)
         levels = _levels_prompt().substitute(
-            topics=untrusted("topics", "\n".join(lines))
+            topics=AGENT_TRUST.wrap("topics", "\n".join(lines), Origin.ai)
         )
         return await handler(
             request.override(

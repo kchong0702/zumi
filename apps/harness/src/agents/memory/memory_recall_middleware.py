@@ -14,7 +14,7 @@ from langchain.agents.middleware import (
 from langchain.agents.middleware.types import PrivateStateAttr
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.memory.memory_store import MemoryStore
 from src.agents.prompt import read_prompt
@@ -65,8 +65,8 @@ class MemoryRecallMiddleware(AgentMiddleware[MemoryRecallState]):
         if not memories:
             return await handler(request)
         recalled = _recall_prompt().substitute(
-            memories=untrusted(
-                "memory", "\n".join(f"- {memory}" for memory in memories)
+            memories=AGENT_TRUST.wrap(
+                "memory", "\n".join(f"- {memory}" for memory in memories), Origin.ai
             )
         )
         return await handler(

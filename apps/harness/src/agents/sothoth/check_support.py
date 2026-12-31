@@ -10,7 +10,7 @@ from langchain.agents.middleware.internal_call_transformer import (
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, ConfigDict
-from z0_guardrail import untrusted
+from z0_guardrail import HELPER_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 
@@ -46,8 +46,10 @@ async def check_support(
             [
                 HumanMessage(
                     _support_prompt().substitute(
-                        sentence=untrusted("sentence", claim),
-                        lines=untrusted("lines", "\n".join(lines)),
+                        sentence=HELPER_TRUST.wrap("sentence", claim, Origin.ai),
+                        lines=HELPER_TRUST.wrap(
+                            "lines", "\n".join(lines), Origin.outside
+                        ),
                     )
                 )
             ],

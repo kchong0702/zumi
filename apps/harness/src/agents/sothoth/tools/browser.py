@@ -15,7 +15,7 @@ from langchain_mcp_adapters.sessions import (
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.types import Command
 from mcp.types import CallToolResult, TextContent
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.clients.sandbox import BillSandbox, open_sandbox
 from src.clients.sandbox_templates import CDP_PORT, DEVTOOLS_ACTIVE_PORT
@@ -75,7 +75,10 @@ async def _as_page(
     return result.model_copy(
         update={
             "content": [
-                TextContent(type="text", text=untrusted("page", block.text))
+                TextContent(
+                    type="text",
+                    text=AGENT_TRUST.wrap("page", block.text, Origin.outside),
+                )
                 if isinstance(block, TextContent)
                 else block
                 for block in result.content

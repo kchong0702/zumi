@@ -15,7 +15,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.note_plan_middleware import NotePlanMiddleware
@@ -646,12 +646,13 @@ async def test_web_search_results_are_recorded_as_partial_reads(
 def _mcp_search(query: str) -> tuple[str, dict[str, Any]]:
     """Stands in for the MCP server's web_search, with its answer's text as the MCP
     server writes it"""
-    return untrusted(
+    return AGENT_TRUST.wrap(
         "web_search",
         "Results for: pods\nProvider: Brave\n"
         "\n1. Pods\nURL: https://example.org/pods?utm_source=search\nSnippet:\n"
         "A pod runs one or more containers.\n"
         "\n2. Nodes\nURL: https://example.org/nodes\nSnippet:\nA node runs pods.\n",
+        Origin.outside,
     ), {
         "structured_content": {
             "provider": "brave",
@@ -710,10 +711,11 @@ async def test_web_search_leaves_out_the_results_this_research_already_read(
     searched = state["messages"][4]
     assert isinstance(searched, ToolMessage)
     assert searched.text == (
-        untrusted(
+        AGENT_TRUST.wrap(
             "web_search",
             "Results for: pods\nProvider: Brave\n"
             "\n1. Nodes\nURL: https://example.org/nodes\nSnippet:\nA node runs pods.\n",
+            Origin.outside,
         )
         + "\nLeft out 1 of the results: you already read their pages in this research."
     )

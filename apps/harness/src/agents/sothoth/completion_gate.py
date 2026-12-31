@@ -21,7 +21,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 from openai import OpenAIError
 from pydantic import ValidationError
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.check_support import SupportVerdict
@@ -941,7 +941,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                                 failures="\n".join(
                                     f"- {claim['claim']}\n  "
                                     + "; ".join(
-                                        untrusted("reason", failure["reason"])
+                                        AGENT_TRUST.wrap(
+                                            "reason", failure["reason"], Origin.ai
+                                        )
                                         if failure["check"] == "supported"
                                         else failure["reason"]
                                         for failure in claim["failures"]

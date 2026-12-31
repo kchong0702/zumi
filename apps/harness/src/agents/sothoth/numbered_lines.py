@@ -1,5 +1,5 @@
 from langchain_core.tools import ToolException
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.features.sources.schemas import PageNote, SourceRead
 from src.infrastructure.sources import line_ranges, page_end
@@ -34,13 +34,14 @@ def _page_list(
         )
         + f" Cite one line as [{read.snapshot_id}:12] and several as "
         f"[{read.snapshot_id}:12-14].\n"
-        + untrusted(
+        + AGENT_TRUST.wrap(
             tool,
             f"Title: {read.title or 'none'}\nURL: {read.normalized_address}\n"
             + "\n".join(
                 f"Lines {page.start} to {page.end}: {page.note or '(no note)'}"
                 for page in pages[:listed_pages]
             ),
+            Origin.outside,
         )
     )
 
@@ -71,7 +72,7 @@ def numbered_lines(
         f"Source {read.snapshot_id}, lines {start} to {end} of {len(lines)}.{about} Cite "
         f"one line as [{read.snapshot_id}:12] and several as [{read.snapshot_id}:12-14]."
         f"{rest}\n"
-        + untrusted(
+        + AGENT_TRUST.wrap(
             tool,
             f"Title: {read.title or 'none'}\nURL: {read.normalized_address}\n"
             + "\n".join(
@@ -81,5 +82,6 @@ def numbered_lines(
                 "characters)"
                 for number, line in enumerate(lines[start - 1 : end], start=start)
             ),
+            Origin.outside,
         )
     )

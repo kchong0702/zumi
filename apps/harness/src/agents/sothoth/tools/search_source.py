@@ -3,7 +3,7 @@ from functools import partial, update_wrapper
 
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, create_model
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.infrastructure.sources import SourceReader, best_passages
 
@@ -33,7 +33,7 @@ async def _search_source(
     return (
         f"Source {source_id}, the {len(found)} passages that best match, best first. "
         f"Cite one line as [{source_id}:12] and several as [{source_id}:12-14].\n"
-        + untrusted(
+        + AGENT_TRUST.wrap(
             "search_source",
             "\n\n".join(
                 "\n".join(
@@ -45,6 +45,7 @@ async def _search_source(
                 )
                 for start, end in found
             ),
+            Origin.outside,
         )
     )
 

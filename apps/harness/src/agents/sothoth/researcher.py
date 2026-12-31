@@ -18,7 +18,7 @@ from langchain_core.tools import BaseTool
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.deep_research import RESEARCHER
@@ -199,7 +199,7 @@ class FindingsMiddleware(AgentMiddleware[FoundLinesState]):
                             "The researcher's findings, each with the snapshot lines "
                             "it rests on, which are the only lines deep research's "
                             "note may rest on:\n"
-                            + untrusted("task", "\n\n".join(shown))
+                            + AGENT_TRUST.wrap("task", "\n\n".join(shown), Origin.ai)
                             if shown
                             else "The researcher found nothing that answers it."
                         )

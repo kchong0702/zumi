@@ -3,7 +3,7 @@ from typing import Literal
 
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, create_model
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.infrastructure.sources import SourceReader, SourceUnreadable, source_line
 
@@ -22,7 +22,9 @@ async def _save_image(
     return (
         f"Saved {path.parent.name}/{path.name}. Show it in a note with the two lines "
         "inside the tag below, as they are, the second right under the first:\n"
-        + untrusted("save_image", f"![[{path.name}]]\n{source_line(read)}")
+        + AGENT_TRUST.wrap(
+            "save_image", f"![[{path.name}]]\n{source_line(read)}", Origin.outside
+        )
     )
 
 
