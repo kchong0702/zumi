@@ -108,7 +108,6 @@ def _graph(
                 Crossref(),
                 _no_results,
                 CompletionGateSettings(max_repairs=1),
-                None,
             ),
             TodoListMiddleware(system_prompt=todos_prompt()),
             DeepResearchMiddleware(DeepResearchSettings(), unsaved),
