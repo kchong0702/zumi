@@ -904,9 +904,6 @@ class SpendSettings(BaseModel):
     currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
     """The currency of every price and limit here, by its ISO 4217 code"""
 
-    """The most the runs of a user who set no limit of their own may spend in a UTC day:
-    at it, no run starts, and a run going on may pass it"""
-
     prices: dict[str, ModelPrice] = {}
     """Each model's price, by its name in [models]"""
 

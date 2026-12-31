@@ -283,10 +283,12 @@ class RunService:
             if paused is None or paused.status != ThreadStatus.interrupted:
                 raise RunRefused("The action no longer waits for an answer", None)
             interrupted_by = paused.interrupted_by
-        refusal = await daily_limit_answer(
-            self._sessions,
-            user.id,
-            self._spend.model_copy(update={"daily_limit": props.daily_limit}),
+        refusal = (
+            None
+            if props.daily_limit is None
+            else await daily_limit_answer(
+                self._sessions, user.id, props.daily_limit, self._spend.currency
+            )
         )
         if refusal is not None and not (
             run.resume
