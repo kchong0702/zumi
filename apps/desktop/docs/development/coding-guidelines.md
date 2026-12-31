@@ -16,7 +16,7 @@ Before you build a mechanism, check whether Tauri, one of its plugins, TanStack 
 
 ## React
 
-- Lay a feature out as `api/`, `queries/`, `hooks/`, `components/`, `pages/` and `state/`, with an `index.ts` that only re-exports. Import another feature through its `index.ts`.
+- Lay a feature out as `api/`, `queries/`, `hooks/`, `components/`, `pages/`, `state/` and `lib/`, with an `index.ts` that only re-exports. Import another feature through its `index.ts`.
 - Keep what comes from a server in TanStack Query and what lives in the app in Zustand. Write query and mutation options in `queries/`, and the hooks that use them in `hooks/`.
 - Default-export a component from a file of its name. Define a helper above the code that uses it.
 - Don't use `any` or the non-null `!`. Handle the missing case.

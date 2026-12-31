@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { RecentNotes } from "@/features/notes";
 import Backdrop from "@/shared/components/Backdrop";
 import button from "@/shared/components/button.module.css";
 import ResearchForm from "../components/ResearchForm";
@@ -53,6 +54,7 @@ export default function ResearchPage() {
             </ul>
           </section>
         )}
+        <RecentNotes />
       </div>
     </main>
   );

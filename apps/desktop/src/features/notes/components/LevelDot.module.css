@@ -1,0 +1,22 @@
+.new,
+.claimed,
+.known,
+.fading {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--t4);
+}
+
+.claimed {
+  background: var(--acc);
+}
+
+.known {
+  background: var(--grn);
+}
+
+.fading {
+  background: var(--amb);
+}

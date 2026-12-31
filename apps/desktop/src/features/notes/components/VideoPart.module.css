@@ -1,0 +1,39 @@
+.card {
+  margin: 24px 0 12px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.card:hover {
+  border-color: var(--line3);
+}
+
+.play {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--t1);
+  color: var(--bg);
+}
+
+.title {
+  display: block;
+  font-size: 13px;
+  color: var(--t1);
+}
+
+.part {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--t3);
+}
