@@ -26,6 +26,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
 
 from src.agents.prompt import read_prompt
+from src.agents.sothoth.checks.repairs import repairing
 from src.core.config import DeepResearchSettings
 from src.core.wiki import wiki_writable
 from src.infrastructure.wiki import Unsaved, WikiFailed
@@ -260,8 +261,9 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
     async def abefore_agent(
         self, state: DeepResearchState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Starts a research call with no plan"""
-        return {"research_plan": None}
+        """Starts a research call with no plan, unless it was sent back to fix its
+        work"""
+        return None if repairing(state) else {"research_plan": None}
 
     @override
     @hook_config(can_jump_to=["end"])

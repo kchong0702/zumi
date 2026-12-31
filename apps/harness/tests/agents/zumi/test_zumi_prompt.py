@@ -4,8 +4,8 @@ import pytest
 
 from src.agents import zumi
 from src.agents.prompt import read_prompt
-from src.agents.sothoth.checks.completion_gate import NOTICE, UNVERIFIED
-from src.agents.sothoth.middlewares.wiki_middleware import NOTES_UNSAVED
+from src.agents.sothoth.checks.citation_checker import NOTICE, UNVERIFIED
+from src.agents.sothoth.nodes import NOTES_UNSAVED
 from src.agents.zumi.tools import QUIZ_WRITTEN
 
 

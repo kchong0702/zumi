@@ -201,6 +201,7 @@ def _graph(
             ),
             TagEvidenceMiddleware(reader, 3),
             DeepResearchMiddleware(deep, _kept),
+            UnreadSearchResultsMiddleware(reader),
             ToolCallLimitMiddleware(
                 tool_name="task",
                 run_limit=deep.tasks_per_sub_question * deep.max_subagents,
