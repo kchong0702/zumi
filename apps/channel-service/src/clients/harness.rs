@@ -155,10 +155,10 @@ impl Harness {
 
         let request = match action {
             RunAction::Cancel => self.http.post(format!("{url}/cancel")),
-            RunAction::Edit(text) => self
+            RunAction::Edit(content) => self
                 .http
                 .put(format!("{url}/message"))
-                .json(&json!({ "id": run.id, "role": "user", "content": text })),
+                .json(&json!({ "id": run.id, "role": "user", "content": content })),
             RunAction::Delete => self.http.delete(url),
             RunAction::SendNow => self.http.post(format!("{url}/send-now")),
         };

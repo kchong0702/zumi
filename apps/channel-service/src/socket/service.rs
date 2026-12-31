@@ -297,11 +297,9 @@ impl Peer {
                     }
                 }
                 Ok(ClientMessage::Cancel { run_id }) => self.act(run_id, RunAction::Cancel),
-                Ok(ClientMessage::Edit { run_id, text }) if text.trim().is_empty() => {
-                    let reason = "A message's text must not be empty.".to_owned();
-                    self.fail(Some(run_id), ErrorCode::BadRequest, reason).await;
+                Ok(ClientMessage::Edit { run_id, content }) => {
+                    self.act(run_id, RunAction::Edit(content));
                 }
-                Ok(ClientMessage::Edit { run_id, text }) => self.act(run_id, RunAction::Edit(text)),
                 Ok(ClientMessage::Delete { run_id }) => self.act(run_id, RunAction::Delete),
                 Ok(ClientMessage::SendNow { run_id }) => self.act(run_id, RunAction::SendNow),
             }

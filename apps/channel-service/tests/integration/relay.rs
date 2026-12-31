@@ -290,7 +290,11 @@ async fn edits_deletes_and_sends_now_a_queued_run(_: PgPoolOptions, options: PgC
 
     for (message, method, path) in [
         (
-            json!({ "type": "edit", "runId": run_id, "text": "Say bye" }),
+            json!({
+                "type": "edit",
+                "runId": run_id,
+                "content": [{ "type": "text", "text": "Say bye" }],
+            }),
             "PUT",
             format!("{run}/message"),
         ),
@@ -320,7 +324,11 @@ async fn edits_deletes_and_sends_now_a_queued_run(_: PgPoolOptions, options: PgC
 
     assert_eq!(
         env.harness.requests("PUT", &format!("{run}/message"))[0].body,
-        Some(json!({ "id": run_id, "role": "user", "content": "Say bye" }))
+        Some(json!({
+            "id": run_id,
+            "role": "user",
+            "content": [{ "type": "text", "text": "Say bye" }],
+        }))
     );
 }
 

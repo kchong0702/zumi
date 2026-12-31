@@ -1,6 +1,6 @@
 pub(crate) enum RunAction {
     Cancel,
-    Edit(String),
+    Edit(Content),
     Delete,
     SendNow,
 }

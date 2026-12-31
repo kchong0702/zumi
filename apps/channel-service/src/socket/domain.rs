@@ -71,8 +71,7 @@ pub(crate) enum ClientMessage {
     },
     Edit {
         run_id: AgentRunId,
-        #[serde(default)]
-        text: String,
+        content: Content,
     },
     Delete {
         run_id: AgentRunId,
@@ -90,7 +89,11 @@ impl ClientMessage {
                 "auth" => "auth needs a token.".to_owned(),
                 "message" => "A message's id must be a UUID.".to_owned(),
                 "resume" => "resume needs a runId and a lastEventId of 0 or more.".to_owned(),
-                "cancel" | "edit" | "delete" | "send_now" => {
+                "edit" => "edit needs a runId and content: text parts that aren't empty and \
+                    image or document parts, each a zumi file with its SHA-256 as value, a \
+                    mimeType and a filename."
+                    .to_owned(),
+                "cancel" | "delete" | "send_now" => {
                     format!("{} needs a runId.", tagged.kind)
                 }
                 other => format!("Unknown message type {other:?}."),
