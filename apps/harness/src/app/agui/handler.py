@@ -150,7 +150,7 @@ async def _run(
         terminal: RunFinishedEvent | RunErrorEvent | None = None
         try:
             terminal = tally.stamped(
-                await _terminal(served, registry, run, usage, tally, ctx)
+                await _terminal(served, registry, tasks, run, usage, tally, ctx)
             )
         finally:
             await asyncio.shield(usage.saved())
