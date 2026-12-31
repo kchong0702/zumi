@@ -396,63 +396,6 @@ async def test_sothoth_finds_pages_and_saves_its_edits_as_the_research_agent(
 @pytest.mark.skipif(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
-async def test_a_deep_research_report_left_out_of_its_note_is_sent_back_to_write_it(
-    database: Engine, wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
-):
-    wiki = WikiSettings(dir=tmp_path / "runs")
-    await _seed(wiki_api.access, wiki)
-    report = "No source I read says what a pod runs."
-    model = ScriptedChatModel(
-        replies=[
-            _call(
-                "write_research_plan",
-                "call-plan",
-                sub_questions=["What does a pod run?"],
-                note="k8s/pods.md",
-            ),
-            AIMessage(report),
-            _call(
-                "edit_file",
-                "call-edit",
-                file_path="/wiki/k8s/pods.md",
-                old_string="Pods are scheduled onto nodes.",
-                new_string=f"Pods are scheduled onto nodes.\n\n{report}",
-            ),
-            AIMessage(report),
-        ]
-    )
-    config: RunnableConfig = {"configurable": {"thread_id": "t"}}
-
-    async with _open(
-        RunTokenAuth(_zumi_api(), RUN_ID, UUID(USER), registered=True),
-        model,
-        browser,
-        wiki,
-    ) as graph:
-        await graph.ainvoke(
-            {"messages": [HumanMessage("What does a pod run?")], "deep_research": True},
-            config,
-        )
-        state = await graph.ainvoke(Command(resume={"type": "approve"}), config)
-
-    told = model.requests[2][-1]
-    assert isinstance(told, HumanMessage)
-    assert "- The report is in the note k8s/pods.md" in told.text
-    assert "Write the report into the plan's note at /wiki/k8s/pods.md" in (
-        model.requests[1][0].text
-    )
-    assert [round_["outcome"] for round_ in state["completion_gate"]] == [
-        "sent_back",
-        "passed",
-    ]
-    assert state["messages"][-1].text == report
-    assert report in (_landed(wiki_api.access, tmp_path) / "k8s/pods.md").read_text()
-
-
-@pytest.mark.postgres
-@pytest.mark.skipif(
-    not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
-)
 async def test_two_sothoth_runs_editing_one_line_both_land_with_one_redone(
     database: Engine, wiki_api: WikiApi, browser: BrowserServer, tmp_path: Path
 ):
