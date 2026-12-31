@@ -24,7 +24,7 @@ async fn usage(
         .await
         .map_err(Error::loading_usage)?;
 
-    summary.default_daily_limit = preferences.default_daily_limit();
+    summary.default_daily_limit = preferences.default_daily_limit;
 
     Ok(Json(summary))
 }
