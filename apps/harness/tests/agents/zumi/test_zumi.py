@@ -384,7 +384,7 @@ def schedule_mcp(
         found.ran.append("create_schedule")
         return "Scheduled."
 
-    for url in _serve(_RunTokenCheck(server.streamable_http_app(), api, found)):
+    for url in _serve(_RunTokenCheck(server.http_app(), api, found)):
         _use_mcp(url, monkeypatch)
         yield found
 
