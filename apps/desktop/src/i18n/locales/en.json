@@ -720,7 +720,7 @@
   },
   "usage": {
     "title": "Usage",
-    "subtitle": "What Zumi has spent, and the limits that keep it in check.",
+    "subtitle": "What Zumi has spent, and the daily limit that keeps it in check.",
     "loadFailed": "Your usage couldn't be loaded.",
     "empty": "Zumi hasn't spent anything in the last 30 days. Its costs show up here once you ask it something.",
     "spend": "Spend",
@@ -774,15 +774,14 @@
       }
     },
     "limits": {
-      "title": "Limits",
-      "about": "A run that reaches its cost limit stops and writes up what it has. At the daily limit everything waits until {{resetsAt}}: chat, research, schedules and note updates.",
-      "aboutAnyReset": "A run that reaches its cost limit stops and writes up what it has. At the daily limit everything waits until it resets: chat, research, schedules and note updates.",
-      "runLimit": "Cost per run",
+      "title": "Daily limit",
+      "about": "At the daily limit everything waits until {{resetsAt}}: chat, research, schedules and note updates.",
+      "aboutAnyReset": "At the daily limit everything waits until it resets: chat, research, schedules and note updates.",
       "dailyLimit": "Daily spend",
       "default": "Default {{limit}}",
-      "reset": "Reset to defaults",
+      "reset": "Reset to default",
       "saved": "Saved",
-      "saveFailed": "Your limits couldn't be saved. Try again."
+      "saveFailed": "Your limit couldn't be saved. Try again."
     },
     "banner": {
       "near": "You've used {{percent}}% of today's {{limit}} limit",

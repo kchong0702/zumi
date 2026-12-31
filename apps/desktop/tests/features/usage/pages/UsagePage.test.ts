@@ -162,7 +162,7 @@ test("every amount is in the currency the API gives", async () => {
   await show();
 
   expect(page.textContent).toContain("€1.20 of €5.00 limit");
-  expect(page.textContent).toContain("Cost per run€Default €1.00");
+  expect(page.textContent).toContain("Daily spend€Default €5.00");
   expect(page.textContent).not.toContain("$");
 });
 
@@ -208,34 +208,30 @@ test("an expensive run opens the chat when it was asked there", async () => {
   expect(page.textContent).toContain("Note update · 310K tokens · Dec 26—");
 });
 
-test("limits are saved together and the page follows them", async () => {
+test("the daily limit is saved and the page follows it", async () => {
   await show();
   expect(button("Save")?.disabled).toBe(true);
 
   await type("Daily spend", "10");
   await press("Save");
 
-  expect(saves()).toEqual([{ runLimit: 1, dailyLimit: 10 }]);
+  expect(saves()).toEqual([{ dailyLimit: 10 }]);
   expect(page.textContent).toContain("$1.20 of $10.00 limit");
   expect(page.textContent).toContain("Saved");
   expect(button("Save")?.disabled).toBe(true);
 });
 
-test("reset fills in the defaults, which Save then saves", async () => {
+test("reset fills in the default, which Save then saves", async () => {
   await show();
-  await type("Cost per run", "3");
   await type("Daily spend", "20");
   await press("Save");
 
-  await press("Reset to defaults");
-  expect([input("Cost per run").value, input("Daily spend").value]).toEqual([
-    "1.00",
-    "5.00",
-  ]);
+  await press("Reset to default");
+  expect(input("Daily spend").value).toBe("5.00");
   expect(saves()).toHaveLength(1);
 
   await press("Save");
-  expect(saves().at(-1)).toEqual({ runLimit: 1, dailyLimit: 5 });
+  expect(saves().at(-1)).toEqual({ dailyLimit: 5 });
 });
 
 test.each(["", "0", "-1"])(
@@ -258,7 +254,7 @@ test("limits that can't be saved say so and stay as typed", async () => {
   await press("Save");
 
   expect(page.querySelector('[role="alert"]')?.textContent).toBe(
-    "Your limits couldn't be saved. Try again.",
+    "Your limit couldn't be saved. Try again.",
   );
   expect(input("Daily spend").value).toBe("10");
   expect(page.textContent).toContain("of $5.00 limit");
@@ -270,7 +266,7 @@ test("Raise limit lands on the daily limit", async () => {
   expect(document.activeElement).toBe(input("Daily spend"));
 });
 
-test("with nothing spent it says so and the limits can still be changed", async () => {
+test("with nothing spent it says so and the limit can still be changed", async () => {
   load = async () => Response.json(usageOf(0, "2026-12-26", 0));
 
   await show();
@@ -292,16 +288,16 @@ test("usage that can't be loaded can be tried again", async () => {
   expect(page.textContent).toContain("$1.20 of $5.00 limit");
 });
 
-test("when usage can't be loaded the limits can still be changed", async () => {
+test("when usage can't be loaded the limit can still be changed", async () => {
   load = async () => new Response("{}", { status: 502 });
   await show();
 
   expect(page.textContent).toContain("Your usage couldn't be loaded.");
   expect(page.textContent).toContain("everything waits until it resets");
-  expect(button("Reset to defaults")).toBeUndefined();
+  expect(button("Reset to default")).toBeUndefined();
   await type("Daily spend", "10");
   await press("Save");
-  expect(saves()).toEqual([{ runLimit: 1, dailyLimit: 10 }]);
+  expect(saves()).toEqual([{ dailyLimit: 10 }]);
 
   await type("Daily spend", "12");
   load = async () => Response.json(used);
@@ -309,5 +305,5 @@ test("when usage can't be loaded the limits can still be changed", async () => {
 
   expect(input("Daily spend").value).toBe("12");
   expect(page.textContent).toContain("Default $5.00");
-  expect(button("Reset to defaults")).toBeDefined();
+  expect(button("Reset to default")).toBeDefined();
 });

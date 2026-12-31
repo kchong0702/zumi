@@ -37,7 +37,6 @@ export interface UsageSummary {
   models: ModelCost[];
   tools: ToolCost[];
   topRuns: RunCost[];
-  defaultRunLimit: number;
   defaultDailyLimit: number;
   currency: string;
 }

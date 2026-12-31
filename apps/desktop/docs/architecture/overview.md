@@ -24,7 +24,7 @@ src/
     notes/        the note page with its subject's chat, the list of notes by subject and the recent ones
     research/     the research page: asking, plans that wait and research that runs
     schedule/     the jobs Zumi runs at set times: pausing, editing and deleting them
-    usage/        the Usage page: what Zumi spent, and the two spend limits
+    usage/        the Usage page: what Zumi spent, and the daily spend limit
   i18n/           every text the user reads, in locales/en.json
   shared/
     api/          the query client, the session, requests to the Zumi API and what more than one feature asks it for
@@ -405,21 +405,21 @@ Home shows the first four that are on, Core first. Its Research card opens the R
 
 ## Usage
 
-The Usage page shows what Zumi spent in the last 30 UTC days and sets the two limits on it.
+The Usage page shows what Zumi spent in the last 30 UTC days and sets the daily limit on it.
 
-| Request                | Gives or does                                                                                                                                |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/usage`       | The cost and runs of each day, the models, the tools, the five most expensive runs, the defaults of the limits, the currency of every amount |
-| `GET /api/preferences` | The limits, `runLimit` and `dailyLimit`                                                                                                      |
-| `PUT /api/preferences` | Saves both limits                                                                                                                            |
+| Request                | Gives or does                                                                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/usage`       | The cost and runs of each day, the models, the tools, the five most expensive runs, the default daily limit, the currency of every amount |
+| `GET /api/preferences` | The daily limit, `dailyLimit`                                                                                                             |
+| `PUT /api/preferences` | Saves the daily limit                                                                                                                     |
 
 - **Agents.** The API names every agent that called a model. The app shows Zumi as "Zumi", `memory`, the model that keeps what Zumi remembers, as "Memory", and every other one, such as the helpers of the research agent, as "Research agent", in one row per model.
 - **No price.** A model, run or tool without a price shows "—" as its cost. For models and runs the API answers 0 then.
 - **Days** are UTC days, so today ends at midnight UTC, which the app shows in the user's time.
 - **The chart** is plain CSS. Each day's cost and runs show when it is pointed at, or with the arrow keys once the chart has the focus.
 - **Most expensive runs** open Chat when they were asked there, as deep research always is. A note's chat has no page of its own and note updates have no chat, so those runs open nothing.
-- **The limits** show as soon as the preferences load. While the usage can't be loaded they can still be changed, without the defaults and the reset time, which come with it.
-- **Reset to defaults** only fills in the fields. **Save** saves them, one after another with the other preferences.
+- **The daily limit** shows as soon as the preferences load. While the usage can't be loaded it can still be changed, without the default and the reset time, which come with it.
+- **Reset to default** only fills in the field. **Save** saves it, one after another with the other preferences.
 
 **The banner** `LimitBanner` in `src/shared/components/` sits on top of every box the user asks in: Home, Chat, Research and a note's chat.
 
@@ -427,10 +427,10 @@ The Usage page shows what Zumi spent in the last 30 UTC days and sets the two li
 | ---------------------- | ---------------------------------------------------------------------- |
 | Below 80% of the limit | Nothing                                                                |
 | From 80%               | How much is used, a link to the Usage page and a button that closes it |
-| The limit or more      | That it is reached and a link to the limits. It can't be closed        |
+| The limit or more      | That it is reached and a link to the limit. It can't be closed         |
 
 - Closed, it comes back once at 95%, once the daily limit is changed, and again the next UTC day. What was closed is kept on the device in `localStorage` as `zumi:limit-banner`.
-- The usage loads again when a run of the chat ends, when the window gets the focus and every minute, for what schedules and research spend. The limits come from the preferences, so a saved one counts at once.
+- The usage loads again when a run of the chat ends, when the window gets the focus and every minute, for what schedules and research spend. The limit comes from the preferences, so a saved one counts at once.
 - When the usage or the limits can't be loaded, there is no banner. The box works in every case; the backend is what holds a message back at the limit.
 
 ## Navigation

@@ -80,10 +80,9 @@ export default function UsagePage() {
         )}
         {preferences.data && (
           <LimitsForm
-            saved={preferences.data}
+            saved={preferences.data.dailyLimit}
             defaults={
               usage.data && {
-                runLimit: usage.data.defaultRunLimit,
                 dailyLimit: usage.data.defaultDailyLimit,
                 currency: usage.data.currency,
               }

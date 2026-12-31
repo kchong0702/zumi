@@ -15,7 +15,6 @@ export const usageOf = (
   models: [],
   tools: [],
   topRuns: [],
-  defaultRunLimit: 1,
   defaultDailyLimit: 5,
   currency: "USD",
 });
