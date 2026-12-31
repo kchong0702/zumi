@@ -1791,11 +1791,11 @@ The app doesn't wait for MLflow as it starts: a thread of its own asks MLflow fo
 
 The research agent's checks log their result with `log_check` as MLflow feedback on the trace of the run they ran in, a Zumi run included, and log nothing when the run isn't traced. Each value is `true` when the check passed, and its rationale lists each failing claim or page with why:
 
-| Feedback        | Logged by         | Source                                         | `false` when                                                                                                                 |
-| --------------- | ----------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `code_checks`   | `check_citations` | `CODE` `harness`                               | A claim of the last round fails a code check, or the answer stays empty or cut off                                           |
-| `support_check` | `check_citations` | `LLM_JUDGE`, `[completion_gate] support_model` | A claim of the last round is unsupported or its support check couldn't run; not logged when the answer was too long to check |
-| `wiki_checks`   | `postprocess`     | `CODE` `harness`                               | The wiki's save still fails its page checks after `[completion_gate] max_repairs` repairs                                    |
+| Feedback        | Logged by         | Source                                   | `false` when                                                                                                                 |
+| --------------- | ----------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `code_checks`   | `check_citations` | `CODE` `harness`                         | A claim of the last round fails a code check, or the answer stays empty or cut off                                           |
+| `support_check` | `check_citations` | `LLM_JUDGE`, `[citations] support_model` | A claim of the last round is unsupported or its support check couldn't run; not logged when the answer was too long to check |
+| `wiki_checks`   | `postprocess`     | `CODE` `harness`                         | The wiki's save still fails its page checks after `[citations] max_repairs` repairs                                          |
 
 Each research call logs its own, so a run that asks the research agent twice has two of each. The did-it-answer gate isn't an in-run check yet; MLflow's online judges grade the trace after the run instead.
 
