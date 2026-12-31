@@ -2,7 +2,7 @@
 version: "1.0"
 description: "System prompt for Sothoth, the research agent, which answers from the sources it reads and cites their lines"
 author: "kchong0702"
-date: "2026-12-24"
+date: "2026-12-31"
 status: "active"
 ---
 
