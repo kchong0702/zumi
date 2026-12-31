@@ -1,0 +1,108 @@
+.card {
+  width: 88%;
+  padding: 14px 16px;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+
+.question + .question,
+.result {
+  margin: 14px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.label {
+  margin: 0;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.quiz {
+  color: var(--acc);
+}
+
+.text {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--t1);
+}
+
+.options {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.option {
+  padding: 7px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--t2);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.option:hover:enabled {
+  border-color: var(--line3);
+  background: var(--fill2);
+}
+
+.option.right,
+.option.wrong {
+  opacity: 1;
+}
+
+.option.right {
+  border-color: var(--grn);
+  background: rgba(var(--grnr), 0.12);
+  color: var(--grn);
+}
+
+.option.wrong {
+  border-color: var(--amb);
+  background: rgba(var(--ambr), 0.1);
+  color: var(--amb);
+}
+
+.answer {
+  margin: 8px 0 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line3);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--t2);
+  white-space: pre-wrap;
+}
+
+.good,
+.bad,
+.failure {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.good {
+  color: var(--grn);
+}
+
+.bad {
+  color: var(--amb);
+}
+
+.failure {
+  color: var(--err);
+}
+
+.result {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--t1);
+}
