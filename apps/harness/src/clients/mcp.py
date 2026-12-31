@@ -119,7 +119,7 @@ async def read_tool(
     tool: str,
     args: dict[str, JsonValue],
 ) -> CallToolResult:
-    """What the MCP server's read-only tool answers the harness itself, not a model"""
+    """What the MCP server's tool answers the harness itself, not a model"""
     if mcp.url is None or run_tokens is None:
         raise ToolException("There is no MCP server")
     connection = _connection(mcp, mcp.url, run_tokens)
