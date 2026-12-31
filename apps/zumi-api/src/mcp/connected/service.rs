@@ -458,13 +458,16 @@ impl ConnectedTools {
 
         request.name = tool.into();
 
-        match self
-            .ask(user, &server, |peer| {
+        let answer = time::timeout(
+            self.hindsight.timeout,
+            attempt(&server, self.hindsight.api_key.expose_secret(), |peer| {
                 let request = request.clone();
                 async move { peer.call_tool_once(request).await }
-            })
-            .await
-        {
+            }),
+        )
+        .await;
+
+        match answer.unwrap_or_else(|elapsed| Err(elapsed.into())) {
             Ok(response) => response,
             Err(Failure::Ask(ServiceError::McpError(error))) => problem(error.message.into_owned()),
             Err(error) => {
