@@ -128,7 +128,7 @@ export default function Conversation({
                 at={entry.message.createdAt}
               >
                 {entry.message.role === "user" ? (
-                  <UserText>{entry.message.content}</UserText>
+                  <UserText content={partsOf(entry.message.content)} />
                 ) : (
                   <Answer>{textOf(entry.message.content)}</Answer>
                 )}

@@ -80,9 +80,18 @@ test("a picked file is uploaded and goes with the message", async () => {
       headers: expect.objectContaining({ "Content-Type": "application/pdf" }),
     }),
   );
-  expect(useChatStore.getState().runs[0]?.text).toBe(
-    `[slides.pdf](asset:${SHA256})`,
-  );
+  expect(useChatStore.getState().runs[0]?.content).toEqual([
+    {
+      type: "document",
+      source: {
+        type: "file",
+        value: SHA256,
+        provider: "zumi",
+        mimeType: "application/pdf",
+      },
+      metadata: { filename: "slides.pdf" },
+    },
+  ]);
   expect(page.textContent).not.toContain("slides.pdf");
 });
 

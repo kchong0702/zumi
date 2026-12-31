@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { HttpError } from "@/shared/api/http";
 import { MAX_FILE_BYTES, MAX_FILES, uploadFile } from "../api/uploads";
-import { attachmentName } from "../lib/attachments";
+import { filePart, type FilePart } from "../lib/attachments";
 
 export type AttachedFile = {
   id: string;
@@ -32,13 +32,12 @@ export function useAttachments() {
   const attach = (picked: File[]) => {
     const added = picked.map((file, index) => {
       const id = crypto.randomUUID();
-      const name = attachmentName(file.name);
       if (files.length + index >= MAX_FILES)
-        return { id, name, problem: "too_many" as const };
+        return { id, name: file.name, problem: "too_many" as const };
       if (file.size > MAX_FILE_BYTES)
         return { id, name, problem: "file_too_large" as const };
       void upload(id, file);
-      return { id, name };
+      return { id, name: file.name };
     });
     setFiles((files) => [...files, ...added]);
   };

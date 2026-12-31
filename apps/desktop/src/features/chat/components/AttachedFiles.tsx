@@ -27,7 +27,7 @@ export default function AttachedFiles({
               {t(`chat.attachments.problems.${problem}`)}
             </span>
           )}
-          {!problem && !sha256 && (
+          {!problem && !part && (
             <span role="status" className="visually-hidden">
               {t("chat.attachments.uploading")}
             </span>

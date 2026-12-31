@@ -59,13 +59,24 @@ test("the general chat shows no subject's messages", () => {
   expect(html).not.toMatch(/What is a pod|sync wave|Ask about/);
 });
 
-test("a message from history shows the names of its files", () => {
-  seed("general", `Sum this up\n\n[slides.pdf](asset:${"a".repeat(64)})`);
+test("a message from history shows its text and the names of its files", () => {
+  seed("general", [
+    { type: "text", text: "Sum this up" },
+    {
+      type: "document",
+      source: {
+        type: "file",
+        value: "a".repeat(64),
+        provider: "zumi",
+        mimeType: "application/pdf",
+      },
+      metadata: { filename: "slides.pdf" },
+    },
+  ]);
 
   const html = show();
 
   expect(html).toMatch(/Sum this up.*Attached files.*slides\.pdf/);
-  expect(html).not.toContain("asset:");
 });
 
 test("a job's message is shown as from the schedule", () => {

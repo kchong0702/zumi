@@ -3,11 +3,15 @@ export type Attachment = { name: string; sha256: string };
 const ATTACHMENT = /\[([^\]\n]*)\]\(asset:([0-9a-f]{64})\)/g;
 const ATTACHED = /(?:^|\n\n)((?:\[[^\]\n]*\]\(asset:[0-9a-f]{64}\)(?:\n|$))+)$/;
 
-export const attachmentName = (fileName: string) =>
-  fileName
-    .replaceAll("[", "(")
-    .replaceAll("]", ")")
-    .replace(/[\r\n]+/g, " ");
+export const filePart = (
+  filename: string,
+  sha256: string,
+  mimeType: string,
+): FilePart => ({
+  type: mimeType.startsWith("image/") ? "image" : "document",
+  source: { type: "file", value: sha256, provider: "zumi", mimeType },
+  metadata: { filename },
+});
 
 export const withAttachments = (text: string, attachments: Attachment[]) =>
   [

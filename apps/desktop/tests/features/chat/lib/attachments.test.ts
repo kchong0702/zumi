@@ -1,8 +1,10 @@
 import { expect, test } from "vitest";
 import {
-  attachmentName,
-  splitAttachments,
-  withAttachments,
+  contentOf,
+  filePart,
+  filesOf,
+  partsOf,
+  textOf,
   withFileNames,
 } from "@/features/chat/lib/attachments";
 
@@ -16,28 +18,38 @@ test.each([
   { text: "No files", attachments: [] },
 ])("a message gives back its text and files: %o", (message) => {
   expect(
-    splitAttachments(withAttachments(message.text, message.attachments)),
-  ).toEqual(message);
+    [
+      "application/pdf",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "text/markdown",
+      "text/x-python",
+    ].map((mimeType) => filePart("file", SHA256, mimeType).type),
+  ).toEqual(["document", "document", "document", "document"]);
 });
 
-test("the research agent's reference to a file stays as it is", () => {
-  expect(withAttachments("Sum this up", [slides])).toBe(
-    `Sum this up\n\n[slides (1).pdf](asset:${"a".repeat(64)})`,
-  );
+test("a message's text comes first and its files follow", () => {
+  const cat = filePart("cat.png", SHA256, "image/png");
+  const slides = filePart("slides.pdf", SHA256, "application/pdf");
+  const content = contentOf("What is this?", [cat, slides]);
+
+  expect(content).toEqual([
+    { type: "text", text: "What is this?" },
+    cat,
+    slides,
+  ]);
+  expect(textOf(content)).toBe("What is this?");
+  expect(filesOf(content)).toEqual([cat, slides]);
 });
 
-test("a link the user typed in the middle stays in the text", () => {
-  const content = `See [a.pdf](asset:${"a".repeat(64)}) and tell me more`;
-
-  expect(splitAttachments(content)).toEqual({ text: content, attachments: [] });
-  expect(withFileNames(content)).toBe("See a.pdf and tell me more");
+test("a message from history written as text is one text part", () => {
+  expect(partsOf("Plan my day")).toEqual([
+    { type: "text", text: "Plan my day" },
+  ]);
+  expect(textOf("Plan my day")).toBe("Plan my day");
 });
 
-test("a file name can't break the link", () => {
-  const name = attachmentName("a](b)[c]\n.pdf");
-
-  expect(splitAttachments(withAttachments("", [{ ...slides, name }]))).toEqual({
-    text: "",
-    attachments: [{ ...slides, name: "a)(b)(c) .pdf" }],
-  });
+test("a file Zumi links in its own text is called by its name", () => {
+  expect(
+    withFileNames(`See ![cat.png](asset:${SHA256}) and tell me more`),
+  ).toBe("See cat.png and tell me more");
 });

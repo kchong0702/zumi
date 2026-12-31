@@ -161,7 +161,7 @@ sequenceDiagram
   participant C as Channel service
   A->>P: POST /api/uploads, the file, app token
   P-->>A: {sha256}
-  A->>C: message, "Sum this up" and [slides.pdf](asset:sha256)
+  A->>C: message, content [text "Sum this up", document slides.pdf sha256]
   Note over P: the research agent reads the file from here
 ```
 

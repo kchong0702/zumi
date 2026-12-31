@@ -12,7 +12,7 @@ import { cn } from "@/shared/lib/cn";
 import { MAX_TEXT_LENGTH } from "../api/socket";
 import { useAttachments } from "../hooks/useAttachments";
 import { useSendMessage } from "../hooks/useChat";
-import { withAttachments } from "../lib/attachments";
+import { contentOf } from "../lib/attachments";
 import { useChatStore } from "../state/chatStore";
 import ApprovalModeSelect from "./ApprovalModeSelect";
 import styles from "./AskBox.module.css";
@@ -50,7 +50,7 @@ export default function AskBox({
     if (unsendable) return;
     send.mutate(
       {
-        text: withAttachments(text.trim(), attachments),
+        content: contentOf(text.trim(), attachments),
         mode,
         subject,
         openNote,
