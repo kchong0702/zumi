@@ -56,6 +56,7 @@ from src.features.runs.schemas import (
     RunInputWrite,
     RunRead,
     UserSettings,
+    user_text,
 )
 from src.features.threads.repository import get_thread_by_id
 from src.shared.outbox.schemas import OutboxMessageRead, ThreadWakePayload
@@ -326,10 +327,13 @@ class Runner:
                 await self._on_end(session, run.run_id)
         self._relay.notify()
         if written.registered and self._registry is not None:
+            text = (
+                "" if written.user_content is None else user_text(written.user_content)
+            )
             if (
                 ended
                 and run.started_at is not None
-                and written.user_text
+                and text
                 and (written.turn.forwarded_props or {}).get("source") != SCHEDULE
             ):
                 message_id = next(
@@ -343,7 +347,7 @@ class Runner:
                         self._mcp,
                         self._registry.run_tokens(run.run_id, written.user_id, True),
                         "hindsight_retain",
-                        {"content": written.user_text, "document_id": message_id},
+                        {"content": text, "document_id": message_id},
                     )
                 except Exception:
                     log.warning("retaining the user's message failed", exc_info=True)
@@ -398,7 +402,7 @@ class Runner:
                     ),
                     user_id=thread.user_id,
                     client_id=WAKE_CLIENT,
-                    user_text=None,
+                    user_content=None,
                     registered=False,
                 ),
                 yields=True,

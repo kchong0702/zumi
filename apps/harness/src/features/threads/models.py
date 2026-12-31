@@ -1,3 +1,4 @@
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -8,6 +9,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base, EnumText
@@ -47,7 +49,8 @@ class Thread(AuditMixin, Base):
 
 
 class Message(AuditMixin, Base):
-    """The transcript: each run's user text and the agent's final answer"""
+    """The transcript: each run's user message as AG-UI content, as the user sent it,
+    and the agent's final answer as a string"""
 
     __tablename__ = "messages"
     __table_args__ = (
@@ -64,4 +67,4 @@ class Message(AuditMixin, Base):
     thread_id: Mapped[UUID]
     run_id: Mapped[UUID]
     role: Mapped[MessageRole] = mapped_column(EnumText(MessageRole))
-    content: Mapped[str]
+    content: Mapped[str | list[dict[str, Any]]] = mapped_column(JSONB)

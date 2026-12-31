@@ -44,7 +44,7 @@ async def _run(sessions: async_sessionmaker[AsyncSession], **props: object) -> U
             ),
             user_id=thread.user_id,
             client_id="zumi-channel",
-            user_text="Hi",
+            user_content="Hi",
             registered=False,
         ),
     )
@@ -68,7 +68,7 @@ def test_a_message_must_be_on_its_runs_thread(database: Engine, run_id: UUID):
         connection.execute(
             text(
                 "INSERT INTO messages (id, thread_id, run_id, role, content)"
-                " VALUES (:id, :thread, :run, 'user', 'Hi')"
+                " VALUES (:id, :thread, :run, 'user', '\"Hi\"')"
             ),
             {"id": str(uuid4()), "thread": other, "run": run_id},
         )

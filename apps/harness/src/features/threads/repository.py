@@ -9,6 +9,7 @@ from src.features.runs.models import Run
 from src.features.threads import models
 from src.features.threads.enums import MessageRole, ThreadKind
 from src.features.threads.schemas import MessageRead, ThreadRead
+from src.features.threads.selects import message_text
 
 _THREAD_READ = (
     models.Thread.id,
@@ -123,7 +124,7 @@ async def get_research_question(
         row = (
             await session.execute(
                 select(
-                    models.Message.content,
+                    message_text(models.Message.content).label("content"),
                     func.extract("epoch", func.now() - models.Message.created_at).label(
                         "elapsed_s"
                     ),

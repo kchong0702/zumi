@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Literal, Self
 from uuid import UUID
 
+from ag_ui.core import InputContent
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
@@ -129,8 +130,9 @@ class MessageRead(BaseModel):
     role: MessageRole
     """Who wrote it"""
 
-    content: str
-    """Its text"""
+    content: str | list[InputContent]
+    """What it holds, as AG-UI has it: a user message's text and files as the user
+    sent them, a string or content parts, and an answer's text"""
 
     created_at: datetime
     """When it was written"""

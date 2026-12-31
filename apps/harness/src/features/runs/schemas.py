@@ -4,7 +4,7 @@ from functools import partial
 from typing import Literal
 from uuid import UUID
 
-from ag_ui.core import RunAgentInput
+from ag_ui.core import InputContent, RunAgentInput, TextInputContent
 from agent_runtime import RunStatus
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -139,6 +139,13 @@ class RunEventRead(BaseModel):
     """The AG-UI event as JSON"""
 
 
+def user_text(content: str | list[InputContent]) -> str:
+    """The text of a user message's content, without its pictures and files"""
+    if isinstance(content, str):
+        return content
+    return "".join(part.text for part in content if isinstance(part, TextInputContent))
+
+
 class RunInputWrite(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -153,8 +160,9 @@ class RunInputWrite(BaseModel):
     client_id: str
     """The client that sent the run, or the harness for a run it started"""
 
-    user_text: str | None
-    """The text of the user's message for the transcript, none for a run without one"""
+    user_content: str | list[InputContent] | None
+    """The user's message as they sent it, for the transcript, none for a run without
+    one"""
 
     registered: bool
     """Whether the Zumi API registered the run, which only a user's run needs"""

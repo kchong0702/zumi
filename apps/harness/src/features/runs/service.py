@@ -12,14 +12,13 @@ from agent_runtime import (
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
-from src.app.agui.events import user_text
 from src.app.agui.executable import Executable
 from src.app.agui.run_registry import RunRegistry
 from src.auth.schemas import User
 from src.core.exceptions import Conflict, InvalidInput, NotFound
 from src.core.runners.runner import Runner
 from src.features.runs.errors import RunRefused
-from src.features.runs.schemas import ForwardedProps, RunInputWrite, RunRead
+from src.features.runs.schemas import ForwardedProps, RunInputWrite, RunRead, user_text
 from src.features.threads.enums import ThreadKind
 from src.features.threads.schemas import ThreadRead
 from src.features.threads.service import ThreadService
