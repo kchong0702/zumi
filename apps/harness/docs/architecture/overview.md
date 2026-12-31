@@ -1301,7 +1301,7 @@ sequenceDiagram
 
 #### Async subagents
 
-The ticket asked whether deepagents' async subagents keep the diagrammer's thread after an answer. They do: deepagents 0.7's `AsyncSubAgentMiddleware` makes one thread per task, its `task_id` is the `thread_id`, and `update_async_task` starts a new run on that thread. They run only on an Agent Protocol server, such as LangGraph's, which the harness isn't, so the diagrammer runs in the tool call instead, and needs no thread of its own: each call carries the whole spec.
+The ticket asked whether deepagents' async subagents keep the diagrammer's thread after an answer. They do: deepagents 0.7's `AsyncSubAgentMiddleware` makes one thread per task, its `task_id` is the `thread_id`, and `update_async_task` starts a new run on that thread. They run only on an Agent Protocol server. The harness serves only the calls deep research tasks make (see [Deep research](#deep-research)), so the diagrammer runs in the tool call instead, and needs no thread of its own: each call carries the whole spec.
 
 What diagrams don't cover yet:
 
