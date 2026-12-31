@@ -649,6 +649,7 @@ def test_audio_video_and_a_picture_or_file_that_isnt_an_upload_are_refused(
                 "threadId": _thread(client, realm),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": [part]}],
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT},
             },
         )
 
