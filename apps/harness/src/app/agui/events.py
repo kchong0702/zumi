@@ -112,15 +112,8 @@ async def agent_events(
     news: Callable[[Mapping[str, Any]], Awaitable[MessageLikeRepresentation | None]]
     | None = None,
 ) -> AsyncIterator[BaseEvent]:
-    """The turn's AG-UI events after RUN_STARTED, with the agent's shared state, first
-    the saved one, as the thread's latest checkpoint holds it, when resumed or the
-    thread's last run stopped partway, not at an interrupt, else once it differs from
-    the saved one, as one snapshot then JSON Patch deltas, without other snapshots,
-    the custom event that repeats a message sent whole or the arguments of
-    write_quiz, which hold the quiz's answers, run_resumed first when resumed, ending
-    in RUN_FINISHED or RUN_ERROR, or raising a brief database error; keeps the saved
-    shared state, as the run's state events update it, and the last sent one in
-    shared; with news, a wake runs on the notification news finds, or finishes at once"""
+    """The turn's AG-UI events after RUN_STARTED with its shared state, ending in
+    RUN_FINISHED or RUN_ERROR; with news, a wake runs on the news it finds"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
