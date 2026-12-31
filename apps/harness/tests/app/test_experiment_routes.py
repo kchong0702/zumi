@@ -135,7 +135,7 @@ async def _ran_by_the_agent(
         (checkout.path / "k8s").mkdir()
         (checkout.path / "k8s/pods.md").write_text(PODS)
         write_code(checkout.path, "modulo-hits", files)
-        await save_checkout(checkout, settings.wiki, granted, _never, (), "seed")
+        await save_checkout(checkout, settings.wiki, granted, (), "seed")
     experiment = await create_experiment(
         sessions,
         user_id=UUID(USER),
@@ -160,10 +160,6 @@ async def _ran_by_the_agent(
             experiment,
             Author.agent,
         )
-
-
-async def _never(conflict: object) -> str:
-    raise AssertionError("nothing conflicts")
 
 
 def _sse(text: str) -> list[tuple[str, dict]]:
