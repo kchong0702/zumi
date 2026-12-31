@@ -4,7 +4,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from src.agents.sothoth.middlewares.spend_limit_middleware import daily_limit_answer
 from src.agents.sothoth.tools.mark_answer import mark_answers
 from src.app.agui.usage import RunUsage
 from src.app.preferences import get_preferences
@@ -26,6 +25,7 @@ from src.features.quizzes.quizzes import (
     list_shown_quizzes,
     record_marks,
 )
+from src.features.runs.usage import daily_limit_answer
 from src.features.threads.enums import ThreadKind
 
 router = APIRouter(prefix="/learner")

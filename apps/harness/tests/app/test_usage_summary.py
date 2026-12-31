@@ -7,9 +7,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.agents.sothoth.middlewares.spend_limit_middleware import spent_today
 from src.app.app import create_app
 from src.app.container import Container
+from src.features.runs.usage import spent_today
 from tests.conftest import DATABASE_URL, USER, Realm
 
 pytestmark = [
@@ -138,7 +138,6 @@ def test_a_user_who_used_nothing_gets_30_empty_days_and_the_default_limits(
         "models": [],
         "tools": [],
         "topRuns": [],
-        "defaultRunLimit": 1.0,
         "defaultDailyLimit": 5.0,
         "currency": "USD",
     }
