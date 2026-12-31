@@ -61,7 +61,6 @@ def create_app(container: Container | None = None) -> FastAPI:
                 app.state.runner = runner
                 app.state.registry = container.clients.zumi_api()
                 app.state.checkpointer = container.checkpointer()
-                app.state.memory = container.clients.memory()
                 async with runtime.worker(
                     container.graph_handlers(),
                     on_end=runner.handle_end,
