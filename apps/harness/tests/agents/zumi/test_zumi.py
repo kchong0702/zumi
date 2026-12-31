@@ -1577,11 +1577,6 @@ def _run_subject(client: TestClient, realm: Realm, subject: str, text: str) -> s
     return run_id
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="langchain.mcp has no hook on a tool's own answer, so the tool's span "
-    "keeps what the account answered",
-)
 def test_what_a_connected_account_answers_is_left_out_of_the_runs_traces(
     database: Engine,
     realm: Realm,
@@ -1599,9 +1594,11 @@ def test_what_a_connected_account_answers_is_left_out_of_the_runs_traces(
     )
 
     with _app(zumi, zumi, browser) as client:
-        _run(client, realm, "What's on today?", runs[0])
+        asked = _run(client, realm, "What's on today?", runs[0])
         _run(client, realm, "Thanks", runs[1])
 
+    [result] = [e["content"] for e in asked if e["type"] == "TOOL_CALL_RESULT"]
+    assert result.startswith("<list_events untrusted private>")
     mlflow.flush_trace_async_logging()
     traces = [
         trace.to_json()
