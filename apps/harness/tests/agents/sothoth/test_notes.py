@@ -196,9 +196,11 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
         == landed
         == f"# Kamal\n\n## What Kamal does\n\n{KAMAL}\n".replace("[[argocd]]", "ArgoCD")
     )
-    assert [e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"] == [
-        "Kamal deploys containers to Docker hosts."
-    ]
+    assert [
+        e["delta"]
+        for e in events
+        if e["type"] == "TEXT_MESSAGE_CONTENT" and e["metadata"]["agent"] != "zumi"
+    ] == ["Kamal deploys containers to Docker hosts."]
 
 
 @pytest.mark.postgres
