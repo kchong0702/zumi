@@ -21,12 +21,14 @@ from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_zumi import (
     HandingOverChatModel,
     McpServer,
+    _ActingChatModel,
     _app,
     _call,
     _humans,
     _run,
     _system,
 )
+from tests.clients.test_zumi_api import ZumiApiStandIn
 from tests.conftest import DAILY_LIMIT, DATABASE_URL, USER, Realm, ScriptedChatModel
 from tests.features.conftest import _events, _rows, _runs, _text, _thread
 
@@ -55,8 +57,16 @@ api = test_zumi.api
 mcp = test_zumi.mcp
 
 
-def _in_process(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Has deepagents call the task endpoints of the client's app in process"""
+def _in_process(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> list[httpx.Response]:
+    """Has deepagents call the task endpoints of the client's app in process; each
+    answer, as it comes"""
+    answered: list[httpx.Response] = []
+
+    async def keep(response: httpx.Response) -> None:
+        answered.append(response)
+
     monkeypatch.setattr(
         "deepagents.middleware.async_subagents.get_client",
         lambda url, headers: LangGraphClient(
@@ -64,9 +74,11 @@ def _in_process(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
                 transport=httpx.ASGITransport(client.app),
                 base_url=url,
                 headers=headers,
+                event_hooks={"response": [keep]},
             )
         ),
     )
+    return answered
 
 
 def _core_runs(client: TestClient) -> list[RunRead]:
@@ -247,3 +259,40 @@ def test_a_wake_without_news_of_its_task_ends_without_zumis_model(
         {"client_id": "harness-wake", "status": "success"},
     ]
     assert news is None
+
+
+def test_a_zumi_run_outliving_its_first_run_token_still_calls_its_tasks(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    mcp: McpServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    api.expires_in = 2
+    monkeypatch.setenv("ZUMI_HARNESS_MCP__RENEW_BEFORE_S", "1")
+    monkeypatch.setenv("ZUMI_HARNESS_AUTH__LEEWAY_S", "0")
+    zumi = _ActingChatModel(
+        replies=[
+            _call(
+                "start_async_task", description=QUESTION, subagent_type="research-agent"
+            ),
+            _call("list_async_tasks"),
+            AIMessage("Your research has started."),
+        ],
+        act=lambda: time.sleep(2.5) if len(zumi.requests) == 1 else None,
+    )
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+
+    with _app(zumi, research, browser) as client:
+        answered = _in_process(client, monkeypatch)
+        events = _run(client, realm, QUESTION)
+        _settled(client, 3)
+
+    signed = [
+        response for response in answered if "authorization" in response.request.headers
+    ]
+    assert _text(events) == "Your research has started."
+    assert [response.status_code for response in signed if response.is_error] == []
+    assert len({response.request.headers["authorization"] for response in signed}) > 1
+    assert zumi.requests[2][-1].text.startswith("1 tracked task(s):")
