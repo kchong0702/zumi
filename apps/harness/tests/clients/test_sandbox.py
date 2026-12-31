@@ -28,7 +28,6 @@ from src.app.app import create_app
 from src.app.container import Container
 from src.clients.errors import SandboxClosed
 from src.clients.sandbox import PRIVATE_RANGES, open_sandbox
-from src.clients.zumi_api import RunTokenAuth
 from src.core.config import (
     AgentSettings,
     BrowserSandbox,
@@ -331,9 +330,7 @@ def _sandboxed_greeter(container: Container, model: ScriptedChatModel) -> Execut
     """The greeter with a tool that runs a command in the run's sandbox"""
 
     @asynccontextmanager
-    async def open_graph(
-        run_id: UUID, _: RunTokenAuth | None, __: UUID
-    ) -> AsyncIterator[CompiledStateGraph]:
+    async def open_graph(run_id: UUID, *_: object) -> AsyncIterator[CompiledStateGraph]:
         async with open_sandbox(
             SandboxSettings(), "zumi-code", E2B_KEY, run_id
         ) as sandbox:
