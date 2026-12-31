@@ -31,7 +31,6 @@ from langgraph.errors import GraphRecursionError, is_invalid_resume
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.agents.sothoth.errors import PlansRefused
 from src.core.config import SpendSettings
 from src.features.runs.enums import RunErrorCode
 from src.features.runs.repository import create_usage
@@ -358,8 +357,6 @@ class RunUsage(AsyncCallbackHandler):
         error = self.error
         if isinstance(error, GraphRecursionError):
             return RunErrorCode.recursion_limit
-        if isinstance(error, PlansRefused):
-            return RunErrorCode.plan_refused
         if error is not None and is_invalid_resume(error):
             return RunErrorCode.invalid_resume
         if error is not None and any(

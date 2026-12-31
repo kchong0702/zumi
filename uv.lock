@@ -1293,7 +1293,7 @@ requires-dist = [
     { name = "anthropic", specifier = ">=2.12.0" },
     { name = "anyio", specifier = ">=4.16.0" },
     { name = "babel", specifier = ">=2.19.0" },
-    { name = "deepagents", specifier = "==0.7.45" },
+    { name = "deepagents", specifier = ">=0.7.45" },
     { name = "dependency-injector", specifier = ">=4.49.1" },
     { name = "fastapi", specifier = ">=0.142.2" },
     { name = "fsrs", specifier = ">=6" },
