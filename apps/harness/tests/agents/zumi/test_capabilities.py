@@ -431,6 +431,7 @@ def test_a_run_under_the_daily_limit_may_pass_it(
                 "threadId": _thread(client, realm),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": "And tomorrow?"}],
+                "forwardedProps": {"dailyLimit": 5.0},
             },
         )
 

@@ -31,14 +31,17 @@ async def spent_today(
 
 
 async def daily_limit_answer(
-    sessions: async_sessionmaker[AsyncSession], user_id: UUID, settings: SpendSettings
+    sessions: async_sessionmaker[AsyncSession],
+    user_id: UUID,
+    daily_limit: float,
+    currency: str,
 ) -> str | None:
     """Why nothing more may start once user_id's runs spent daily_limit since midnight
     UTC, none before"""
-    if await spent_today(sessions, user_id, settings.currency) < settings.daily_limit:
+    if await spent_today(sessions, user_id, currency) < daily_limit:
         return None
 
-    limit = format_currency(settings.daily_limit, settings.currency, locale="en_US")
+    limit = format_currency(daily_limit, currency, locale="en_US")
     return (
         f"{SPEND_REACHED} of {limit}. You can raise it in Usage, or carry on after it "
         "resets."

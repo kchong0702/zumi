@@ -360,14 +360,16 @@ async def test_a_rerun_at_the_daily_limit_is_refused_before_a_sandbox_starts(
     database: Engine,
 ):
     await _ran_by_the_agent(sessions, run_id, api)
-    _spent(database, "5")
+    _spent(database, "2")
     client = TestClient(_app())
 
-    refused = client.post("/experiments/modulo-hits/runs", headers=realm.headers())
+    refused = client.post(
+        "/experiments/modulo-hits/runs?dailyLimit=2", headers=realm.headers()
+    )
 
     assert refused.status_code == 402
     assert refused.json()["detail"] == (
-        "You've reached your daily limit of $5.00. You can raise it in Usage, or carry "
+        "You've reached your daily limit of $2.00. You can raise it in Usage, or carry "
         "on after it resets."
     )
     assert len(local_e2b.sandboxes) == 1

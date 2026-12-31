@@ -255,10 +255,14 @@ class ExperimentService:
             raise ServiceUnavailable("The harness has no sandbox")
         return self._e2b_api_key
 
-    async def daily_limit_refusal(self, user_id: UUID) -> str | None:
-        """Why the user may not run an experiment once they reached the daily limit,
-        none before that"""
-        return await daily_limit_answer(self._sessions, user_id, self._spend)
+    async def daily_limit_refusal(
+        self, user_id: UUID, daily_limit: float
+    ) -> str | None:
+        """Why the user may not run an experiment once they reached daily_limit, none
+        before that"""
+        return await daily_limit_answer(
+            self._sessions, user_id, daily_limit, self._spend.currency
+        )
 
     def slot(self, user_id: UUID) -> AbstractContextManager[None]:
         """Holds a slot for the user's run; raises ExperimentUnrunnable when the process
