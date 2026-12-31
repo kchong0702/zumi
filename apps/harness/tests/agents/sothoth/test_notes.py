@@ -2,32 +2,22 @@ import asyncio
 import threading
 from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast, override
-from uuid import UUID, uuid4
+from typing import Any, override
+from uuid import uuid4
 
 import jsonpatch
 import pytest
-from agent_runtime import AgentRuntime, RunEndRead, RunStatusRead
-from deepagents.backends import FilesystemBackend
-from fastapi import FastAPI, Request, Response
+from fastapi import Request, Response
 from fastapi.responses import JSONResponse
-from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.outputs import ChatGenerationChunk
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.runtime import Runtime
 from sqlalchemy import Engine
 
-from src.agents import build_agent, load_agents
-from src.agents.sothoth.middlewares import notes_middleware
-from src.agents.sothoth.middlewares.notes_middleware import NotesMiddleware
-from src.agents.sothoth.middlewares.wiki_middleware import WikiMiddleware
+from src.agents.sothoth.nodes import _noted
 from src.clients.zumi_api import WikiAccess
 from src.core.config import BrowserServer, get_settings
-from src.core.wiki import WIKI_PERMISSIONS
 from tests.agents.sothoth.test_wiki import (
     ARTICLE_ID,
     _call,
@@ -64,17 +54,6 @@ NOTED = [
     ),
     _call("write_section", "call-1", path="deploy/kamal.md", heading="What Kamal does"),
 ]
-
-
-async def _state_delta(runtime: AgentRuntime, run_id: UUID) -> None:
-    """Waits for the run's first STATE_DELTA"""
-    async with aclosing(runtime.runs.join_stream(run_id)) as frames:
-        async for frame in frames:
-            if (
-                not isinstance(frame, RunEndRead | RunStatusRead)
-                and frame.type == "STATE_DELTA"
-            ):
-                return
 
 
 def _writer(section: str) -> ScriptedChatModel:
@@ -119,7 +98,7 @@ def api(
 @pytest.mark.parametrize(
     "thread", [("note", "deploy"), ("general",)], ids=["note", "general"]
 )
-def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_delta(
+def test_a_note_with_a_broken_link_is_sent_back_and_arrives_fixed_in_the_state(
     database: Engine,
     api: WikiApiStandIn,
     browser: BrowserServer,
@@ -159,28 +138,13 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
     events = [event for _, event in _events(response)]
 
     state = [e for e in events if e["type"] in ("STATE_SNAPSHOT", "STATE_DELTA")]
-    assert state[0] == {**state[0], "type": "STATE_SNAPSHOT", "snapshot": {"notes": {}}}
-    assert [e["delta"] for e in state[1:]] == [
-        [
-            {
-                "op": "add",
-                "path": "/notes/deploy~1kamal.md",
-                "value": [
-                    "# Kamal",
-                    "\n\n## What Kamal does",
-                    f"\n\nKamal deploys containers to plain Docker hosts [{ARTICLE_ID}:2].",
-                    f" It is to Docker hosts what [[argocd]] is to Kubernetes [{ARTICLE_ID}:2].",
-                    "\n",
-                ],
-            }
-        ],
-        [
-            {
-                "op": "replace",
-                "path": "/notes/deploy~1kamal.md/3",
-                "value": f" It is to Docker hosts what ArgoCD is to Kubernetes [{ARTICLE_ID}:2].",
-            }
-        ],
+    assert [e["type"] for e in state] == ["STATE_SNAPSHOT"]
+    assert state[0]["snapshot"]["notes"]["deploy/kamal.md"] == [
+        "# Kamal",
+        "\n\n## What Kamal does",
+        f"\n\nKamal deploys containers to plain Docker hosts [{ARTICLE_ID}:2].",
+        f" It is to Docker hosts what ArgoCD is to Kubernetes [{ARTICLE_ID}:2].",
+        "\n",
     ]
     sent_back = research.requests[4][-1]
     assert isinstance(sent_back, HumanMessage)
@@ -188,9 +152,7 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
         sent_back.text
     )
     landed = (_landed(wiki_repo, tmp_path) / "deploy/kamal.md").read_text()
-    shown = jsonpatch.apply_patch(
-        state[0]["snapshot"], [op for e in state[1:] for op in e["delta"]]
-    )
+    shown = state[0]["snapshot"]
     assert (
         "".join(shown["notes"]["deploy/kamal.md"])
         == landed
@@ -299,7 +261,7 @@ def test_a_normal_turn_after_a_research_turn_sends_no_notes(
                 ]
             )
 
-    assert types == [["STATE_SNAPSHOT", "STATE_DELTA"], []]
+    assert types == [["STATE_SNAPSHOT"], []]
 
 
 class _StuckChatModel(ScriptedChatModel):
@@ -337,7 +299,7 @@ def _shown(events: list[Event]) -> dict[str, object]:
     "thread", [("note", "deploy"), ("general",)], ids=["note", "general"]
 )
 @pytest.mark.parametrize("cancelled", [False, True], ids=["save fails", "cancelled"])
-def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
+def test_a_research_turn_that_keeps_no_notes_never_shows_them(
     database: Engine,
     api: WikiApiStandIn,
     browser: BrowserServer,
@@ -376,8 +338,6 @@ def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
         )
         if cancelled:
             assert stuck.wait(10)
-            runtime = cast(FastAPI, client.app).state.runner.runtime
-            client.portal.call(_state_delta, runtime, UUID(run_id))
             client.post(f"/runs/{run_id}/cancel", headers=api.realm.headers())
         events = [event for _, event in _events(streamed.result(30))]
         replayed = [
@@ -389,123 +349,12 @@ def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
 
     assert events[-1]["type"] == "RUN_FINISHED"
     assert events[-1].get("outcome") == ({"type": "cancelled"} if cancelled else None)
-    states = [i for i, event in enumerate(events) if event["type"].startswith("STATE")]
-    assert list(_shown(events[: states[-1]])["notes"]) == ["deploy/kamal.md"]
-    assert events[states[-1]]["type"] == (
-        "STATE_SNAPSHOT" if cancelled else "STATE_DELTA"
+    assert all(
+        not _shown(events[: i + 1]).get("notes")
+        for i, event in enumerate(events)
+        if event["type"].startswith("STATE")
     )
-    assert not _shown(events).get("notes")
     assert replayed == events
-
-
-async def test_the_notes_hold_each_page_a_research_call_wrote_sentence_by_sentence(
-    tmp_path: Path,
-):
-    settings = get_settings()
-    (tmp_path / "k8s").mkdir()
-    (tmp_path / "k8s/old.md").write_text("# Old\n\nKept as it is.\n")
-    model = ScriptedChatModel(
-        replies=[
-            AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "write_file",
-                        "args": {
-                            "file_path": "/wiki/k8s/a.md",
-                            "content": "Pods run containers. Nodes run pods.\n",
-                        },
-                        "id": "call-1",
-                    },
-                    {
-                        "name": "write_file",
-                        "args": {"file_path": "/wiki/k8s/b.md", "content": "B."},
-                        "id": "call-2",
-                    },
-                    {
-                        "name": "edit_file",
-                        "args": {
-                            "file_path": "/wiki/k8s/old.md",
-                            "old_string": "Missing.",
-                            "new_string": "New.",
-                        },
-                        "id": "call-3",
-                    },
-                    {
-                        "name": "write_file",
-                        "args": {"file_path": "/wiki/k8s/c.canvas", "content": "{}"},
-                        "id": "call-4",
-                    },
-                ],
-            ),
-            AIMessage("Written."),
-            AIMessage("Nothing to write."),
-        ]
-    )
-    graph = build_agent(
-        load_agents(settings.agents, settings.models)["sothoth"],
-        model=model,
-        recursion_limit=load_agents(settings.agents, settings.models)[
-            "sothoth"
-        ].profile.recursion_limit,
-        middleware=[NotesMiddleware(tmp_path, max_chars=1000)],
-        routes={"/wiki/": FilesystemBackend(root_dir=tmp_path, virtual_mode=True)},
-        permissions=WIKI_PERMISSIONS,
-    ).copy(update={"checkpointer": InMemorySaver()})
-    thread = {"configurable": {"thread_id": "t"}}
-
-    first = await graph.ainvoke({"messages": [HumanMessage("Note A and B.")]}, thread)
-    second = await graph.ainvoke({"messages": [HumanMessage("Anything new?")]}, thread)
-
-    assert first["notes"] == {
-        "k8s/a.md": ["Pods run containers.", " Nodes run pods.", "\n"],
-        "k8s/b.md": ["B."],
-    }
-    assert second["notes"] == {}
-
-
-class _StopAfterSave(AgentMiddleware):
-    @override
-    async def aafter_agent(self, state: AgentState, runtime: Runtime) -> None:
-        raise RuntimeError("The run stopped after its save")
-
-
-async def test_the_step_that_saves_the_wiki_keeps_the_notes_as_it_saved_them(
-    tmp_path: Path,
-):
-    settings = get_settings()
-    model = ScriptedChatModel(
-        replies=[
-            _call("write_file", "call-1", file_path="/wiki/k8s/a.md", content="Draft."),
-            AIMessage("Written."),
-        ]
-    )
-
-    async def save() -> None:
-        (tmp_path / "k8s/a.md").write_text("Merged.")
-
-    notes = NotesMiddleware(tmp_path, max_chars=1000)
-    graph = build_agent(
-        load_agents(settings.agents, settings.models)["sothoth"],
-        model=model,
-        recursion_limit=load_agents(settings.agents, settings.models)[
-            "sothoth"
-        ].profile.recursion_limit,
-        middleware=[
-            _StopAfterSave(),
-            notes,
-            WikiMiddleware(save, 1, notes.saved, notes.unsaved),
-        ],
-        routes={"/wiki/": FilesystemBackend(root_dir=tmp_path, virtual_mode=True)},
-        permissions=WIKI_PERMISSIONS,
-    ).copy(update={"checkpointer": InMemorySaver()})
-    thread = {"configurable": {"thread_id": "t"}}
-
-    with pytest.raises(RuntimeError, match="after its save"):
-        await graph.ainvoke({"messages": [HumanMessage("Note A.")]}, thread)
-
-    state = await graph.aget_state(thread)
-    assert state.values["saved_notes"] == {"k8s/a.md": ["Merged."]}
 
 
 @pytest.mark.parametrize(
@@ -518,19 +367,17 @@ async def test_the_step_that_saves_the_wiki_keeps_the_notes_as_it_saved_them(
         ("# Café\r\n\r\nOne.\rTwo.\r\n".encode(), "# Café\r\n\r\nOne.\rTwo.\r\n"),
     ],
 )
-async def test_a_page_shows_as_its_text_with_its_line_ends_and_any_bad_byte_as_ufffd(
+def test_a_page_shows_as_its_text_with_its_line_ends_and_any_bad_byte_as_ufffd(
     tmp_path: Path, page: bytes, shown: str
 ):
     (tmp_path / "p.md").write_bytes(page)
 
-    update = await NotesMiddleware(tmp_path, max_chars=1000).saved(
-        {"messages": [], "notes": {"p.md": []}}
-    )
+    notes = _noted(tmp_path, ["p.md"], 1000)
 
-    assert "".join(update["notes"]["p.md"]) == shown
+    assert "".join(notes["p.md"] or []) == shown
 
 
-async def test_a_page_past_what_the_notes_hold_shows_as_none(tmp_path: Path):
+def test_a_page_past_what_the_notes_hold_shows_as_none(tmp_path: Path):
     for page, text in {
         "a.md": "A one.",
         "b.md": "B is far too long.",
@@ -538,43 +385,6 @@ async def test_a_page_past_what_the_notes_hold_shows_as_none(tmp_path: Path):
     }.items():
         (tmp_path / page).write_text(text)
 
-    update = await NotesMiddleware(tmp_path, max_chars=10).saved(
-        {"messages": [], "notes": {"a.md": [], "b.md": [], "c.md": []}}
-    )
+    notes = _noted(tmp_path, ["a.md", "b.md", "c.md"], 10)
 
-    assert update["notes"] == {"a.md": ["A one."], "b.md": None, "c.md": ["C."]}
-
-
-async def test_the_notes_split_only_a_changed_page_and_off_the_event_loop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    (tmp_path / "a.md").write_text("A one. A two.")
-    (tmp_path / "b.md").write_text("B one. B two.")
-    split: list[str] = []
-    splitting = threading.Event()
-    ticked = threading.Event()
-    claims = notes_middleware.claims
-
-    def claims_once_the_loop_ticks(text: str):
-        split.append(text)
-        splitting.set()
-        assert ticked.wait(5), "the event loop stood still"
-        return claims(text)
-
-    async def ticker() -> None:
-        while not splitting.is_set():
-            await asyncio.sleep(0.01)
-        ticked.set()
-
-    monkeypatch.setattr(notes_middleware, "claims", claims_once_the_loop_ticks)
-    ticking = asyncio.create_task(ticker())
-    update = await NotesMiddleware(tmp_path, max_chars=1000).saved(
-        {"messages": [], "notes": {"a.md": ["A one.", " A two."], "b.md": ["B one."]}}
-    )
-    await ticking
-
-    assert update["notes"] == {
-        "a.md": ["A one.", " A two."],
-        "b.md": ["B one.", " B two."],
-    }
-    assert split == ["B one. B two."]
+    assert notes == {"a.md": ["A one."], "b.md": None, "c.md": ["C."]}

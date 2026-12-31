@@ -17,6 +17,7 @@ from langgraph.types import Command, Overwrite
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from z0_guardrail import untrusted
 
+from src.agents.sothoth.checks.repairs import repairing
 from src.agents.sothoth.middlewares.deep_research import DeepResearchState
 from src.agents.sothoth.tools.write_note_section import write_note_section
 from src.core.config import WikiSettings
@@ -560,8 +561,9 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
     async def abefore_agent(
         self, state: NotePlanState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Starts a research call with no plans"""
-        return {"note_plans": Overwrite({})}
+        """Starts a research call with no plans, unless it was sent back to fix its
+        work"""
+        return None if repairing(state) else {"note_plans": Overwrite({})}
 
     @override
     async def awrap_tool_call(

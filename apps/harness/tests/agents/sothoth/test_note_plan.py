@@ -9,19 +9,16 @@ from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatResult
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
-from src.agents.sothoth.checks.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.middlewares.deep_research import DeepResearchMiddleware
 from src.agents.sothoth.middlewares.note_plan_middleware import NotePlanMiddleware
-from src.agents.sothoth.middlewares.notes_middleware import NotesMiddleware
 from src.agents.sothoth.middlewares.sources_middleware import (
-    SourcesMiddleware,
     UnreadSearchResultsMiddleware,
+    without_source_list,
 )
 from src.agents.sothoth.middlewares.tag_evidence_middleware import TagEvidenceMiddleware
 from src.agents.sothoth.subagents import researcher_subagent
@@ -34,15 +31,15 @@ from src.core.config import (
     get_settings,
 )
 from src.core.wiki import WIKI_PERMISSIONS
-from tests.agents.sothoth.test_completion_gate import (
+from tests.agents.sothoth.test_citation_checks import (
     FETCH_PODS,
     NODES,
     PODS,
-    Crossref,
     Support,
+    _outcomes,
 )
 from tests.agents.sothoth.test_deep_research import _kept
-from tests.agents.sothoth.test_sources import _call, _reader
+from tests.agents.sothoth.test_sources import _call, _reader, _wrapped
 from tests.agents.sothoth.test_unverified_notice import _no_results
 from tests.agents.sothoth.test_write_page_note import _DownModel
 from tests.conftest import DATABASE_URL, KeptUsage, ScriptedChatModel
@@ -103,49 +100,49 @@ def _graph(
     reader = _reader(sessions, run_id, wiki)
     tools = [fetch_source_tool(reader, 2000, 100)]
 
-    return build_agent(
-        load_agents(settings.agents, settings.models)["sothoth"],
-        model=model,
-        recursion_limit=load_agents(settings.agents, settings.models)[
-            "sothoth"
-        ].profile.recursion_limit,
-        tools=tools,
-        middleware=[
-            TagEvidenceMiddleware(reader, 3),
-            HumanInTheLoopMiddleware(
-                {"write_research_plan": {"allowed_decisions": ["approve"]}},
-                interrupt_mode="per_call",
-            ),
-            NotePlanMiddleware(
-                reader,
-                wiki,
-                writer,
-                WikiSettings(max_section_chars=100, writer_note_chars=100),
-                3,
-            ),
-            NotesMiddleware(wiki, 100_000),
-            SourcesMiddleware(reader),
-            CompletionGateMiddleware(
-                reader,
-                Support(),
-                Crossref(),
-                _no_results,
-                CompletionGateSettings(max_repairs=1),
-            ),
-            DeepResearchMiddleware(DeepResearchSettings(), _kept),
-        ],
-        subagents=[
-            researcher_subagent(
-                researcher or ScriptedChatModel(replies=[]),
-                tools,
-                [UnreadSearchResultsMiddleware(reader)],
-                ResearchLimitSettings(),
-                3,
-            )
-        ],
-        routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
-        permissions=WIKI_PERMISSIONS,
-    ).copy(update={"checkpointer": InMemorySaver()})
+    return _wrapped(
+        build_agent(
+            load_agents(settings.agents, settings.models)["sothoth"],
+            model=model,
+            recursion_limit=load_agents(settings.agents, settings.models)[
+                "sothoth"
+            ].profile.recursion_limit,
+            tools=tools,
+            middleware=[
+                TagEvidenceMiddleware(reader, 3),
+                HumanInTheLoopMiddleware(
+                    {"write_research_plan": {"allowed_decisions": ["approve"]}},
+                    interrupt_mode="per_call",
+                ),
+                NotePlanMiddleware(
+                    reader,
+                    wiki,
+                    writer,
+                    WikiSettings(max_section_chars=100, writer_note_chars=100),
+                    3,
+                ),
+                DeepResearchMiddleware(DeepResearchSettings(), _kept),
+            ],
+            subagents=[
+                researcher_subagent(
+                    researcher or ScriptedChatModel(replies=[]),
+                    tools,
+                    [UnreadSearchResultsMiddleware(reader)],
+                    ResearchLimitSettings(),
+                    3,
+                )
+            ],
+            routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+            permissions=WIKI_PERMISSIONS,
+        ),
+        sessions,
+        run_id,
+        wiki,
+        reader,
+        gate=CompletionGateSettings(max_repairs=1),
+        support=Support(),
+        results=_no_results,
+    )
 
 
 def _results(state: dict[str, Any]) -> dict[str, ToolMessage]:
@@ -396,8 +393,7 @@ async def test_sections_are_written_in_order_each_from_only_its_lines(
     page = f"# Pods\n\n## {RUNS}\n\n{RUNS_TEXT}\n\n## {FIRST}\n\n{FIRST_TEXT}\n"
     assert (tmp_path / "k8s/pods.md").read_text() == page
     assert state["note_plans"]["k8s/pods.md"]["written"] == [RUNS, FIRST]
-    assert "".join(state["notes"]["k8s/pods.md"]) == page
-    assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
+    assert _outcomes(state) == ["passed"]
 
 
 async def test_a_plan_replaces_the_sections_a_page_has_and_adds_the_others_after_it(
@@ -747,8 +743,8 @@ async def test_deep_research_writes_its_report_into_its_note_from_a_plan(
     assert (tmp_path / "k8s/pods.md").read_text() == (
         f"# Pods\n\n## {RUNS}\n\n{RUNS_TEXT}\n"
     )
-    assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
-    assert state["messages"][-1].text == RUNS_TEXT
+    assert _outcomes(state) == ["passed"]
+    assert without_source_list(state["messages"][-1].text) == RUNS_TEXT
 
 
 async def test_the_writers_tokens_count_toward_the_research_calls_spend(
