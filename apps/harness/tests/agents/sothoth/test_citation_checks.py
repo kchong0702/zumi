@@ -30,6 +30,7 @@ from src.agents.sothoth.middlewares.source_refresh_middleware import (
     SourceRefreshMiddleware,
 )
 from src.agents.sothoth.middlewares.sources_middleware import without_source_list
+from src.agents.sothoth.state import SothothAgentState
 from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
     CompletionGateSettings,
@@ -99,6 +100,7 @@ def _graph(
     save: Callable[[], Awaitable[None]] | None = None,
     tools: Sequence[BaseTool] = (),
     results: Results | None = None,
+    summarizer: ScriptedChatModel | None = None,
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(sessions, run_id, wiki)
@@ -111,9 +113,11 @@ def _graph(
             recursion_limit=load_agents(settings.agents, settings.models)[
                 "sothoth"
             ].profile.recursion_limit,
+            summarization_model=summarizer,
             tools=[fetch_source_tool(reader, 2000, 100), *tools],
             routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
             permissions=WIKI_PERMISSIONS,
+            state_schema=SothothAgentState,
         ),
         reader,
         CitationChecker(
@@ -841,3 +845,33 @@ async def test_a_claim_the_run_added_to_a_page_that_still_fails_is_marked_there(
     assert without_source_list(state["messages"][-1].text) == (
         f"Couldn't verify: ` {wrong} `\n\n{CONTAINERS}"
     )
+
+
+async def test_a_long_thread_summarizes_once_and_keeps_the_summary_after_a_repair(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage("Hello."),
+            AIMessage(f"A pod runs one or more containers [{PODS}:40]."),
+            AIMessage("Pods run containers."),
+        ]
+    )
+    summarizer = ScriptedChatModel(
+        replies=[AIMessage("A summary.")], profile={"max_input_tokens": 6000}
+    )
+    graph = _graph(sessions, run_id, tmp_path, model, None, summarizer=summarizer)
+
+    await _ask(graph, "Greet Lovelace " + "word " * 4000)
+    state = await _ask(graph, "What is a pod?")
+
+    assert len(summarizer.requests) == 1
+    assert state["repairs"] == 1
+    [history] = state["files"]
+    assert state["_summarization_event"]["file_path"] == (
+        f"/conversation_history{history}"
+    )
+    assert "Greet Lovelace" in str(state["files"][history]["content"])
+    for request in model.requests[1:]:
+        assert "A summary." in request[1].text
+        assert "Greet Lovelace" not in "".join(message.text for message in request)
