@@ -202,9 +202,9 @@ async def edit_queued_message(
     run: Annotated[RunRead, Depends(callers_run)],
     service: Annotated[RunService, Depends(get_run_service)],
 ) -> None:
-    """Replaces the message of one of the caller's queued runs; 409 once it left the
-    queue"""
-    await service.edit_queued(run, message)
+    """Replaces the message of one of the caller's queued runs with message, checked;
+    409 once it left the queue"""
+    await service.edit_queued(run, _checked(message))
 
 
 @router.delete(
