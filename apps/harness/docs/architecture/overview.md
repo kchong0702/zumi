@@ -157,9 +157,11 @@ A run another process starts from the queue or takes over skips the exchange and
 
 ## Memory
 
-Zumi remembers what the user tells it about themselves across every chat: who they are, what they know, what they are learning and how they like to be answered. [Hindsight](https://github.com/vectorize-io/hindsight) (MIT) keeps it, in a bank of the user's own named by their user id, the token's `sub`. It runs as a service in the root `docker-compose.yaml` and stores its tables in the shared Postgres, in its own `hindsight` schema, with pgvector for its embeddings.
+Zumi remembers what the user tells it about themselves across every chat: who they are, what they know, what they are learning and how they like to be answered. [Hindsight](https://github.com/vectorize-io/hindsight) keeps it, behind the Zumi API, whose MCP server serves Hindsight's tools for the caller's own bank as `hindsight_recall`, `hindsight_reflect` and `hindsight_retain`. The harness never calls Hindsight itself and holds no Hindsight settings. The Zumi API owns the bank, its retain mission, what Hindsight's model costs and the user's edits to their memories.
 
-Two LangChain middlewares in `src/agents/middlewares/` do the work, so the agents never call Hindsight themselves:
+- **Zumi** gets all three tools with the MCP server's others. `system.md` tells it to recall when the answer depends on who the user is or what they know, work on or like, never for questions about the world, to reflect when the user asks what it knows about them, to go by what the user says now over a memory, and to retain only what the user asks it to remember or a fact from their accounts that they confirmed, never the message they just sent. `ApprovalMiddleware` leaves the three out (`MEMORY_TOOLS` in `src/agents/zumi/agent.py`), so they never ask the user. What they return goes through `UntrustedResultsMiddleware` like the MCP server's other tools.
+- **The research agent** gets `hindsight_recall` and `hindsight_reflect` beside `web_search`, never `hindsight_retain`. Its `system.md` tells it to use what they return only to fit the answer to the user, never as a source for a claim.
+- **Each message the user sends** is kept after its run ends. `Runner.handle_end` calls `hindsight_retain` with the run's own token, the user message's text as `content` and its id as `document_id`, before it ends the run at the Zumi API. It does so for a registered run that started, has a user message and whose `forwardedProps.source` isn't `schedule`. It keeps only the text the user wrote, never a tool result, an answer or a summary, and a decision that resumes a run sends no message. A call that fails, or that Hindsight refuses, is logged, and the run ends all the same.
 
 | Name                     | Hook                                   | Does                                                                                                                           |
 | ------------------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -191,6 +193,7 @@ The user will see, edit and invalidate their memories through the Zumi API (#61)
 ```mermaid
 sequenceDiagram
   participant C as Client
+  participant R as Runner
   participant Z as Zumi's graph
   participant H as Hindsight
   participant M as Zumi's model

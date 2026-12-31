@@ -9,7 +9,6 @@ from src.core.config import Settings
 class ClientsContainer(containers.DeclarativeContainer):
     settings = providers.Dependency(instance_of=Settings)
     """The app's settings"""
-
     memory = providers.Singleton(
         hindsight_memory,
         settings.provided.memory,
