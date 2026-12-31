@@ -9,7 +9,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
-from src.agents.untrusted import UntrustedResultsMiddleware
+from src.agents.untrusted import untrusted_tools
 from src.clients.mcp import load_tools
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import McpSettings, get_settings
@@ -97,8 +97,7 @@ async def test_a_search_costs_each_provider_it_tried(
             ScriptedChatModel(
                 replies=[_call("web_search", "call-1", query="pods"), AIMessage("Ok.")]
             ),
-            tools,
-            middleware=[UntrustedResultsMiddleware(["web_search"])],
+            untrusted_tools(tools, ["web_search"]),
         ).ainvoke({"messages": [HumanMessage("Find pods.")]}, {"callbacks": [usage]})
 
     [result] = [m for m in state["messages"] if isinstance(m, ToolMessage)]
