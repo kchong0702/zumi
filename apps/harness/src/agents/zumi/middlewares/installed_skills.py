@@ -81,9 +81,8 @@ def installed_skills(
     digests: Mapping[str, str],
     read: Callable[[Mapping[str, str]], Awaitable[Mapping[str, str]]],
 ) -> list[AgentMiddleware]:
-    """The middleware that tells the agent of the skills whose files are in digests,
-    by path, and lets it read those files, downloaded with read, and nothing else;
-    none without files"""
+    """The middleware that lets the agent read the skills' files in digests, by path,
+    downloaded with read, and nothing else; none without files"""
     if not digests:
         return []
     backend = HubSkillsBackend(digests, read)
