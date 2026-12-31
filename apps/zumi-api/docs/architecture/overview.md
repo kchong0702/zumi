@@ -249,7 +249,7 @@ Errors are those of [chat history](#chat-history), with 502 `approvals_not_loade
 - **Models.** `[{"agent","model","tokens","cost"}]`, most expensive first. `tokens` is input and output together, and `model` is null when the harness doesn't know it.
 - **Tools.** `[{"tool","provider","calls","failures","cost"}]`, most expensive first. `provider` is null for a tool that reports none, and `cost` is null for one without a price.
 - **Top runs.** `[{"runId","threadId","kind","question","finishedAt","tokens","cost"}]`, the 5 most expensive runs that still exist. `question` is the user's text, null for a run without one.
-- **Default limits.** `defaultRunLimit` and `defaultDailyLimit` are the limits of a user who set none; those they set are in the [preferences](#preferences). The harness still answers both, from its own config.
+- **Default limits.** `defaultRunLimit` and `defaultDailyLimit` are the limits of a user who set none, from the harness's own config. A daily limit the user set is in the [preferences](#preferences), and runs get `[preferences] default_daily_limit` when they set none, so keep the two defaults the same until the harness reads it from this service.
 - **Currency.** `currency`, such as `USD`, is the one of every amount here and of the limits.
 
 Errors are those of [chat history](#chat-history), with 502 `usage_not_loaded` when the usage can't be loaded.

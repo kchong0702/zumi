@@ -116,7 +116,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
   http://127.0.0.1:8500/api/threads -d '{"kind":"general"}'
 curl -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8500/api/threads?kind=general'
 curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  http://127.0.0.1:8500/api/preferences -d '{"followUp":"steer","capabilitiesOff":["google-calendar"],"runLimit":0.5,"dailyLimit":3}'
+  http://127.0.0.1:8500/api/preferences -d '{"followUp":"steer","capabilitiesOff":["google-calendar"],"dailyLimit":3}'
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8500/api/wiki/notes
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8500/api/wiki/notes/k8s/pods.md
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8500/api/topics
