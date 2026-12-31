@@ -1,5 +1,4 @@
 import hashlib
-import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, override
@@ -8,8 +7,10 @@ from uuid import UUID
 import httpx
 import pytest
 from deepagents.backends import FilesystemBackend
-from langchain.agents import create_agent
-from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langchain.agents.middleware import (
+    HumanInTheLoopMiddleware,
+    ToolCallLimitMiddleware,
+)
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -22,10 +23,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.middlewares.deep_research import DeepResearchMiddleware
-from src.agents.sothoth.middlewares.research_limits_middleware import (
-    ResearcherLimitsMiddleware,
-    ResearchLimitsMiddleware,
-)
 from src.agents.sothoth.middlewares.sources_middleware import (
     UnreadSearchResultsMiddleware,
 )
@@ -35,8 +32,10 @@ from src.agents.sothoth.subagents import researcher_subagent
 from src.agents.sothoth.tools import fetch_source_tool, note_tools
 from src.core.config import (
     DeepResearchSettings,
-    QuickResearchSettings,
+    ModelPrice,
+    ResearchLimitSettings,
     SourcesSettings,
+    SpendSettings,
     WikiSettings,
     get_settings,
 )
@@ -44,7 +43,6 @@ from src.core.wiki import WIKI_PERMISSIONS
 from src.infrastructure.sources import SourceReader
 from tests.agents.sothoth.test_citation_checks import PODS
 from tests.agents.sothoth.test_deep_research import _kept
-from tests.agents.sothoth.test_research_limits import SPEND
 from tests.agents.sothoth.test_sources import FILE_TOOLS, _call, _reader
 from tests.conftest import DATABASE_URL, KeptUsage, ScriptedChatModel, with_usage
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES, Uploads
@@ -59,6 +57,17 @@ pytestmark = [
 CONFIG = {"configurable": {"thread_id": "t"}, "recursion_limit": 100}
 QUESTIONS = [f"Sub-question {number}?" for number in range(1, 6)]
 RUNS_TEXT = f"A pod runs one or more containers [{PODS}:2]."
+SPEND = SpendSettings(
+    prices={
+        "gpt-6-luna": ModelPrice(
+            input_per_mtok=1000,
+            output_per_mtok=1000,
+            cached_read_per_mtok=1000,
+            cache_write_per_mtok=1000,
+            cache_write_1h_per_mtok=1000,
+        )
+    },
+)
 
 
 class _Researchers(ScriptedChatModel):
@@ -206,7 +215,11 @@ def _graph(
             ),
             TagEvidenceMiddleware(reader, 3),
             DeepResearchMiddleware(deep, _kept),
-            ResearchLimitsMiddleware(QuickResearchSettings(), deep),
+            ToolCallLimitMiddleware(
+                tool_name="task",
+                run_limit=deep.tasks_per_sub_question * deep.max_subagents,
+                exit_behavior="continue",
+            ),
         ],
         subagents=[
             researcher_subagent(
@@ -216,7 +229,7 @@ def _graph(
                     *(tool for tool in skill_tools if tool.name == "web_search"),
                 ],
                 [UnreadSearchResultsMiddleware(reader)],
-                deep,
+                ResearchLimitSettings(),
                 3,
             )
         ],
@@ -297,75 +310,27 @@ async def test_a_researcher_reads_the_file_its_task_names(
     assert "The release moves to Friday." in researchers.asked[task][-1][-1].text
 
 
-async def test_a_plan_of_five_sub_questions_runs_at_most_five_researchers(
+async def test_deep_research_runs_at_most_two_researchers_a_sub_question_it_may_plan(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
+    asked = [f"Part {number}?" for number in range(11)]
     lead = ScriptedChatModel(
         replies=[
             _plan(*QUESTIONS),
-            AIMessage(
-                "",
-                tool_calls=[
-                    *_research(*QUESTIONS, "Sub-question 1, again?"),
-                    {
-                        "name": "fetch_source",
-                        "args": {"url": "https://example.org/pods"},
-                        "id": "lead-read",
-                    },
-                ],
-            ),
+            AIMessage("", tool_calls=_research(*asked)),
             _marked(5),
             AIMessage("Nothing answers them."),
         ]
     )
-    researchers = _Researchers(
-        routes={
-            question: [_findings()]
-            for question in [*QUESTIONS, "Sub-question 1, again?"]
-        }
-    )
+    researchers = _Researchers(routes={question: [_findings()] for question in asked})
     graph, _ = _graph(sessions, run_id, tmp_path, lead, researchers)
 
     state = await _researched(graph)
 
     results = _results(state)
-    assert sorted(researchers.asked) == QUESTIONS
-    assert results["task-5"].status == "error"
-    assert "at most 5 researchers" in results["task-5"].text
-    assert results["lead-read"].status == "error"
-    assert "fetch_source" not in lead.offered_tools[1]
-    assert all(
-        results[f"task-{number}"].text
-        == "The researcher found nothing that answers it."
-        for number in range(5)
-    )
-
-
-async def test_the_lead_is_offered_no_source_tool_by_a_skill_once_its_plan_started(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    web_search, _ = _stand_ins([])
-    lead = ScriptedChatModel(
-        replies=[
-            _plan("What does a pod run?"),
-            _call("read_file", "read", file_path="/find-sources/SKILL.md"),
-            _marked(1),
-            AIMessage("Nothing answers it."),
-        ]
-    )
-    graph, _ = _graph(
-        sessions,
-        run_id,
-        tmp_path,
-        lead,
-        _Researchers(routes={}),
-        skill_tools=[web_search],
-    )
-
-    await _researched(graph)
-
-    assert "web_search" not in lead.offered_tools[2]
-    assert "**find-sources**" not in lead.requests[2][0].text
+    assert sorted(researchers.asked) == sorted(asked[:10])
+    assert results["task-10"].status == "error"
+    assert "limit" in results["task-10"].text
 
 
 async def test_a_plan_of_more_sub_questions_than_researchers_is_sent_back(
@@ -450,27 +415,7 @@ async def test_a_researcher_stops_at_its_own_limits_without_stopping_the_others(
         if isinstance(message, ToolMessage) and message.status == "error"
     ]
     assert len(refused) == 2
-    assert "A researcher reads at most 15 pages" in refused[1]
-
-
-async def test_a_researcher_past_deep_researchs_time_limit_can_only_return_its_findings():
-    researcher = ScriptedChatModel(replies=[AIMessage("Nothing more.")])
-    graph = create_agent(
-        researcher,
-        tools=[_stand_ins([])[0]],
-        system_prompt="You research.",
-        middleware=[ResearcherLimitsMiddleware(DeepResearchSettings(max_s=1))],
-    )
-
-    await graph.ainvoke(
-        {
-            "messages": [HumanMessage("What does a pod run?")],
-            "research_started_at": time.time() - 2,
-        }
-    )
-
-    assert researcher.offered_tools == []
-    assert "Deep research reached its time limit" in researcher.requests[0][0].text
+    assert all("limit" in text for text in refused)
 
 
 async def test_a_researcher_reads_only_the_find_sources_skill_and_its_tool(

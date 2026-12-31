@@ -55,9 +55,6 @@ class ResearchPlan(TypedDict):
     the wiki's root"""
 
 
-ResearchLimit = Literal["time", "searches", "page_reads"]
-"""A limit a research call stopped at"""
-
 RESEARCHER = "researcher"
 """The subagent deep research gives each sub-question of its plan to"""
 
