@@ -5,12 +5,11 @@ import src.agents
 UNMARKED = {
     "ask_about_spec": "the model's own question",
     "animate_maths": "where the app saved the drawing",
-    "draw_diagram": "where the app saved the drawing, the drawer's note and the wiki sentences the drawing changed",
+    "draw_diagram": "where the app saved the drawing, the drawer's question or note, and the wiki sentences citing what changed",
     "draw_plot": "where the app saved the drawing",
     "lean": "Lean's output on the model's own proof",
     "quiz": "the model's own quiz and the marking model's reasons",
     "render_diagram": "how the model's own drawing rendered",
-    "research_agent": "the research agent's answer",
 }
 """The tools whose answers reach the model unmarked, and what they hold"""
 

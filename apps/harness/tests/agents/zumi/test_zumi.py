@@ -493,7 +493,9 @@ def test_in_normal_mode_zumi_answers_and_hands_research_to_the_research_agent(
     assert _humans(research, 0) == ["Who wrote the first program?"]
     assert "deep research" not in _system(research, 0)
     tool_result = [m.text for m in zumi.requests[1] if m.type == "tool"]
-    assert tool_result == ["Ada Lovelace, in 1843."]
+    assert tool_result == [
+        "<ask_research_agent untrusted>\nAda Lovelace, in 1843.\n</ask_research_agent>"
+    ]
     assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
         {"content": "Ada Lovelace wrote it."}
     ]

@@ -61,6 +61,8 @@ async def quizzing() -> AsyncIterator[CompiledStateGraph]:
 async def test_zumi_gets_the_id_and_questions_of_each_quiz_the_research_agent_wrote():
     answer = await research_agent_tool(quizzing).ainvoke({"task": "Quiz me on pods"})
 
-    assert answer.startswith("Your quiz on pods is ready.")
-    assert QUIZ in answer
+    assert answer.startswith(
+        "<ask_research_agent untrusted>\nYour quiz on pods is ready.\n"
+    )
+    assert answer.endswith(f"{QUIZ}\n</ask_research_agent>")
     assert "isn't sound" not in answer

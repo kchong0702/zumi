@@ -8,6 +8,7 @@ from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from langgraph.errors import GraphBubbleUp
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ConfigDict, Field, create_model
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.learner.quizzes import WRITE_QUIZ
 
@@ -62,7 +63,6 @@ async def _ask_research_agent(open_research_agent: OpenResearchAgent, task: str)
     this conversation"""
     try:
         answer = "The research agent gave no answer."
-        quizzes: list[str] = []
         async with run_research_agent(
             open_research_agent,
             task,
@@ -70,9 +70,17 @@ async def _ask_research_agent(open_research_agent: OpenResearchAgent, task: str)
             answer_to_save=None,
         ) as states:
             async for state in states:
-                answer = state["messages"][-1].text
-                quizzes = written_quizzes(state["messages"])
-        return "\n\n".join([answer, *quizzes])
+                answer = AGENT_TRUST.wrap(
+                    "ask_research_agent",
+                    "\n\n".join(
+                        [
+                            state["messages"][-1].text,
+                            *written_quizzes(state["messages"]),
+                        ]
+                    ),
+                    Origin.ai,
+                )
+        return answer
     except GraphBubbleUp:
         raise
     except Exception as error:
