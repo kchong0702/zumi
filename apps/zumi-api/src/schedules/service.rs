@@ -15,6 +15,7 @@ use crate::{
     clients::harness::Harness,
     config,
     domain::{NewThread, ThreadKind},
+    preferences::Preferences,
 };
 
 use super::{
@@ -29,6 +30,7 @@ use super::{
 pub(crate) struct Schedules {
     auth: Arc<Auth>,
     harness: Arc<Harness>,
+    preferences: Preferences,
     pool: PgPool,
     config: Arc<config::Schedules>,
     tasks: TaskTracker,
@@ -38,6 +40,7 @@ impl Schedules {
     pub(crate) fn new(
         auth: Arc<Auth>,
         harness: Arc<Harness>,
+        preferences: Preferences,
         pool: PgPool,
         config: config::Schedules,
         tasks: TaskTracker,
@@ -45,6 +48,7 @@ impl Schedules {
         Self {
             auth,
             harness,
+            preferences,
             pool,
             config: Arc::new(config),
             tasks,
@@ -248,6 +252,7 @@ impl Schedules {
 
     async fn start_run(&self, due: &Due) -> Result<(), Error> {
         let user = self.auth.user(due.user_id).await?;
+        let settings = self.preferences.settings(due.user_id).await?;
 
         let thread = NewThread {
             kind: ThreadKind::General,
@@ -260,6 +265,7 @@ impl Schedules {
                 &thread,
                 due.run.id,
                 &due.task,
+                &settings,
                 json!({ "source": "schedule", "timezone": due.timezone }),
             )
             .await?;

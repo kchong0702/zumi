@@ -485,6 +485,16 @@ async fn a_missed_job_starts_one_run_as_the_user_across_two_processes(
     api.process().await;
     let job = api.job(every_day()).await;
 
+    sqlx::query(
+        "INSERT INTO zumi_api.preferences \
+         (user_id, approvals, capabilities_off, always_allowed_tools, daily_limit) \
+         VALUES ($1, 'ask', '{research}', '{gmail_send_message}', 2.5)",
+    )
+    .bind(ME)
+    .execute(&api.db)
+    .await
+    .unwrap();
+
     api.make_due(&job, "3 days").await;
     let running = api.until_last_run("started").await;
     a_few_checks().await;
@@ -503,7 +513,15 @@ async fn a_missed_job_starts_one_run_as_the_user_across_two_processes(
     );
     assert_eq!(
         started[0]["forwardedProps"],
-        json!({ "source": "schedule", "timezone": "UTC" })
+        json!({
+            "source": "schedule",
+            "timezone": "UTC",
+            "approvals": "ask",
+            "followUp": "queue",
+            "capabilitiesOff": ["research"],
+            "alwaysAllowedTools": ["gmail_send_message"],
+            "dailyLimit": 2.5,
+        })
     );
 
     let requests = api.harness.requests();

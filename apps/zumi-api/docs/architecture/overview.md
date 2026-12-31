@@ -64,8 +64,9 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `db`            | `connect`, the pool on the `zumi_api` schema, and `migrate`, which creates the schema and applies the embedded migrations                |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                            |
 | `clients`       | `clients::harness`: `Harness`, the client that exchanges the app token and calls the harness, and the `Error` it answers                 |
-| `domain`        | The types several modules share: `ThreadKind`, `Thread` and `NewThread`                                                                  |
-| `history`       | The thread, chat history, deep research and preferences routes and their wire types                                                      |
+| `domain`        | The types several modules share: `ThreadKind`, `Thread`, `NewThread`, `ApprovalMode`, `FollowUp` and a run's `Settings`                  |
+| `history`       | The thread, chat history and deep research routes and their wire types                                                                   |
+| `preferences`   | The user's preferences and always-allowed tools in `preferences`, their routes, and the settings each run gets                           |
 | `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `clients::harness`                                             |
 | `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `clients::harness`                         |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_idempotency_keys`                                   |
@@ -578,7 +579,7 @@ sequenceDiagram
   L->>K: refresh the user's offline token with scope=openid app
   K-->>L: app token
   L->>H: POST /threads {kind: general}, token exchanged for zumi-harness
-  L->>H: POST /runs, the recorded run id, the job's task, forwardedProps source=schedule and timezone
+  L->>H: POST /runs, the recorded run id, the job's task, forwardedProps source=schedule, timezone and the user's settings
   H-->>L: the run is recorded, and waits its turn behind a running one
   L->>D: status started
 ```

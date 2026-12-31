@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     config,
-    domain::{NewThread, Thread},
+    domain::{NewThread, Settings, Thread},
 };
 
 pub(crate) use error::Error;
@@ -97,10 +97,19 @@ impl Harness {
         thread: &NewThread,
         run_id: Uuid,
         message: &str,
+        settings: &Settings,
         forwarded_props: Value,
     ) -> Result<(), Error> {
         let request = self.request(Method::POST, "threads").json(thread);
         let thread: Thread = self.send(user, request).await?;
+
+        let mut props = json!(settings);
+
+        if let (Some(props), Value::Object(forwarded_props)) =
+            (props.as_object_mut(), forwarded_props)
+        {
+            props.extend(forwarded_props);
+        }
 
         let request = self.request(Method::POST, "runs").json(&json!({
             "threadId": thread.id,
@@ -109,7 +118,7 @@ impl Harness {
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": forwarded_props,
+            "forwardedProps": props,
         }));
 
         self.response(user, request).await?;
