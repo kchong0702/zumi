@@ -22,6 +22,7 @@ from src.agents.enums import Mode
 from src.agents.zumi.checks.approval_choices import always_allow
 from src.agents.zumi.checks.approval_policy import POLICY
 from src.agents.zumi.checks.approval_reply import says_yes
+from src.agents.zumi.scheduled_job import scheduled_job
 from src.app.agui.executable import Executable
 from src.app.agui.run_registry import RunRegistry
 from src.app.preferences import get_preferences
@@ -29,6 +30,7 @@ from src.auth.schemas import User
 from src.core.exceptions import Conflict, InvalidInput, NotFound
 from src.core.runners.runner import Runner
 from src.features.approvals.service import ApprovalService
+from src.features.runs.constants import SCHEDULE
 from src.features.runs.enums import Delivery
 from src.features.runs.errors import InvalidAnswer, RunRefused
 from src.features.runs.repository import delete_run_message, update_queued_message
@@ -40,6 +42,7 @@ from src.features.runs.schemas import (
     ForwardedProps,
     RunInputWrite,
     RunRead,
+    user_text,
 )
 from src.features.threads.enums import ThreadKind
 from src.features.threads.schemas import ThreadRead
@@ -230,12 +233,20 @@ class RunService:
                 raise RunRefused("The action no longer waits for an answer", None)
             interrupted_by = paused.interrupted_by
         mode = props.mode if saving is None else Mode.research
+        scheduled = props.source == SCHEDULE
         turn = RunAgentInput(
             thread_id=str(thread.id),
             run_id=run.run_id,
             messages=[]
             if message is None or answered.resume
-            else [UserMessage(id=run.run_id, content=message.content)],
+            else [
+                UserMessage(
+                    id=run.run_id,
+                    content=scheduled_job(user_text(message))
+                    if scheduled
+                    else message.content,
+                )
+            ],
             resume=answered.resume or None,
             forwarded_props={
                 **props.model_dump(mode="json", exclude_none=True),
@@ -252,7 +263,6 @@ class RunService:
         registered = self._registry is not None and await self._registry.register_run(
             run_id, token
         )
-        scheduled = props.source == "schedule"
         try:
             await self._runner.start_run(
                 served.name,
