@@ -20,6 +20,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from pydantic import ConfigDict, Field, create_model
 
+from src.agents.middlewares import named_pictures
 from src.features.quizzes.quizzes import WRITE_QUIZ
 from src.infrastructure.sources import links
 
@@ -60,17 +61,20 @@ def user_links(messages: Sequence[AnyMessage]) -> list[str]:
 async def run_research_agent(
     open_research_agent: OpenResearchAgent,
     task: str,
+    pictures: list[dict],
     pasted_links: list[str],
     answer_to_save: str | None,
 ) -> AsyncGenerator[AsyncIterator[dict[str, Any]]]:
-    """The research agent's state after each step as it answers task, given task as its
-    only message, the links the user gave as pasted_links and the answer to save"""
+    """The research agent's state after each step as it answers task with pictures,
+    given the links the user gave as pasted_links and the answer to save"""
     async with (
         open_research_agent() as graph,
         aclosing(
             graph.astream(
                 {
-                    "messages": [HumanMessage(task)],
+                    "messages": [
+                        HumanMessage([{"type": "text", "text": task}, *pictures])
+                    ],
                     "pasted_links": pasted_links,
                     "answer_to_save": answer_to_save,
                 },
@@ -107,6 +111,7 @@ async def _ask_research_agent(
         async with run_research_agent(
             open_research_agent,
             task,
+            named_pictures(runtime.state["messages"], task),
             pasted_links=user_links(runtime.state["messages"]),
             answer_to_save=runtime.state.get("answer_to_save"),
         ) as states:

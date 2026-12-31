@@ -7,7 +7,14 @@ from string import Template
 from typing import Any, Literal, override
 from uuid import UUID, uuid5
 
-from ag_ui.core import RunAgentInput, UserMessage
+from ag_ui.core import (
+    FileSource,
+    ImagePart,
+    InputContent,
+    RunAgentInput,
+    TextInputContent,
+    UserMessage,
+)
 from agent_runtime import RunStatus
 from deepagents.middleware.async_subagents import (
     AsyncSubAgentState,
@@ -32,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid_utils.compat import uuid7
 from z0_guardrail import untrusted
 
+from src.agents.middlewares import named_pictures
 from src.agents.prompt import read_prompt
 from src.agents.zumi.tools import user_links
 from src.core.config import DeepResearchSettings
@@ -130,14 +138,16 @@ def _now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _turn(thread_id: UUID, text: str, run_id: str, **props: object) -> RunAgentInput:
-    """A new deep research run, run_id, on the thread with text as its message and
+def _turn(
+    thread_id: UUID, content: str | list[InputContent], run_id: str, **props: object
+) -> RunAgentInput:
+    """A new deep research run, run_id, on the thread with content as its message and
     props added to its forwardedProps"""
     return RunAgentInput(
         thread_id=str(thread_id),
         run_id=run_id,
         state={},
-        messages=[UserMessage(id=run_id, content=text)],
+        messages=[UserMessage(id=run_id, content=content)],
         tools=[],
         context=[],
         forwarded_props={"deep_research": True, **props},
@@ -170,13 +180,13 @@ async def start_research_task(
     runner: Runner,
     parent_thread_id: UUID,
     description: str,
+    pictures: list[dict],
     pasted_links: list[str],
     key: str,
     settings: UserSettings,
 ) -> AsyncTask:
-    """Queues the research agent on description, given pasted_links as the user's, as a
-    task of parent_thread_id with the user's settings, once per key; pending until a
-    worker starts its run"""
+    """Queues the research agent on description and pictures, given pasted_links as the
+    user's, as a task of parent_thread_id with the user's settings, once per key"""
     user_id = await get_thread_user(sessions, parent_thread_id)
     thread = await get_or_create_thread(
         sessions,
@@ -188,7 +198,21 @@ async def start_research_task(
     )
     turn = _turn(
         thread.id,
-        description,
+        [
+            TextInputContent(text=description),
+            *(
+                ImagePart(
+                    source=FileSource(
+                        type="file",
+                        value=picture["file_id"],
+                        provider="zumi",
+                        mime_type=picture["mime_type"],
+                    ),
+                    metadata={"filename": picture["extras"]["filename"]},
+                )
+                for picture in pictures
+            ),
+        ],
         str(thread.id),
         pasted_links=pasted_links,
         **settings.model_dump(mode="json"),
@@ -367,6 +391,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
             self._runner,
             UUID(runtime.config["configurable"]["thread_id"]),
             description,
+            named_pictures(runtime.state["messages"], description),
             user_links(runtime.state["messages"]),
             f"{runtime.config['metadata']['run_id']}/{runtime.tool_call_id}",
             UserSettings.model_validate(runtime.config["configurable"]),

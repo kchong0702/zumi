@@ -387,12 +387,12 @@ def _app(
 def _run(
     client: TestClient,
     realm: Realm,
-    text: str,
+    text: str | list[dict[str, object]],
     run_id: str | None = None,
     **props: object,
 ) -> list[Event]:
-    """Runs text on the caller's general thread with Zumi as run_id, a new run by
-    default, with forwardedProps props"""
+    """Runs text, or content parts, on the caller's general thread with Zumi as run_id,
+    a new run by default, with forwardedProps props"""
     response = client.post(
         "/runs",
         headers=realm.headers(),
