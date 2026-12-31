@@ -213,6 +213,16 @@ mod tests {
                 "harness.url",
             ),
             (
+                "a Zumi API url without a scheme",
+                ("CHANNEL_SERVICE_ZUMI_API__URL", "zumi-api"),
+                "zumi_api.url",
+            ),
+            (
+                "a zero Zumi API timeout",
+                ("CHANNEL_SERVICE_ZUMI_API__TIMEOUT", "0s"),
+                "zumi_api.timeout",
+            ),
+            (
                 "a NATS url that isn't one",
                 ("CHANNEL_SERVICE_NATS__URL", "http://localhost:4222"),
                 "nats.url",

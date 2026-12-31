@@ -13,8 +13,14 @@ use tower_http::timeout::TimeoutLayer;
 use tracing::info;
 
 use crate::{
-    agent_runs::AgentRunRepository, config::Config, relay::Relays, router::router, socket::Sockets,
-    started_runs::StartedRuns, users::Users,
+    agent_runs::AgentRunRepository,
+    clients::{harness::Harness, zumi_api::ZumiApi},
+    config::Config,
+    relay::Relays,
+    router::router,
+    socket::Sockets,
+    started_runs::StartedRuns,
+    users::Users,
 };
 
 pub fn build(config: Config, runs: AgentRunRepository) -> anyhow::Result<(Router, Arc<Relays>)> {
@@ -22,6 +28,7 @@ pub fn build(config: Config, runs: AgentRunRepository) -> anyhow::Result<(Router
         app,
         auth,
         harness,
+        zumi_api,
         nats,
         relay,
         websocket,

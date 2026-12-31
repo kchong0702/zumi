@@ -32,6 +32,10 @@ idle_timeout = "45s"
 max_event_bytes = 1048576
 cancel_timeout = "10s"
 
+[zumi_api]
+url = "http://127.0.0.1:8500"
+timeout = "5s"
+
 [nats]
 url = ""
 credentials = ""

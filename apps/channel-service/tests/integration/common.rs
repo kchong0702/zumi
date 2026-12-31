@@ -9,7 +9,10 @@ use std::{
 
 use channel_service::{
     agent_runs::AgentRunRepository,
-    config::{App, Config, Database, Environment, HarnessServer, NatsServer, Relay, WebSocket},
+    config::{
+        App, Config, Database, Environment, HarnessServer, NatsServer, Relay, WebSocket,
+        ZumiApiServer,
+    },
     db,
     relay::Relays,
     server,
