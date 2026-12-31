@@ -212,6 +212,9 @@ class UserSettings(BaseModel):
         populate_by_name=True,
     )
 
+    daily_limit: float = Field(gt=0, allow_inf_nan=False)
+    """The most the user's runs may spend in a UTC day"""
+
     mode: Mode = Mode.normal
     """How the user asked for the message to be answered"""
 

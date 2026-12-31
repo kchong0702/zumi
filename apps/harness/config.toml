@@ -253,6 +253,7 @@ dataset = "research-cases"
 draft_max_tokens = 4000
 trace_wait_s = 60
 run_timeout_s = 1800
+daily_limit = 20
 trials = 3
 case_pass_percent = 66
 gate_max_regressed_percent = 0

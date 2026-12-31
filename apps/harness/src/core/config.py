@@ -1097,6 +1097,9 @@ class EvalsSettings(BaseModel):
     run_timeout_s: float = Field(default=1_800, gt=0)
     """Longest an eval command waits for one run to finish"""
 
+    daily_limit: float = Field(default=20, gt=0, allow_inf_nan=False)
+    """The most the eval runs may spend in a UTC day"""
+
     trials: int = Field(default=3, gt=0)
     """Times the gate runs each case"""
 
