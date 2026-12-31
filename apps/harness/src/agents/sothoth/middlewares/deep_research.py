@@ -62,10 +62,6 @@ ResearchLimit = Literal["time", "spend", "searches", "page_reads"]
 RESEARCHER = "researcher"
 """The subagent deep research gives each sub-question of its plan to"""
 
-PLAN_DISCARDED = "deep_research_discarded"
-"""The custom event that says the user discarded the plan, and the key that marks the
-message after it"""
-
 
 def _merged(
     marks: dict[str, SubQuestionMark], update: dict[str, SubQuestionMark]
@@ -397,8 +393,8 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
     async def abefore_model(
         self, state: DeepResearchState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Ends the research call when the user discarded the plan, telling the client
-        deep_research_discarded, and reports the progress of a started one"""
+        """Ends the research call when the user turned the plan down, and reports the
+        progress of a started one"""
         last = state["messages"][-1]
         decided = get_notification_metadata(last)
         if (
@@ -408,13 +404,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
             and decided["source"] == "hitl_interrupt_decision"
             and decided["data"]["decision"] == "reject"
         ):
-            await adispatch_custom_event(PLAN_DISCARDED, {})
-            return {
-                "messages": [
-                    AIMessage(discarded(), additional_kwargs={PLAN_DISCARDED: True})
-                ],
-                "jump_to": "end",
-            }
+            return {"messages": [AIMessage(discarded())], "jump_to": "end"}
         plan = state.get("research_plan")
         if state.get("deep_research") and plan is not None:
             await _report_progress(
