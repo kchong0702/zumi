@@ -15,8 +15,8 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.agents.prompt import read_prompt
+from src.agents.sothoth.checks.evidence import EVIDENCE
 from src.agents.sothoth.middlewares.deep_research import RESEARCHER
-from src.agents.sothoth.middlewares.note_plan_middleware import EVIDENCE
 from src.core.config import ResearchLimitSettings
 
 

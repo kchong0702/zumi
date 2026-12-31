@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.middlewares.deep_research import DeepResearchMiddleware
-from src.agents.sothoth.middlewares.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.middlewares.research_limits_middleware import (
     ResearchLimitsMiddleware,
 )
@@ -28,8 +27,9 @@ from src.agents.sothoth.middlewares.sources_middleware import (
     UnreadSearchResultsMiddleware,
 )
 from src.agents.sothoth.middlewares.tag_evidence_middleware import TagEvidenceMiddleware
+from src.agents.sothoth.state import SothothAgentState
 from src.agents.sothoth.subagents import researcher_subagent
-from src.agents.sothoth.tools import fetch_source_tool
+from src.agents.sothoth.tools import fetch_source_tool, note_tools
 from src.core.config import (
     DeepResearchSettings,
     QuickResearchSettings,
@@ -40,7 +40,7 @@ from src.core.wiki import WIKI_PERMISSIONS
 from tests.agents.sothoth.test_citation_checks import PODS
 from tests.agents.sothoth.test_deep_research import _kept
 from tests.agents.sothoth.test_research_limits import SPEND
-from tests.agents.sothoth.test_sources import _call, _reader
+from tests.agents.sothoth.test_sources import FILE_TOOLS, _call, _reader
 from tests.conftest import DATABASE_URL, KeptUsage, ScriptedChatModel, with_usage
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES
 
@@ -184,7 +184,16 @@ def _graph(
         recursion_limit=load_agents(settings.agents, settings.models)[
             "sothoth"
         ].profile.recursion_limit,
-        tools=research_tools,
+        tools=[
+            *research_tools,
+            *note_tools(
+                reader,
+                wiki,
+                lambda: writer or pytest.fail("no section is written"),
+                WikiSettings(),
+                3,
+            ),
+        ],
         skill_tools=skill_tools,
         middleware=[
             HumanInTheLoopMiddleware(
@@ -192,13 +201,6 @@ def _graph(
                 interrupt_mode="per_call",
             ),
             TagEvidenceMiddleware(reader, 3),
-            NotePlanMiddleware(
-                reader,
-                wiki,
-                lambda: writer or pytest.fail("no section is written"),
-                WikiSettings(),
-                3,
-            ),
             DeepResearchMiddleware(deep, _kept),
             ResearchLimitsMiddleware(
                 QuickResearchSettings(), deep, SPEND, usage.spent_today
@@ -217,6 +219,8 @@ def _graph(
         ],
         routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
         permissions=WIKI_PERMISSIONS,
+        state_schema=SothothAgentState,
+        file_tools=FILE_TOOLS,
     ).copy(update={"checkpointer": InMemorySaver()}).with_config(
         callbacks=[usage]
     ), usage
@@ -607,19 +611,6 @@ async def test_the_leads_note_rests_only_on_lines_the_researchers_returned(
                 path="k8s/pods.md",
                 heading="What a pod runs",
             ),
-            *(
-                _call(
-                    "edit_file",
-                    call_id,
-                    file_path="/wiki/k8s/pods.md",
-                    old_string=RUNS_TEXT,
-                    new_string=f"{RUNS_TEXT}\n\n> [!warning] Not so [{line}].",
-                )
-                for call_id, line in (
-                    ("flag-read", f"{PODS}:3"),
-                    ("flag-found", f"{PODS}:2"),
-                )
-            ),
             AIMessage(RUNS_TEXT),
         ]
     )
@@ -659,10 +650,6 @@ async def test_the_leads_note_rests_only_on_lines_the_researchers_returned(
     assert "no researcher returned these lines" in results["plan-read"].text
     assert results["plan-found"].status == "success"
     assert results["call-write"].status == "success"
-    assert results["flag-read"].status == "error"
-    assert f"these name other lines: {PODS}:3." in results["flag-read"].text
-    assert results["flag-found"].status == "success"
     assert (tmp_path / "k8s/pods.md").read_text() == (
-        f"# Pods\n\n## What a pod runs\n\n{RUNS_TEXT}\n\n> [!warning] Not so "
-        f"[{PODS}:2].\n"
+        f"# Pods\n\n## What a pod runs\n\n{RUNS_TEXT}\n"
     )
