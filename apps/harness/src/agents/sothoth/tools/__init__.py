@@ -11,7 +11,11 @@ from src.agents.sothoth.tools.experiments import (
 from src.agents.sothoth.tools.fetch_source import fetch_source_tool
 from src.agents.sothoth.tools.find_images import find_images_tool
 from src.agents.sothoth.tools.lean import open_lean_proofs
-from src.agents.sothoth.tools.quiz import mark_quiz_tool, write_quiz_tool
+from src.agents.sothoth.tools.quiz import (
+    get_topic_levels_tool,
+    mark_quiz_tool,
+    write_quiz_tool,
+)
 from src.agents.sothoth.tools.reuse_source import reuse_source_tool
 from src.agents.sothoth.tools.save_image import save_image_tool
 from src.agents.sothoth.tools.search_source import search_source_tool
@@ -29,6 +33,7 @@ __all__ = [
     "experiment_error",
     "fetch_source_tool",
     "find_images_tool",
+    "get_topic_levels_tool",
     "mark_quiz_tool",
     "open_browser",
     "open_lean_proofs",

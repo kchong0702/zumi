@@ -111,6 +111,7 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
             "fetch_source",
             "reuse_source",
             "search_source",
+            "hindsight_recall",
             *WIKI_TOOLS,
             *(PLOT_NAMES if "draw_plot" in listed else set()),
             *_schema_names(
@@ -134,6 +135,7 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
     )
     assert included == {
         "web_search",
+        "get_topic_levels",
         "write_quiz",
         "mark_quiz",
         "declare_experiment",
