@@ -6,7 +6,6 @@ use uuid::Uuid;
 pub const TOOL_CALL_ID: &str = "idempotency-key";
 
 pub const RUN_ID: &str = "run-id";
-
 pub(crate) const TOOL_SCOPES: [(&str, &str); 1] = [("web_search", "search")];
 
 #[derive(Deserialize, JsonSchema)]
