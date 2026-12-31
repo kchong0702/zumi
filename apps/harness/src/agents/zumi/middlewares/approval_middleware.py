@@ -25,6 +25,7 @@ from src.agents.zumi.checks.approval_choices import (
     list_always_allowed,
 )
 from src.agents.zumi.checks.approval_policy import POLICY
+from src.clients.mcp import read_only
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.shown import Shown, dump_shown
 from src.infrastructure import PRIVATE
@@ -93,11 +94,7 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
             ),
         )
         super().__init__(
-            {
-                tool.name: config
-                for tool in tools
-                if not (tool.metadata or {}).get("readOnlyHint")
-            },
+            {tool.name: config for tool in tools if not read_only(tool)},
             interrupt_mode="per_call",
         )
         self._guardrail = Guardrail(
