@@ -1,6 +1,6 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history, their deep research that waits or runs and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and their quizzes, and records their answers, keeps the raw files of the sources runs read, keeps the user's scheduled jobs and starts each one when it is due, starts a run that updates the user's notes when a source they cite changed, and lists the skills and MCP servers the user can add, keeps the accounts they connect, and gives their runs what they added. Settings, usage and memory edits come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history and their deep research that waits or runs, read from the Zumi harness with a token exchanged for the harness, keeps the user's preferences and the tools they always allow and hands them to every run it starts, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and their quizzes, and records their answers, keeps the raw files of the sources runs read, keeps the user's scheduled jobs and starts each one when it is due, starts a run that updates the user's notes when a source they cite changed, and lists the skills and MCP servers the user can add, keeps the accounts they connect, and gives their runs what they added. Usage and memory edits come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -728,7 +728,7 @@ sequenceDiagram
   R->>K: refresh the user's offline token with scope=openid app
   K-->>R: app token
   R->>H: POST /threads {kind: background, subject: source_refresh}, token exchanged for zumi-harness
-  R->>H: POST /runs, a run id made from the message, forwardedProps source=schedule and refresh=sourceId
+  R->>H: POST /runs, a run id made from the message, forwardedProps source=schedule, refresh=sourceId and the user's settings
   H-->>R: the run is recorded
   R->>N: acknowledge
 ```

@@ -38,7 +38,11 @@ pub fn build(
     let Background { tasks, stopping } = background;
     tasks.spawn(state.schedules.clone().keep_starting_due(stopping.clone()));
 
-    let refreshes = Refreshes::new(Arc::clone(&state.auth), Arc::clone(&state.harness));
+    let refreshes = Refreshes::new(
+        Arc::clone(&state.auth),
+        Arc::clone(&state.harness),
+        state.preferences.clone(),
+    );
     tasks.spawn(refreshes.keep_starting(nats, stopping.clone()));
 
     let mcp = mcp::router(&state, mcp, run_max_age, tasks.clone())?;

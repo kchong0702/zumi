@@ -1,6 +1,6 @@
 # Getting started
 
-The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to open threads and read chat history, preferences, topic levels and notes' sources, and Postgres for its migrations, the `auth` module's tables, the MCP server's `tool_idempotency_keys`, and the scheduled jobs. It needs Gitea for users' wikis and an S3 bucket for source files, and starts without either. NATS JetStream, which tells it that a source a user cites changed, is optional too: without `ZUMI_API_NATS__URL` no refresh run starts. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
+The Zumi API needs Keycloak to sign users in and to check, exchange and issue tokens, the Zumi harness to open threads and read chat history, preferences, topic levels and notes' sources, and Postgres for its migrations, the `auth` module's tables, the MCP server's `tool_idempotency_keys`, the scheduled jobs and the users' preferences. It needs Gitea for users' wikis and an S3 bucket for source files, and starts without either. NATS JetStream, which tells it that a source a user cites changed, is optional too: without `ZUMI_API_NATS__URL` no refresh run starts. Read [the architecture overview](../architecture/overview.md) for what it does. It needs the Rust toolchain that the root `rust-toolchain.toml` pins, which rustup installs on first use.
 
 ## Locally
 

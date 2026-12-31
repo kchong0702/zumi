@@ -183,7 +183,15 @@ async fn starts_a_refresh_run_as_the_user_once_the_stream_exists(
     assert_eq!(run.claims["aud"], "zumi-harness");
     assert_eq!(
         body["forwardedProps"],
-        json!({ "source": "schedule", "refresh": SOURCE })
+        json!({
+            "source": "schedule",
+            "refresh": SOURCE,
+            "approvals": "auto",
+            "followUp": "queue",
+            "capabilitiesOff": [],
+            "alwaysAllowedTools": [],
+            "dailyLimit": 5.0,
+        })
     );
     assert_eq!(body["messages"][0]["id"], body["runId"]);
     assert_eq!(body["messages"][0]["role"], "user");

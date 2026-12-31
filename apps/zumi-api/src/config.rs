@@ -7,6 +7,7 @@ mod hindsight;
 mod marketplace;
 mod mcp;
 mod nats;
+mod preferences;
 mod rerank;
 mod runs;
 mod schedules;
@@ -33,6 +34,7 @@ pub use hindsight::HindsightServer;
 pub use marketplace::Marketplace;
 pub use mcp::Mcp;
 pub use nats::NatsServer;
+pub use preferences::Preferences;
 pub use rerank::{Rerank, RerankApi};
 pub use runs::Runs;
 pub use schedules::Schedules;
@@ -310,6 +312,7 @@ mod tests {
             assert_eq!(config.sources.max_bytes, 50_000_000);
             assert!(config.nats.url.is_none());
             assert!(config.nats.credentials.is_none());
+            assert!((config.preferences.default_daily_limit - 5.0).abs() < f64::EPSILON);
 
             Ok(())
         });

@@ -35,8 +35,9 @@ use zumi_api::{
     background::Background,
     config::{
         App, Config, Connections, Database, Environment, GiteaServer, HarnessServer, Marketplace,
-        Mcp, NatsServer, OAuthClient, OfflineTokenEncryptionKey, Provider, ProviderSettings,
-        Rerank, RerankApi, Runs, Schedules, Search, SignIn, Site, Sources, Uploads,
+        Mcp, NatsServer, OAuthClient, OfflineTokenEncryptionKey, Preferences, Provider,
+        ProviderSettings, Rerank, RerankApi, Runs, Schedules, Search, SignIn, Site, Sources,
+        Uploads,
     },
 };
 

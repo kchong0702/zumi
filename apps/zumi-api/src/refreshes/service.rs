@@ -17,6 +17,7 @@ use crate::{
     clients::harness::{self, Harness},
     config::NatsServer,
     domain::{NewThread, ThreadKind},
+    preferences::Preferences,
 };
 
 use super::{domain::Refresh, error::Error};
@@ -24,15 +25,21 @@ use super::{domain::Refresh, error::Error};
 pub(crate) struct Refreshes {
     auth: Arc<Auth>,
     harness: Arc<Harness>,
+    preferences: Preferences,
 }
 
 impl Refreshes {
-    pub(crate) fn new(auth: Arc<Auth>, harness: Arc<Harness>) -> Self {
-        Self { auth, harness }
+    pub(crate) fn new(auth: Arc<Auth>, harness: Arc<Harness>, preferences: Preferences) -> Self {
+        Self {
+            auth,
+            harness,
+            preferences,
+        }
     }
 
     async fn start_run(&self, refresh: &Refresh, run_id: Uuid) -> Result<(), Error> {
         let user = self.auth.user(refresh.user_id).await?;
+        let settings = self.preferences.settings(refresh.user_id).await?;
 
         let thread = NewThread {
             kind: ThreadKind::Background,
@@ -45,6 +52,7 @@ impl Refreshes {
                 &thread,
                 run_id,
                 "A source my notes cite has changed. Update the notes that cite it.",
+                &settings,
                 json!({ "source": "schedule", "refresh": refresh.source_id }),
             )
             .await?;
