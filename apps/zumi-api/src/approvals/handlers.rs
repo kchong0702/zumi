@@ -69,10 +69,7 @@ async fn ask_again(
 ) -> Result<Json<Vec<String>>, preferences::Error> {
     let Path(tool) = tool?;
 
-    if !tool
-        .chars()
-        .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '-'))
-    {
+    if !preferences::is_tool_name(&tool) {
         return Err(preferences::Error::NotFound);
     }
 
