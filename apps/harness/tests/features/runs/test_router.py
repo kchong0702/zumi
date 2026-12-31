@@ -936,7 +936,7 @@ def test_an_open_note_that_isnt_one_markdown_page_is_refused(
             headers=realm.headers(),
             json={
                 **_body(_thread(client, realm), RUN_1),
-                "forwardedProps": {"open_note": open_note},
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT, "open_note": open_note},
             },
         )
 

@@ -1370,7 +1370,12 @@ def test_a_question_about_argocd_in_the_kamal_chat_is_answered_there_noted_under
                 "/runs",
                 headers=realm.headers(),
                 json=_body(argocd, str(uuid4()), "What did I ask about sync waves?")
-                | {"forwardedProps": {"open_note": "argocd/sync-waves.md"}},
+                | {
+                    "forwardedProps": {
+                        "dailyLimit": DAILY_LIMIT,
+                        "open_note": "argocd/sync-waves.md",
+                    }
+                },
             )
         )
         transcripts = {
