@@ -21,7 +21,7 @@ from src.core.runners.runner import Runner
 from src.features.runs.enums import Delivery
 from src.features.runs.errors import RunRefused
 from src.features.runs.repository import delete_run_message, update_queued_message
-from src.features.runs.schemas import ForwardedProps, RunInputWrite, RunRead, user_text
+from src.features.runs.schemas import ForwardedProps, RunInputWrite, RunRead
 from src.features.threads.enums import ThreadKind
 from src.features.threads.schemas import ThreadRead
 from src.features.threads.service import ThreadService
@@ -159,7 +159,7 @@ class RunService:
                     turn=turn,
                     user_id=user.id,
                     client_id=user.client_id,
-                    user_text=None if message is None else user_text(message),
+                    user_content=None if message is None else message.content,
                     registered=registered,
                 ),
                 multitask_strategy=MultitaskStrategy.steer
@@ -194,7 +194,6 @@ class RunService:
     async def edit_queued(self, run: RunRead, message: UserMessage) -> None:
         """Replaces the message of the user's queued run; 409 once it left the queue"""
         queued = await self._queued_input(run)
-        text = user_text(message)
         try:
             await self._runner.runtime.runs.update(
                 run.id,
@@ -207,7 +206,7 @@ class RunService:
                                 ]
                             }
                         ),
-                        "user_text": text,
+                        "user_content": message.content,
                     }
                 )
                 .model_dump_json()
@@ -215,7 +214,7 @@ class RunService:
             )
         except RunNotQueued as error:
             raise Conflict(f"Run {run.id} is no longer queued") from error
-        await update_queued_message(self._sessions, run.id, text)
+        await update_queued_message(self._sessions, run.id, message.content)
 
     async def delete_queued(self, run: RunRead) -> None:
         """Deletes the message of the user's queued run, which ends as cancelled; 409
