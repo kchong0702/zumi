@@ -106,7 +106,7 @@ DRAW = (
     )
 )
 """draw.io's web app in headless Chromium, which draws and measures diagrams, and
-Graphviz, which lays out the ones the drawer can't"""
+Graphviz, which lays out the ones the diagrammer can't"""
 
 LEAN_FILES = Path(__file__).parent / "lean_project"
 """The Lean template's Lake project files, and Axioms.lean, which lists a checked
