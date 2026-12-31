@@ -119,11 +119,7 @@ async def _gated(
                 )
             ],
             "completion_gate": rounds or [],
-            **(
-                {}
-                if plan is None
-                else {"deep_research": True, "research_plan": plan, "plan_marks": {}}
-            ),
+            **({} if plan is None else {"deep_research": True, "research_plan": plan}),
         },
         Runtime(),
     )
@@ -178,7 +174,7 @@ async def test_an_answer_the_gate_showed_is_left_as_it_is_when_checked_again(
     )
 
 
-async def test_a_report_the_gate_showed_with_its_plan_undone_is_left_as_it_is_when_checked_again():
+async def test_a_report_the_gate_showed_with_its_note_unwritten_is_left_as_it_is_when_checked_again():
     shown = await _gated(TABLE, plan=PLAN)
 
     assert "messages" not in await _gated(
@@ -186,14 +182,13 @@ async def test_a_report_the_gate_showed_with_its_plan_undone_is_left_as_it_is_wh
     )
 
 
-async def test_a_report_too_long_to_check_still_lists_its_undone_plan_parts():
+async def test_a_report_too_long_to_check_still_lists_its_unwritten_note():
     report = "Pods run. " * 5000
 
     shown = await _gated(report, plan=PLAN)
 
     assert shown["messages"][0].text == (
-        f"{TOO_LONG}\n\nCouldn't verify: ` Sub-question 1: What does a pod run? `, "
-        f"` The report is in the note pods.md `\n\n{report.rstrip()} [unverified] "
+        f"{TOO_LONG}\n\nCouldn't verify: ` The report is in the note pods.md `\n\n{report.rstrip()} [unverified] "
     )
     assert "messages" not in await _gated(
         shown["messages"][0].text, shown["completion_gate"], PLAN

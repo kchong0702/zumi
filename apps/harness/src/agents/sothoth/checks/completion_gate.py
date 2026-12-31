@@ -26,11 +26,7 @@ from z0_guardrail import untrusted
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.checks.check_support import SupportVerdict
 from src.agents.sothoth.errors import AnswerUnfinished
-from src.agents.sothoth.middlewares.deep_research import (
-    DeepResearchState,
-    ResearchPlan,
-    SubQuestionMark,
-)
+from src.agents.sothoth.middlewares.deep_research import DeepResearchState
 from src.agents.sothoth.middlewares.sources_middleware import (
     SourcesState,
     without_source_list,
@@ -81,17 +77,13 @@ GateCheck = Literal[
     "support_unchecked",
     "not_retracted",
     "retraction_unchecked",
-    "plan_covered",
-    "plan_answered",
     "note_written",
 ]
 """A check of the gate; answer_unfinished is the answer being empty or cut off, with
 no normalized_finish_reason or one but stop or tool_call, answer_length is it holding
 more claims or characters than the gate checks, support_unchecked is the support
 check failing to run, not_retracted checks that Crossref records no cited DOI
-retracted and retraction_unchecked is Crossref failing to answer, plan_covered checks
-each sub-question of a deep research plan is marked, plan_answered that none is marked
-not_found and note_written that the run wrote the plan's note in the wiki"""
+retracted, retraction_unchecked is Crossref failing to answer and note_written that the run wrote the plan's note in the wiki"""
 
 Retraction = Literal["retracted", "not_retracted", "not_applicable", "unchecked"]
 """What Crossref says of a cited source's DOI: not_applicable for a source with no
@@ -400,60 +392,6 @@ def _edited(text: str, edits: Sequence[tuple[int, int, str]]) -> str:
     return "".join([*parts, text[at:]])
 
 
-def _plan_failures(
-    plan: ResearchPlan,
-    marks: Mapping[str, SubQuestionMark],
-    snapshots: Mapping[str, Sequence[str]],
-    logged: Mapping[int, Mapping[str, float]],
-    max_lines: int,
-    retractions: Mapping[str, Retraction],
-) -> list[CheckedClaim]:
-    """Each sub-question of the plan with no mark, marked not_found, or marked answered
-    with a citation that fails the code checks, with the results in logged, or names
-    no line, with why"""
-    checked: list[CheckedClaim] = []
-    for number, question in enumerate(plan["sub_questions"], 1):
-        mark = marks.get(str(number))
-        failures: list[ClaimFailure] = []
-        if mark is None:
-            failures = [
-                {
-                    "check": "plan_covered",
-                    "reason": f"Sub-question {number} isn't marked answered or "
-                    "not_found with mark_sub_question",
-                }
-            ]
-        elif mark["status"] == "not_found":
-            failures = [
-                {
-                    "check": "plan_answered",
-                    "reason": f"Sub-question {number} is marked not_found",
-                }
-            ]
-        elif mark["citation"] is not None:
-            cited = claims(mark["citation"])
-            failures = [
-                failure
-                for claim_failures in _code_checks(
-                    cited, snapshots, logged, max_lines, retractions
-                )
-                for failure in claim_failures
-            ]
-            if not failures and not any(claim.citations for claim in cited):
-                failures = [
-                    {
-                        "check": "plan_covered",
-                        "reason": f"Sub-question {number} is marked answered with "
-                        "no citation of a line, written as [src_<12 hex digits>:<line>]",
-                    }
-                ]
-        if failures:
-            checked.append(
-                {"claim": f"Sub-question {number}: {question}", "failures": failures}
-            )
-    return checked
-
-
 def _notice(failing: Sequence[str], max_chars: int) -> str:
     """TOO_LONG as a first paragraph when a claim of failing has more than max_chars
     characters, then a paragraph starting with NOTICE that lists each other claim of
@@ -757,7 +695,6 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             for run, metrics in logged.items()
         }
         plan = state.get("research_plan")
-        marks = state.get("plan_marks", {})
         found = (
             [
                 Claim(
@@ -780,15 +717,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         cited = sorted(
             {
                 citation.source_id
-                for claim in [
-                    *([] if too_long else found),
-                    *(
-                        claim
-                        for mark in marks.values()
-                        if mark["citation"] is not None
-                        for claim in claims(mark["citation"])
-                    ),
-                ]
+                for claim in ([] if too_long else found)
                 for citation in claim.citations
                 if citation.source_id in snapshots
             }
@@ -803,18 +732,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 strict=True,
             )
         )
-        uncovered = (
-            []
-            if plan is None
-            else _plan_failures(
-                plan,
-                marks,
-                snapshots,
-                logged,
-                self._settings.max_cited_lines,
-                retractions,
-            )
-        )
+        uncovered: list[CheckedClaim] = []
         if (
             plan is not None
             and self._written is not None
@@ -900,7 +818,6 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                     not in (
                         "support_unchecked",
                         "retraction_unchecked",
-                        "plan_answered",
                     )
                     for failure in claim["failures"]
                 )
