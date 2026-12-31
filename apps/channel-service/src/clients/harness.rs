@@ -1,5 +1,7 @@
 mod error;
 
+use std::time::Duration;
+
 use futures_util::StreamExt;
 use keycloak_auth::AccessToken;
 use reqwest::{RequestBuilder, Response};
@@ -12,6 +14,7 @@ use crate::{
     config,
     domain::{
         self, AgentRun, ApprovalDecision, EventId, HarnessEvent, Input, PlanDecision, RunAction,
+        Settings,
     },
 };
 
@@ -93,7 +96,9 @@ fn resume(interrupt_id: &str, payload: &Value) -> Value {
 pub(crate) struct Harness {
     http: reqwest::Client,
     url: String,
+    audience: String,
     max_event_bytes: usize,
+    cancel_timeout: Duration,
 }
 
 impl Harness {
@@ -101,8 +106,18 @@ impl Harness {
         Self {
             http,
             url: config.url.as_str().trim_end_matches('/').to_owned(),
+            audience: config.audience.clone(),
             max_event_bytes: config.max_event_bytes.get(),
+            cancel_timeout: config.cancel_timeout,
         }
+    }
+
+    pub(crate) fn audience(&self) -> &str {
+        &self.audience
+    }
+
+    pub(crate) fn cancel_timeout(&self) -> Duration {
+        self.cancel_timeout
     }
 
     fn events_of(&self, response: Response) -> Events {
@@ -118,6 +133,7 @@ impl Harness {
         run: &AgentRun,
         thread_id: Uuid,
         input: &Input,
+        settings: &Settings,
     ) -> Result<Events, Error> {
         let mut body = json!({
             "threadId": thread_id,
@@ -166,13 +182,21 @@ impl Harness {
             } => {
                 let payload = match decision {
                     ApprovalDecision::Allow => json!({ "type": "approve" }),
-                    ApprovalDecision::AlwaysAllow => json!({ "type": "approve", "always": true }),
+                    ApprovalDecision::AlwaysAllow { .. } => {
+                        json!({ "type": "approve", "always": true })
+                    }
                     ApprovalDecision::Edit { args } => json!({ "type": "edit", "args": args }),
                     ApprovalDecision::Deny => json!({ "type": "reject" }),
                 };
 
                 body["resume"] = resume(interrupt_id, &payload);
             }
+        }
+
+        if let (Value::Object(props), Value::Object(settings)) =
+            (&mut body["forwardedProps"], json!(settings))
+        {
+            props.extend(settings);
         }
 
         let request = self

@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -19,10 +21,36 @@ pub(crate) enum PlanDecision {
 }
 
 #[derive(Deserialize)]
+#[serde(try_from = "String")]
+pub(crate) struct ToolName(String);
+
+impl TryFrom<String> for ToolName {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '-'))
+        {
+            Ok(Self(name))
+        } else {
+            Err("a tool name has only letters, digits, _ and -")
+        }
+    }
+}
+
+impl fmt::Display for ToolName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ApprovalDecision {
     Allow,
-    AlwaysAllow,
+    AlwaysAllow { tool: ToolName },
     Edit { args: Map<String, Value> },
     Deny,
 }

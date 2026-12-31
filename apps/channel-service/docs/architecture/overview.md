@@ -142,6 +142,31 @@ Zumi stops before it does something that matters, such as sending an email, and 
 
 An answer to an action that no longer waits is `run_in_progress`, the harness's 409, with the harness's message.
 
+`always_allow` names the action's tool, such as `gmail_send_message`, which the app reads from the action's card; a name with anything but letters, digits, `_` and `-` is `bad_request`. Once the harness has accepted the answer, the service adds the tool to the user's always-allowed tools with the Zumi API's `PUT /api/users/{userId}/always-allowed/{tool}`, in a task of its own, so the run's events don't wait for it. Adding a tool the user already allows changes nothing. When the harness refuses the answer nothing is added, and when the Zumi API fails the service logs it and the answer still stands.
+
+```mermaid
+sequenceDiagram
+  participant A as app
+  participant C as channel service
+  participant K as Keycloak
+  participant Z as Zumi API
+  participant H as harness
+  A->>C: decide_approval {id, threadId, interruptId, decision always_allow, tool}
+  C->>K: client credentials as zumi-channel
+  C->>Z: GET /api/users/{userId}/settings
+  C->>H: POST /runs, resume payload {type approve, always true}, forwardedProps the settings
+  alt the harness refuses
+    H-->>C: 409
+    C-->>A: error run_in_progress, nothing added
+  else the harness accepts
+    H-->>C: SSE events
+    C-->>A: events
+    C->>K: client credentials as zumi-channel
+    C->>Z: PUT /api/users/{userId}/always-allowed/{tool}
+    Note over C,Z: a failure is logged, the answer stands
+  end
+```
+
 ### Reusing a message id
 
 A reused id follows its recorded run, whatever `threadId` and `mode` the message names.
@@ -158,7 +183,7 @@ A reused id follows its recorded run, whatever `threadId` and `mode` the message
 
 `Relays` keeps one relay task per run in the process, in a map from `AgentRunId` to the task's cancel token and a generation number, so a replaced relay never removes its successor's entry. A relay runs until the run's terminal event (`RUN_FINISHED` or `RUN_ERROR`), until its cancel token fires, or until the service stops. An app run's token fires when the user's last socket closes: the relay closes its harness stream, and the harness keeps running the run. When the app comes back it sends `resume` with its last `eventId`, and a new relay asks the harness for the events after it.
 
-To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the message's, `messages` holds the one user message, `forwardedProps` is `{"mode", "open_note", "timezone", "approval"}`, and `state`, `tools` and `context` are empty; for a decision on a plan or an action `messages` is empty and `resume` holds the decision) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest. An event without an id, the harness's `RUN_STARTED`, `run_queued` and terminal event, is always forwarded and leaves the last id as it was, so `last_event_id` only ever holds an id the harness sent.
+To connect, a relay exchanges the user's freshest token, then either posts the run or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). To post it, the relay first gets the user's settings from the Zumi API's `GET /api/users/{userId}/settings`, then sends `POST /runs` with the `RunAgentInput`: `threadId` is the message's, `messages` holds the one user message, `forwardedProps` is `{"mode", "open_note", "timezone", "approval"}` with the settings beside them, `approvals`, `followUp`, `capabilitiesOff`, `alwaysAllowedTools` and `dailyLimit`, as the Zumi API puts them in the runs it starts, and `state`, `tools` and `context` are empty; for a decision on a plan or an action `messages` is empty, `resume` holds the decision and `forwardedProps` holds only the settings. So the harness never asks for them. When the settings can't be read, because Keycloak or the Zumi API fails or times out, the relay starts no run and sends `error` `harness_error`; the app can send the message again. A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest. An event without an id, the harness's `RUN_STARTED`, `run_queued` and terminal event, is always forwarded and leaves the last id as it was, so `last_event_id` only ever holds an id the harness sent.
 
 The harness stream drops when it ends without a terminal event, fails, or stays silent for `[harness] idle_timeout` (45 s; the harness pings every 15 s). The relay then reconnects with backoff: `[relay] reconnect_initial` (1 s), doubling up to `[relay] reconnect_max` (30 s), each wait ±20 % at random. It sends the app `reconnecting` before each wait and `reconnected` each time it connects again. Only a new event, one with an id above the last relayed, restarts the backoff, the attempt count and the give-up clock, so a stream that connects but brings nothing new still counts toward giving up. When the relay has gone `[relay] give_up_after` (10 min) without a new event since the stream first dropped, it records the run as `error`, sends the app a `RUN_ERROR` event with code `timeout` and the message "The assistant stopped responding. Send your message again.", and asks the harness to cancel the run.
 
