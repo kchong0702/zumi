@@ -9,9 +9,9 @@ import { messagesQueryOptions } from "@/features/chat/queries/messages";
 import { queryClient } from "@/shared/api/queryClient";
 import "@/i18n";
 
-const said = (content: string, scheduled = false): Message => ({
-  id: content,
-  runId: content,
+const said = (content: Message["content"], scheduled = false): Message => ({
+  id: JSON.stringify(content),
+  runId: JSON.stringify(content),
   role: "user",
   content,
   scheduled,

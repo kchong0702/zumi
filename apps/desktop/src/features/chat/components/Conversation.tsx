@@ -111,7 +111,7 @@ export default function Conversation({
                 key={entry.message.id}
                 at={entry.message.createdAt}
               >
-                {entry.message.content}
+                {textOf(entry.message.content)}
               </ScheduledMessage>
             ) : (
               <Bubble
