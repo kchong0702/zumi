@@ -305,7 +305,7 @@ impl Peer {
                     let input = Input::Message {
                         mode,
                         open_note,
-                        text,
+                        content,
                     };
 
                     self.run(id, thread_id, input).await;
