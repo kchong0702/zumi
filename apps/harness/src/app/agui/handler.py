@@ -30,7 +30,7 @@ from src.features.runs.constants import (
 )
 from src.features.runs.enums import RunErrorCode
 from src.features.runs.repository import update_run_answer
-from src.features.runs.schemas import RunInputWrite
+from src.features.runs.schemas import RunInputWrite, user_text
 from src.features.tasks.service import TaskService
 from src.infrastructure import run_span, traced_run
 
@@ -144,7 +144,7 @@ async def _run(
             ctx.run.run_id,
             str(props.get("mode", "normal")),
             "eval" if props.get("source") == "eval" else "real",
-            run.user_text or "",
+            "" if run.user_content is None else user_text(run.user_content),
         ) as span,
     ):
         terminal: RunFinishedEvent | RunErrorEvent | None = None
