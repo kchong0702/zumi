@@ -59,27 +59,3 @@ pub(crate) struct DeepResearch {
     note: Option<String>,
     interrupt_id: Option<String>,
 }
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum FollowUp {
-    Queue,
-    Steer,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ApprovalMode {
-    Ask,
-    Auto,
-    AlwaysApprove,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Preferences {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    follow_up: Option<FollowUp>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    approvals: Option<ApprovalMode>,
-}
