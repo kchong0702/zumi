@@ -8,6 +8,7 @@ from langgraph.types import Command, Overwrite
 from pydantic import ValidationError
 from z0_guardrail import AGENT_TRUST, Origin
 
+from src.agents.sothoth.checks.repairs import repairing
 from src.agents.sothoth.middlewares.deep_research import RESEARCHER
 from src.agents.sothoth.middlewares.note_plan_middleware import (
     FoundLinesState,
@@ -35,8 +36,9 @@ class TagEvidenceMiddleware(AgentMiddleware[FoundLinesState]):
     async def abefore_agent(
         self, state: FoundLinesState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Starts a research call with no lines found"""
-        return {"found_lines": Overwrite([])}
+        """Starts a research call with no lines found, unless it was sent back to fix
+        its work"""
+        return None if repairing(state) else {"found_lines": Overwrite([])}
 
     @override
     async def awrap_tool_call(

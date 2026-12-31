@@ -49,10 +49,10 @@ def build_agent(
     routes: Mapping[str, BackendProtocol] = {},
     permissions: Sequence[FilesystemPermission] = (),
     context_schema: type | None = None,
+    prompt: str = "",
 ) -> CompiledStateGraph:
-    """Builds a registered agent on model as a deep agent that reads its skills and
-    routes, writes only where permissions allow, and is offered skill_tools by skill; it
-    summarizes its conversation on summarization_model, when given one"""
+    """Builds a registered agent on model as a deep agent, its system prompt followed by
+    prompt, offered skill_tools by skill and summarizing on summarization_model"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
@@ -67,7 +67,9 @@ def build_agent(
     built = create_deep_agent(
         model=model,
         tools=[described(tool, descriptions) for tool in tools],
-        system_prompt=read_prompt(agent.system_prompt),
+        system_prompt="\n\n".join(
+            filter(None, [read_prompt(agent.system_prompt), prompt])
+        ),
         middleware=[
             *(
                 []
