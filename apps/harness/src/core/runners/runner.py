@@ -48,7 +48,12 @@ from src.features.runs.repository import (
     list_runs,
     update_run_end,
 )
-from src.features.runs.schemas import RunEventRead, RunInputWrite, RunRead
+from src.features.runs.schemas import (
+    RunEventRead,
+    RunInputWrite,
+    RunRead,
+    UserSettings,
+)
 from src.features.threads.repository import get_thread_by_id
 from src.shared.outbox.schemas import OutboxMessageRead, ThreadWakePayload
 from src.shared.outbox.worker import OutboxWorker
@@ -173,6 +178,15 @@ class Runner:
         except RunNotFound:
             return None
         return next(iter(await list_runs(self._sessions, [run], user_id)), None)
+
+    async def user_settings(self, run_id: UUID) -> UserSettings:
+        """The user's settings the run was started with"""
+        return UserSettings.model_validate(
+            RunInputWrite.model_validate_json(
+                await self.runtime.runs.get_input(run_id)
+            ).turn.forwarded_props
+            or {}
+        )
 
     async def latest_runs(self, thread_ids: Sequence[UUID]) -> dict[UUID, RunRead]:
         """Each thread's newest run that started or waits to start, but one whose
@@ -307,8 +321,8 @@ class Runner:
             await self._registry.end_run(run.run_id)
 
     async def wake(self, message: OutboxMessageRead) -> bool:
-        """Starts a run on the wake's thread, behind its other runs, unless the thread
-        is gone or waits for the user, whose next run tells the news"""
+        """Starts a run on the wake's thread, behind its other runs, with the user's
+        settings of its latest run, unless the thread is gone or waits for the user"""
         wake = ThreadWakePayload.model_validate_json(message.message)
         thread = await get_thread_by_id(self._sessions, wake.thread_id)
         if thread is None:
@@ -324,11 +338,9 @@ class Runner:
             return True
         woken = await self.runtime.runs.get(UUID(wake.run_id))
         run_id = uuid5(woken.run_id, "wake")
-        graph_id = (
-            (await self.runtime.runs.list(thread_ids=[thread.id], page_size=1))
-            .runs[0]
-            .graph_id
-        )
+        latest = (
+            await self.runtime.runs.list(thread_ids=[thread.id], page_size=1)
+        ).runs[0]
         token = context.attach(
             TraceContextTextMapPropagator().extract(
                 {} if woken.traceparent is None else {"traceparent": woken.traceparent}
@@ -336,7 +348,7 @@ class Runner:
         )
         try:
             await self.start_run(
-                graph_id,
+                latest.graph_id,
                 RunInputWrite(
                     turn=RunAgentInput(
                         thread_id=str(thread.id),
@@ -345,7 +357,12 @@ class Runner:
                         messages=[],
                         tools=[],
                         context=[],
-                        forwarded_props={"mode": Mode.normal},
+                        forwarded_props={
+                            "mode": Mode.normal,
+                            **(await self.user_settings(latest.run_id)).model_dump(
+                                mode="json"
+                            ),
+                        },
                     ),
                     user_id=thread.user_id,
                     client_id=WAKE_CLIENT,

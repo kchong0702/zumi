@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from uuid import UUID
 
 from ag_ui.core import RunAgentInput, UserMessage
@@ -10,7 +9,6 @@ from agent_runtime import (
     ThreadNotIdle,
     ThreadStatus,
 )
-from langgraph.store.base import BaseStore
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
@@ -36,7 +34,6 @@ class RunService:
         registry: RunRegistry | None,
         agents: dict[ThreadKind, Executable],
         threads: ThreadService,
-        store: Callable[[], BaseStore],
     ) -> None:
         """Holds the sessions, the runner, the run registry, the agent of each thread
         kind, the thread service and the learner store"""
@@ -45,7 +42,6 @@ class RunService:
         self._registry = registry
         self._agents = agents
         self._threads = threads
-        self._store = store
 
     async def _answer_to_save(
         self,

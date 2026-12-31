@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextlib import aclosing, asynccontextmanager
 from typing import NotRequired
 from uuid import UUID, uuid4
@@ -129,10 +129,10 @@ async def test_a_cancel_while_an_event_is_sent_stays_itself_when_the_agent_close
 
     @asynccontextmanager
     async def open_graph(
-        run_id: UUID, run_tokens: None, user_id: UUID
+        run_id: UUID, run_tokens: None, user_id: UUID, off: Collection[str]
     ) -> AsyncIterator[CompiledStateGraph]:
         async with (
-            served.open_graph(run_id, run_tokens, user_id) as graph,
+            served.open_graph(run_id, run_tokens, user_id, off) as graph,
             anyio.create_task_group(),
         ):
             yield graph

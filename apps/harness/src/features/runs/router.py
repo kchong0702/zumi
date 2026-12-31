@@ -41,7 +41,6 @@ def get_run_service(
         request.app.state.registry,
         request.app.state.agents,
         threads,
-        lambda: request.app.state.store,
     )
 
 

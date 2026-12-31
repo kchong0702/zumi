@@ -193,9 +193,12 @@ class AnswerToSave(BaseModel):
     """The messageId the answer was sent under"""
 
 
-class ForwardedProps(BaseModel):
+class UserSettings(BaseModel):
     model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
+        frozen=True,
+        use_attribute_docstrings=True,
+        alias_generator=to_camel,
+        populate_by_name=True,
     )
 
     mode: Mode = Mode.normal

@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import AbstractAsyncContextManager
 from uuid import UUID
 
@@ -33,8 +33,9 @@ class Executable(BaseModel):
     agent saves no answers"""
 
     open_graph: Callable[
-        [UUID, RunTokenAuth | None, UUID],
+        [UUID, RunTokenAuth | None, UUID, Collection[str]],
         AbstractAsyncContextManager[CompiledStateGraph],
     ]
     """Opens the agent's graph for one run with anything the run holds open, such as a
-    browser, given the run's id, its tokens, none without an MCP server, and its user"""
+    browser, given the run's id, its tokens, none without an MCP server, its user and
+    what the user switched off"""
