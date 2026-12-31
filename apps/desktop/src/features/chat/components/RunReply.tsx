@@ -2,7 +2,7 @@ import { Check, LoaderCircle } from "lucide-react";
 import type { ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import type en from "@/i18n/locales/en.json";
-import type { Run } from "../state/chatStore";
+import { isAsked, type Run } from "../state/chatStore";
 import Bubble from "./Bubble";
 import styles from "./RunReply.module.css";
 
@@ -21,6 +21,7 @@ export default function RunReply({
 }) {
   const { t, i18n } = useTranslation();
   const running = run.state.status === "running";
+  const asked = isAsked(run);
   return (
     <>
       {run.parts.map((part, index) => {
@@ -57,10 +58,11 @@ export default function RunReply({
           )
         );
       })}
-      {(run.state.status === "stopped" || run.state.status === "joined") && (
-        <p className={styles.note}>{t(`chat.${run.state.status}`)}</p>
-      )}
-      {run.state.status === "failed" && (
+      {asked &&
+        (run.state.status === "stopped" || run.state.status === "joined") && (
+          <p className={styles.note}>{t(`chat.${run.state.status}`)}</p>
+        )}
+      {asked && run.state.status === "failed" && (
         <p role="alert" className={styles.failure}>
           {t(`chat.failures.${run.state.reason}`)}
         </p>

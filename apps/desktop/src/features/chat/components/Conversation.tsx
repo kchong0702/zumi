@@ -18,6 +18,7 @@ import {
   useOlderMessages,
   useSteadyScroll,
 } from "../hooks/useChat";
+import { partsOf, textOf } from "../lib/attachments";
 import styles from "./Conversation.module.css";
 
 export default function Conversation({
@@ -98,7 +99,9 @@ export default function Conversation({
           {entries.map((entry) =>
             entry.kind === "run" ? (
               <Fragment key={entry.run.id}>
-                {!entry.run.approval && <UserMessage run={entry.run} />}
+                {entry.run.content.length > 0 && (
+                  <UserMessage run={entry.run} />
+                )}
                 <RunReply run={entry.run} Answer={Answer} />
               </Fragment>
             ) : entry.kind === "experiment" ? (

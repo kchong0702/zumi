@@ -47,6 +47,9 @@ export const isOpen = ({ state }: Run) =>
   state.status === "queued" ||
   state.status === "running";
 
+export const isAsked = ({ content, approval, answer }: Run) =>
+  Boolean(content.length || approval || answer);
+
 export const isBusy = (runs: Run[], threadId: string) =>
   runs.some(
     (run) =>

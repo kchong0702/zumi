@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import type { Message } from "../api/chat";
+import { partsOf } from "../lib/attachments";
 import type { Approval } from "../api/approvals";
 import type { Experiment } from "../api/experiments";
 import type { Quiz } from "../api/quizzes";
@@ -15,7 +16,7 @@ import {
 } from "../queries/chat";
 import { reloadExperiments } from "../queries/experiments";
 import { messagesQueryOptions } from "../queries/messages";
-import { useChatStore, type Run } from "../state/chatStore";
+import { isAsked, useChatStore, type Run } from "../state/chatStore";
 import { connect, followUnanswered } from "../state/connection";
 import { useApprovals } from "./useApprovals";
 import { useExperiments } from "./useExperiments";
@@ -45,8 +46,24 @@ export function conversationOf(
     ]);
   for (const run of runs) {
     if (run.state.status === "deleted") byRun.delete(run.id);
-    else if (run.state.status !== "unknown")
-      byRun.set(run.id, [{ kind: "run", run }]);
+    else if (run.state.status !== "unknown") {
+      const asked = messages.find(
+        ({ runId, role }) => runId === run.id && role === "user",
+      );
+      byRun.set(run.id, [
+        {
+          kind: "run",
+          run:
+            isAsked(run) || !asked
+              ? run
+              : {
+                  ...run,
+                  content: partsOf(asked.content),
+                  sentAt: asked.createdAt,
+                },
+        },
+      ]);
+    }
   }
   for (const experiment of experiments)
     byRun.get(experiment.runId)?.push({ kind: "experiment", experiment });
@@ -121,6 +138,15 @@ export function useConversation(subject?: string) {
     void queryClient.invalidateQueries({ queryKey: ["approvals"] });
     void reloadExperiments(queryClient);
   }, [loaded, queryClient]);
+
+  const { refetch } = history;
+  const started = runs.findLast(
+    (run) => run.threadId === threadId && !isAsked(run),
+  )?.id;
+
+  useEffect(() => {
+    if (started) void refetch();
+  }, [refetch, started]);
 
   return {
     ...conversation,
