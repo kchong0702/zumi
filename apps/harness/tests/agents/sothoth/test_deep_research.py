@@ -24,7 +24,7 @@ from src.agents.sothoth.middlewares.sources_middleware import without_source_lis
 from src.agents.sothoth.tools import fetch_source_tool
 from src.app.agui.events import NOT_FINISHED, _turn_down
 from src.core.config import (
-    CompletionGateSettings,
+    CitationSettings,
     DeepResearchSettings,
     WikiSettings,
     get_settings,
@@ -108,7 +108,7 @@ def _graph(
         run_id,
         wiki,
         reader,
-        gate=CompletionGateSettings(max_repairs=1),
+        citations=CitationSettings(max_repairs=1),
         support=support,
         results=_no_results,
     )
