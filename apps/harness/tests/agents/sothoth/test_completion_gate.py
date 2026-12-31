@@ -41,7 +41,6 @@ from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.wiki import PagesFailedChecks
 from tests.agents.sothoth.test_sources import (
-    PAGES,
     _call,
     _ledger,
     _reader,
@@ -111,7 +110,7 @@ def _graph(
     run_id: UUID,
     wiki: Path,
     model: ScriptedChatModel,
-    support: Support,
+    support: Support | None,
     gate: CompletionGateSettings = ONE_REPAIR,
     save: Callable[[], Awaitable[None]] | None = None,
     listed: bool = False,
@@ -143,7 +142,6 @@ def _graph(
                 crossref or Crossref(),
                 results or partial(list_run_results, sessions, run_id),
                 gate,
-                None,
             ),
         ],
         routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
@@ -321,6 +319,21 @@ async def test_a_sentence_that_cites_nothing_is_checked_with_no_lines(
         "Couldn't verify: ` Kubernetes came out in 2014. `\n\n"
         "Kubernetes came out in 2014. [unverified]"
     )
+
+
+async def test_with_the_support_check_off_a_sentence_that_cites_nothing_passes(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    model = ScriptedChatModel(replies=[AIMessage("Kubernetes came out in 2014.")])
+
+    state = await _ask(
+        _graph(sessions, run_id, tmp_path, model, None),
+        "When did Kubernetes come out?",
+    )
+
+    assert "lines it cites and checks" not in model.requests[0][0].text
+    assert state["messages"][-1].text == "Kubernetes came out in 2014."
+    assert _outcomes(state) == ["passed"]
 
 
 async def test_the_answer_ends_with_the_sources_it_cites_and_when_each_was_read(
@@ -686,77 +699,18 @@ def _logged(metrics: dict[str, float]) -> Results:
     return results
 
 
-async def test_a_typed_number_a_run_logged_is_sent_back_naming_each_metric_it_equals(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    model = ScriptedChatModel(
-        replies=[AIMessage("We split the data 2 ways."), AIMessage("We split it.")]
-    )
-
-    await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"seed": 2, "folds": 2, "accuracy": 0.9}),
-        ),
-        "How was it split?",
-    )
-
-    assert _sent_back(model.requests[1]).splitlines()[3] == (
-        "  2 is the value [run_1:seed] or [run_1:folds] logged: if you mean that "
-        "result, write its citation instead; if not, write the number another way, "
-        "such as in words, or cite source lines that write it"
-    )
-
-
-async def test_a_logged_number_passes_in_a_sentence_only_when_the_cited_lines_write_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    written = f"Dr. Smith wrote the first one in 2015 [{PODS}:3]."
-    model = ScriptedChatModel(
-        replies=[
-            FETCH_PODS,
-            AIMessage(f"{written} Accuracy was 0.912346 [{PODS}:2]."),
-            AIMessage(written),
-        ]
-    )
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"year": 2015, "accuracy": 0.912346}),
-        ),
-        "What happened?",
-    )
-
-    told = _sent_back(model.requests[2])
-    assert "0.912346 is the value [run_1:accuracy] logged" in told
-    assert "2015" not in told
-    assert state["messages"][-1].text == written
-    assert _outcomes(state) == ["sent_back", "passed"]
-
-
-async def test_a_logged_number_passes_only_with_the_sign_the_cited_lines_write(
+@pytest.mark.parametrize(
+    "written",
+    ["0.91", "0.912", "0.9123", "91.2%", "91 %", "1"],
+)
+async def test_a_result_s_number_passes_rounded_to_its_decimals_or_as_a_percent(
     sessions: async_sessionmaker[AsyncSession],
     run_id: UUID,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    written: str,
 ):
-    monkeypatch.setitem(PAGES, "https://example.org/drift.json", b'{"drift": -0.9}')
-    drift = source_id(text_sha256('{"drift": -0.9}'))
     model = ScriptedChatModel(
-        replies=[
-            _call("fetch_source", "call-1", url="https://example.org/drift.json"),
-            AIMessage(f"It reaches 0.9 accuracy [{drift}:1]."),
-            AIMessage(f"It drifts by -0.9 [{drift}:1]."),
-        ]
+        replies=[AIMessage(f"Accuracy was {written} [run_1:accuracy].")]
     )
 
     state = await _ask(
@@ -766,31 +720,46 @@ async def test_a_logged_number_passes_only_with_the_sign_the_cited_lines_write(
             tmp_path,
             model,
             Support(),
-            results=_logged({"accuracy": 0.9}),
+            results=_logged({"accuracy": 0.912346}),
         ),
-        "How far does it drift?",
+        "How accurate was it?",
     )
 
-    assert "0.9 is the value [run_1:accuracy] logged" in _sent_back(model.requests[2])
-    assert state["messages"][-1].text == f"It drifts by -0.9 [{drift}:1]."
-    assert _outcomes(state) == ["sent_back", "passed"]
+    assert _outcomes(state) == ["passed"]
+    assert state["messages"][-1].text == f"Accuracy was {written} [run_1:accuracy]."
 
 
 @pytest.mark.parametrize(
-    "answer",
+    ("answer", "reason"),
     [
-        "The bound is 1e1000000.",
-        "The bound is 1e99999999999999999999.",
-        "It was 0.10000000000000000000000000001.",
+        (
+            "Accuracy was 0.92 [run_1:accuracy].",
+            (
+                "0.92 isn't what run_1 logged, accuracy = 0.912346: write it rounded "
+                "to the decimals you show, or as a percent"
+            ),
+        ),
+        (
+            "Accuracy was [run_1:accuracy].",
+            (
+                "write the number [run_1:accuracy] cites right before it, as in "
+                "0.912346 [run_1:accuracy]"
+            ),
+        ),
+        (
+            "Accuracy was 0.91 [run_1:loss].",
+            "run_1 logged no loss: it logged accuracy",
+        ),
     ],
 )
-async def test_a_typed_number_no_logged_value_equals_passes(
+async def test_a_result_s_missing_or_wrong_number_is_sent_back_saying_why(
     sessions: async_sessionmaker[AsyncSession],
     run_id: UUID,
     tmp_path: Path,
     answer: str,
+    reason: str,
 ):
-    model = ScriptedChatModel(replies=[AIMessage(answer)])
+    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage("It was high.")])
 
     state = await _ask(
         _graph(
@@ -799,361 +768,13 @@ async def test_a_typed_number_no_logged_value_equals_passes(
             tmp_path,
             model,
             Support(),
-            results=_logged({"accuracy": 0.1}),
+            results=_logged({"accuracy": 0.912346}),
         ),
-        "How big is it?",
+        "How accurate was it?",
     )
 
-    assert state["messages"][-1].text == answer
-    assert _outcomes(state) == ["passed"]
-
-
-async def test_a_typed_zero_with_an_exponent_too_large_for_a_decimal_equals_a_logged_zero(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    model = ScriptedChatModel(
-        replies=[
-            AIMessage("Errors were 0e1000000000000000000."),
-            AIMessage("Errors were [run_1:errors]."),
-        ]
-    )
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"errors": 0.0}),
-        ),
-        "How many errors?",
-    )
-
-    assert "[run_1:errors]" in _sent_back(model.requests[1])
+    assert reason in _sent_back(model.requests[1])
     assert _outcomes(state) == ["sent_back", "passed"]
-
-
-async def test_a_cited_line_writing_a_number_too_large_for_a_decimal_passes(
-    sessions: async_sessionmaker[AsyncSession],
-    run_id: UUID,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    page = b'{"bound": 1e99999999999999999999}'
-    monkeypatch.setitem(PAGES, "https://example.org/bound.json", page)
-    bound = source_id(text_sha256(page.decode()))
-    answer = f"The page gives a bound [{bound}:1]."
-    model = ScriptedChatModel(
-        replies=[
-            _call("fetch_source", "call-1", url="https://example.org/bound.json"),
-            AIMessage(answer),
-        ]
-    )
-
-    state = await _ask(
-        _graph(sessions, run_id, tmp_path, model, Support()), "What bound?"
-    )
-
-    assert state["messages"][-1].text == answer
-    assert _outcomes(state) == ["passed"]
-
-
-async def test_a_logged_number_inside_a_word_or_a_date_passes_and_a_bare_one_fails(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    passing = "GPT-4 scored [run_1:accuracy] on 2026-12-01."
-    model = ScriptedChatModel(
-        replies=[AIMessage(f"{passing} It used 4 seeds."), AIMessage(passing)]
-    )
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"accuracy": 0.9, "seeds": 4, "month": 12, "day": 1}),
-        ),
-        "How did GPT-4 do?",
-    )
-
-    assert _sent_back(model.requests[1]).splitlines()[2:4] == [
-        "- It used 4 seeds.",
-        (
-            "  4 is the value [run_1:seeds] logged: if you mean that result, write "
-            "its citation instead; if not, write the number another way, such as in "
-            "words, or cite source lines that write it"
-        ),
-    ]
-    assert state["messages"][-1].text == (
-        "GPT-4 scored \u20660.9\u2069 [run_1:accuracy] on 2026-12-01."
-    )
-    assert _outcomes(state) == ["sent_back", "passed"]
-
-
-async def test_a_result_citation_with_anything_typed_next_to_it_fails_and_shows_no_value(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    model = ScriptedChatModel(
-        replies=[
-            AIMessage(
-                "Accuracy was -[run_1:accuracy]. Loss was \u2212[run_1:loss]. It "
-                "was 0.912346 [run_1:accuracy]."
-            ),
-            AIMessage("Accuracy was -[run_1:accuracy]. Loss was [run_1:loss]."),
-        ]
-    )
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"accuracy": 0.912346, "loss": 0.5}),
-        ),
-        "How accurate was it?",
-    )
-
-    told = _sent_back(model.requests[1])
-    assert (
-        "[run_1:accuracy] doesn't stand alone: write it right after a letter that "
-        "has case, such as a Latin, Greek or Cyrillic one, and one space, as in "
-        "Accuracy was [run_1:accuracy], and end it with a space, a tab, a line break "
-        "or the answer's end, with at most one of . , ; ! ? between; or write it as "
-        "all of a table cell's text, as in | [run_1:accuracy] |; its value from the "
-        "run's log is written before it, so never write it at a line's start, after "
-        "a list marker, a digit, a sign, : or =, or in brackets or emphasis" in told
-    )
-    assert "[run_1:loss] doesn't stand alone" in told
-    assert told.count("[run_1:accuracy] doesn't stand alone") == 2
-    assert state["messages"][-1].text == (
-        "Couldn't verify: ` Accuracy was -[run_1:accuracy]. `\n\n"
-        "Accuracy was -[run_1:accuracy]. [unverified] Loss was \u20660.5\u2069 "
-        "[run_1:loss]."
-    )
-    assert _outcomes(state) == ["sent_back", "unverified"]
-
-
-async def test_the_unverified_marker_never_lets_a_failing_result_citation_show_a_value(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    answer = "Accuracy was [run_1:accuracy]!1"
-    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"accuracy": 0.912346}),
-        ),
-        "How accurate was it?",
-    )
-
-    assert state["messages"][-1].text == (
-        "Couldn't verify: ` Accuracy was [run_1:accuracy]! `\n\n"
-        "Accuracy was [run_1:accuracy]! [unverified]1"
-    )
-    assert _outcomes(state) == ["sent_back", "unverified"]
-
-
-async def test_a_result_whose_value_markdown_would_strike_fails_and_shows_no_value(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    answer = "Accuracy was [run_1:accuracy] ~~then~~."
-    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"accuracy": 0.912346}),
-        ),
-        "How accurate was it?",
-    )
-
-    assert (
-        "[run_1:accuracy]'s value wouldn't show as plain text: write it in a "
-        "paragraph, a list item, a quote or a table cell"
-        in _sent_back(model.requests[1])
-    )
-    assert (
-        state["messages"][-1].text
-        == f"Couldn't verify: ` {answer} `\n\n{answer} [unverified]"
-    )
-    assert _outcomes(state) == ["sent_back", "unverified"]
-
-
-async def test_a_result_cited_in_an_answer_holding_the_value_stand_in_fails_naming_it(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    answer = "Accuracy was [run_1:accuracy]. \ue000"
-    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"accuracy": 0.912346}),
-        ),
-        "How accurate was it?",
-    )
-
-    assert "no U+E000, a private use character the check uses" in _sent_back(
-        model.requests[1]
-    )
-    assert _outcomes(state) == ["sent_back", "unverified"]
-
-
-async def test_a_bidirectional_control_fails_its_sentence_and_never_reorders_a_value(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    answer = "\u202eAccuracy was [run_1:accuracy]."
-    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"accuracy": 0.912346}),
-        ),
-        "How accurate was it?",
-    )
-
-    assert "bidirectional controls are written in or around it: U+202E;" in (
-        _sent_back(model.requests[1])
-    )
-    assert state["messages"][-1].text == (
-        "Couldn't verify: ` U+202EAccuracy was [run_1:accuracy]. `\n\n"
-        "U+202EAccuracy was \u20660.912346\u2069 [run_1:accuracy]. [unverified]"
-    )
-    assert _outcomes(state) == ["sent_back", "unverified"]
-
-
-@pytest.mark.parametrize(
-    ("logged", "shown"),
-    [
-        (1234567.0, "1234567"),
-        (10**22, "1e+22"),
-        (0.123456789, "0.123456789"),
-        (1e22, "1e+22"),
-        (-2.5e-07, "-2.5e-07"),
-    ],
-)
-async def test_a_cited_result_shows_its_value_exactly_as_logged(
-    sessions: async_sessionmaker[AsyncSession],
-    run_id: UUID,
-    tmp_path: Path,
-    logged: float,
-    shown: str,
-):
-    model = ScriptedChatModel(replies=[AIMessage("Count was [run_1:count].")])
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"count": logged}),
-        ),
-        "How many?",
-    )
-
-    assert state["messages"][-1].text == f"Count was \u2066{shown}\u2069 [run_1:count]."
-    assert _outcomes(state) == ["passed"]
-
-
-@pytest.mark.parametrize("typed", ["1234567", "1,234,567", "1.234567e6"])
-async def test_a_logged_value_typed_in_another_form_still_fails(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path, typed: str
-):
-    model = ScriptedChatModel(
-        replies=[AIMessage(f"We ran {typed} trials."), AIMessage("We ran trials.")]
-    )
-
-    await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"trials": 1234567.0}),
-        ),
-        "How many trials?",
-    )
-
-    assert f"{typed} is the value [run_1:trials] logged" in (
-        _sent_back(model.requests[1])
-    )
-
-
-@pytest.mark.parametrize("value", ["0.912346", "0.5"])
-async def test_a_result_s_value_copied_from_the_gate_is_written_again_from_the_log(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path, value: str
-):
-    model = ScriptedChatModel(
-        replies=[AIMessage(f"Accuracy was \u2066{value}\u2069 [run_1:accuracy].")]
-    )
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"accuracy": 0.912346}),
-        ),
-        "How accurate was it?",
-    )
-
-    assert state["messages"][-1].text == (
-        "Accuracy was \u20660.912346\u2069 [run_1:accuracy]."
-    )
-    assert _outcomes(state) == ["passed"]
-
-
-@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
-async def test_a_value_the_gate_never_writes_is_not_removed_and_fails_its_sentence(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path, value: str
-):
-    answer = f"Accuracy was \u2066{value}\u2069 [run_1:accuracy]."
-    model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
-
-    state = await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"accuracy": 0.912346}),
-        ),
-        "How accurate was it?",
-    )
-
-    assert "bidirectional controls are written in or around it: U+2066, U+2069;" in (
-        _sent_back(model.requests[1])
-    )
-    assert _outcomes(state) == ["sent_back", "unverified"]
 
 
 @pytest.mark.parametrize(
@@ -1166,7 +787,7 @@ async def test_a_bidirectional_control_left_in_the_answer_shows_as_its_code_poin
     control: str,
     shown: str,
 ):
-    answer = f"Pods run containers{control}. Accuracy was [run_1:accuracy]."
+    answer = f"Pods run containers{control}. Accuracy was 0.91 [run_1:accuracy]."
     model = ScriptedChatModel(replies=[AIMessage(answer), AIMessage(answer)])
 
     state = await _ask(
@@ -1183,60 +804,9 @@ async def test_a_bidirectional_control_left_in_the_answer_shows_as_its_code_poin
 
     assert MarkdownIt("commonmark").render(state["messages"][-1].text) == (
         f"<p>Couldn't verify: <code>Pods run containers{shown}.</code></p>\n"
-        f"<p>Pods run containers{shown}. [unverified] Accuracy was "
-        "\u20660.912346\u2069 [run_1:accuracy].</p>\n"
+        f"<p>Pods run containers{shown}. [unverified] Accuracy was 0.91 "
+        "[run_1:accuracy].</p>\n"
     )
-
-
-@pytest.mark.parametrize(
-    ("answer", "reason"),
-    [
-        (
-            "Accuracy was .912346 [run_1:accuracy].",
-            ".912346 is the value [run_1:accuracy] logged",
-        ),
-        (
-            "Accuracy was \u22120.912346 [run_1:accuracy].",
-            "\u22120.912346 is the value [run_1:accuracy] logged",
-        ),
-        (
-            "Accuracy was .912346, as [run_1:accuracy] shows.",
-            ".912346 is the value [run_1:accuracy] logged",
-        ),
-        (
-            "The loss moved by \u22120.912346.",
-            "\u22120.912346 is the value [run_1:accuracy] logged",
-        ),
-        (
-            "Accuracy ranged 0.9-0.912346.",
-            "0.912346 is the value [run_1:accuracy] logged",
-        ),
-    ],
-)
-async def test_a_logged_number_typed_with_a_sign_or_no_leading_digit_still_fails(
-    sessions: async_sessionmaker[AsyncSession],
-    run_id: UUID,
-    tmp_path: Path,
-    answer: str,
-    reason: str,
-):
-    model = ScriptedChatModel(
-        replies=[AIMessage(answer), AIMessage("Accuracy was [run_1:accuracy].")]
-    )
-
-    await _ask(
-        _graph(
-            sessions,
-            run_id,
-            tmp_path,
-            model,
-            Support(),
-            results=_logged({"accuracy": 0.912346}),
-        ),
-        "How accurate was it?",
-    )
-
-    assert reason in _sent_back(model.requests[1])
 
 
 async def _traced_ask(graph: CompiledStateGraph, question: str) -> str:

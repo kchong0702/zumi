@@ -134,8 +134,6 @@ upload_max_pages = 300
 max_cited_lines = 3
 max_repairs = 2
 max_concurrent_checks = 4
-max_claims = 200
-max_answer_chars = 40000
 support_model = "glm-5.3"
 support_max_tokens = 4000
 

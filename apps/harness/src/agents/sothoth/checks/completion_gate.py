@@ -1,8 +1,7 @@
 import asyncio
 import re
-from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import cache
 from pathlib import Path
 from string import Template
@@ -25,7 +24,6 @@ from z0_guardrail import untrusted
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.checks.check_support import SupportVerdict
-from src.agents.sothoth.errors import AnswerUnfinished
 from src.agents.sothoth.middlewares.deep_research import DeepResearchState
 from src.agents.sothoth.middlewares.sources_middleware import (
     SourcesState,
@@ -36,13 +34,11 @@ from src.infrastructure import log_check
 from src.infrastructure.experiments import rendered
 from src.infrastructure.sources import (
     Claim,
+    ResultCitation,
     SourceReader,
     claims,
     controls,
-    decimal,
     fenced,
-    numbers,
-    result_values,
 )
 
 UNVERIFIED = "[unverified]"
@@ -53,37 +49,24 @@ NOTICE = "Couldn't verify:"
 """What starts the paragraph the gate puts first in an answer it shows with claims
 that failed it, listing each of them"""
 
-TOO_LONG = "This answer was too long to check; none of it is verified."
-"""The paragraph the gate puts first in an answer it shows with more characters than
-it checks, in place of listing the whole answer"""
-
-_WRITTEN = re.compile(
-    rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}|\u2066-?[0-9]+(?:\.[0-9]+)?"
-    r"(?:e[-+][0-9]+)?\u2069 (?=\[run_[0-9]+:)"
-)
+_WRITTEN = re.compile(rf"(?<![ \t])[ \t]*{re.escape(UNVERIFIED)}")
 """What the gate writes in an answer: UNVERIFIED, with the spaces and tabs before it,
-matched only from the first of them, so a long run of them is read once, and a cited
-result's value, inside its isolate, before the citation"""
+matched only from the first of them, so a long run of them is read once"""
 
 GateCheck = Literal[
-    "answer_unfinished",
-    "answer_length",
     "citation_format",
     "direction_control",
     "source_read",
     "quote_exists",
-    "experiment_honesty",
+    "experiment_numbers",
     "supported",
     "support_unchecked",
     "not_retracted",
     "retraction_unchecked",
-    "note_written",
 ]
-"""A check of the gate; answer_unfinished is the answer being empty or cut off, with
-no normalized_finish_reason or one but stop or tool_call, answer_length is it holding
-more claims or characters than the gate checks, support_unchecked is the support
-check failing to run, not_retracted checks that Crossref records no cited DOI
-retracted, retraction_unchecked is Crossref failing to answer and note_written that the run wrote the plan's note in the wiki"""
+"""A check of the gate; support_unchecked is the support check failing to run,
+not_retracted checks that Crossref records no cited DOI retracted and
+retraction_unchecked is Crossref failing to answer"""
 
 Retraction = Literal["retracted", "not_retracted", "not_applicable", "unchecked"]
 """What Crossref says of a cited source's DOI: not_applicable for a source with no
@@ -94,9 +77,6 @@ CheckSupport = Callable[[str, Sequence[str]], Awaitable[SupportVerdict]]
 
 Retracted = Callable[[str], Awaitable[bool | None]]
 """Whether Crossref records a DOI retracted, none when it holds no record of it"""
-
-WrittenPages = Callable[[], Awaitable[frozenset[str]]]
-"""The files the run wrote in the wiki, by their paths from its root"""
 
 Results = Callable[[], Awaitable[Mapping[int, Mapping[str, float]]]]
 """The metrics each experiment run the run's research agent started logged, by
@@ -153,6 +133,14 @@ def _gate_prompt() -> Template:
 
 
 @cache
+def _support_prompt() -> str:
+    """What the model is told about the support check"""
+    return read_prompt(
+        Path(__file__).parents[1] / "prompts/checks/completion_gate_support.md"
+    )
+
+
+@cache
 def _repair_prompt() -> Template:
     """What the model is told when it is sent back to fix failing claims"""
     return Template(
@@ -172,112 +160,58 @@ def _deep_repair_prompt() -> Template:
     )
 
 
-@cache
-def _unfinished_prompt() -> str:
-    """What the model is told when its answer is empty or cut off"""
-    return read_prompt(
-        Path(__file__).parents[1] / "prompts/checks/completion_gate_unfinished.md"
-    )
+def _matches(written: str, logged: float) -> bool:
+    """Whether written, a number or a percent, is logged rounded to the decimals
+    written"""
+    try:
+        number = Decimal(written.removesuffix("%").strip().replace("\u2212", "-"))
+    except InvalidOperation:
+        return False
+    value = Decimal(rendered(logged)) * (100 if written.endswith("%") else 1)
+    return value.quantize(number, ROUND_HALF_UP) == number
 
 
-@cache
-def _shorten_prompt() -> Template:
-    """What the model is told when its answer is too long to check"""
-    return Template(
-        read_prompt(
-            Path(__file__).parents[1] / "prompts/checks/completion_gate_shorten.md"
+def _number_failure(
+    result: ResultCitation, logged: Mapping[int, Mapping[str, float]]
+) -> ClaimFailure | None:
+    """Why the number written before result fails: its run isn't one of logged, the
+    run logged no such metric, no number is written right before it, or the number
+    isn't the logged value rounded to its decimals or as a percent"""
+    metrics = logged.get(result.run)
+    if metrics is None:
+        reason = f"run_{result.run} isn't a run of run_experiment in this turn"
+    elif result.metric not in metrics:
+        reason = f"run_{result.run} logged no {result.metric}: it logged " + (
+            ", ".join(metrics) or "no metrics"
         )
-    )
-
-
-def _honesty_failures(
-    claim: Claim,
-    cited: Sequence[str],
-    logged: Mapping[int, Mapping[str, float]],
-    by_value: Mapping[Decimal, Sequence[str]],
-) -> list[ClaimFailure]:
-    """Why claim fails experiment honesty: each result it cites stands alone, has its
-    value shown as plain text and is a metric a run in logged logged, and it types no
-    number a run logged, sign aside, that the lines it cites, cited, don't write with
-    the same sign; by_value gives the results that logged each value"""
-    failures: list[ClaimFailure] = [
-        {
-            "check": "experiment_honesty",
-            "reason": f"{result.written} doesn't stand alone: write it right after "
-            "a letter that has case, such as a Latin, Greek or Cyrillic one, and one "
-            f"space, as in Accuracy was {result.written}, and end it with a space, a "
-            "tab, a line break or the answer's end, with at most one of . , ; ! ? "
-            "between; or write it as all of a table cell's text, as in | "
-            f"{result.written} |; its value from the run's log is written before it, "
-            "so never write it at a line's start, after a list marker, a digit, a "
-            "sign, : or =, or in brackets or emphasis",
-        }
-        for result in claim.results
-        if not result.alone
-    ]
-    failures.extend(
-        {
-            "check": "experiment_honesty",
-            "reason": f"{result.written}'s value wouldn't show as plain text: write it "
-            "in a paragraph, a list item, a quote or a table cell, not a heading, "
-            "outside emphasis, links and images, in a paragraph or cell with no ~ "
-            "outside code, and when the answer cites a result, write no raw HTML, no $ "
-            "anywhere in it outside code and no U+E000, a private use character the "
-            "check uses, anywhere in it, code included",
-        }
-        for result in claim.results
-        if result.alone and not result.plain
-    )
-    for result in claim.results:
-        metrics = logged.get(result.run)
-        if metrics is None:
-            failures.append(
-                {
-                    "check": "experiment_honesty",
-                    "reason": f"run_{result.run} isn't a run of run_experiment in "
-                    "this turn",
-                }
-            )
-        elif result.metric not in metrics:
-            failures.append(
-                {
-                    "check": "experiment_honesty",
-                    "reason": f"run_{result.run} logged no {result.metric}: it logged "
-                    + (", ".join(metrics) or "no metrics"),
-                }
-            )
-    quoted = {decimal(number) for line in cited for number in numbers(line)}
-    for number in claim.numbers:
-        typed = decimal(number)
-        if typed is None or typed in quoted:
-            continue
-        cites = by_value.get(typed.copy_abs(), [])
-        if cites:
-            failures.append(
-                {
-                    "check": "experiment_honesty",
-                    "reason": f"{number} is the value {' or '.join(cites)} logged: if "
-                    "you mean that result, write its citation instead; if not, write "
-                    "the number another way, such as in words, or cite source lines "
-                    "that write it",
-                }
-            )
-    return failures
+    elif result.value is None:
+        reason = (
+            f"write the number {result.written} cites right before it, as in "
+            f"{rendered(metrics[result.metric])} {result.written}"
+        )
+    elif not _matches(result.value, metrics[result.metric]):
+        reason = (
+            f"{result.value} isn't what run_{result.run} logged, "
+            f"{result.metric} = {rendered(metrics[result.metric])}: write it rounded "
+            "to the decimals you show, or as a percent"
+        )
+    else:
+        return None
+    return {"check": "experiment_numbers", "reason": reason}
 
 
 def code_failures(
     claim: Claim,
     snapshots: Mapping[str, Sequence[str]],
     logged: Mapping[int, Mapping[str, float]],
-    by_value: Mapping[Decimal, Sequence[str]],
     max_lines: int,
     retractions: Mapping[str, Retraction],
 ) -> list[ClaimFailure]:
-    """Why claim fails the code checks: each source id written as a citation naming
-    at most max_lines lines, of a snapshot in snapshots, that has those lines and that
-    retractions says neither is retracted nor went unchecked, no bidirectional
-    control, and experiment honesty against the results in logged, by_value giving
-    the results that logged each value"""
+    """Why claim fails the code checks, in order: each source id written as a
+    citation naming at most max_lines lines, of a snapshot in snapshots, that has
+    those lines, each cited result's number matching what its run in logged logged,
+    and retractions saying no cited source is retracted or went unchecked; then no
+    bidirectional control"""
     failures: list[ClaimFailure] = [
         {
             "check": "citation_format",
@@ -288,17 +222,6 @@ def code_failures(
         }
         for stray in claim.stray_ids
     ]
-    if claim.direction_controls:
-        failures.append(
-            {
-                "check": "direction_control",
-                "reason": "bidirectional controls are written in or around it: "
-                f"{', '.join(claim.direction_controls)}; remove them, since they can "
-                "show the answer's text in another order than the one checked, and "
-                "write none anywhere in the answer, code included, as a character or "
-                "as a character reference such as &rlm;",
-            }
-        )
     for citation in claim.citations:
         lines = snapshots.get(citation.source_id)
         if citation.first < 1 or citation.last < citation.first:
@@ -333,52 +256,40 @@ def code_failures(
                     f"doesn't have: it has {len(lines)}",
                 }
             )
-        elif retractions.get(citation.source_id) == "retracted":
+    failures.extend(
+        failure
+        for result in claim.results
+        if (failure := _number_failure(result, logged)) is not None
+    )
+    for source_id in dict.fromkeys(citation.source_id for citation in claim.citations):
+        if retractions.get(source_id) == "retracted":
             failures.append(
                 {
                     "check": "not_retracted",
-                    "reason": f"{citation.source_id} is retracted, as Crossref "
-                    "records for its DOI",
+                    "reason": f"{source_id} is retracted, as Crossref records for "
+                    "its DOI",
                 }
             )
-        elif retractions.get(citation.source_id) == "unchecked":
+        elif retractions.get(source_id) == "unchecked":
             failures.append(
                 {
                     "check": "retraction_unchecked",
-                    "reason": "Crossref couldn't be asked whether "
-                    f"{citation.source_id} is retracted",
+                    "reason": f"Crossref couldn't be asked whether {source_id} is "
+                    "retracted",
                 }
             )
-    cited = [
-        line
-        for citation in claim.citations
-        for line in snapshots.get(citation.source_id, ())[
-            max(citation.first, 1) - 1 : citation.last
-        ]
-    ]
-    return [*failures, *_honesty_failures(claim, cited, logged, by_value)]
-
-
-def _code_checks(
-    found: Sequence[Claim],
-    snapshots: Mapping[str, Sequence[str]],
-    logged: Mapping[int, Mapping[str, float]],
-    max_lines: int,
-    retractions: Mapping[str, Retraction],
-) -> list[list[ClaimFailure]]:
-    """Why each claim of found fails the code checks, with retractions for its cited
-    sources, finding once the results in logged that logged each value, sign
-    aside"""
-    by_value: defaultdict[Decimal, list[str]] = defaultdict(list)
-    for run, metrics in logged.items():
-        for metric, value in metrics.items():
-            by_value[Decimal(rendered(value)).copy_abs()].append(
-                f"[run_{run}:{metric}]"
-            )
-    return [
-        code_failures(claim, snapshots, logged, by_value, max_lines, retractions)
-        for claim in found
-    ]
+    if claim.direction_controls:
+        failures.append(
+            {
+                "check": "direction_control",
+                "reason": "bidirectional controls are written in or around it: "
+                f"{', '.join(claim.direction_controls)}; remove them, since they can "
+                "show the answer's text in another order than the one checked, and "
+                "write none anywhere in the answer, code included, as a character or "
+                "as a character reference such as &rlm;",
+            }
+        )
+    return failures
 
 
 def _edited(text: str, edits: Sequence[tuple[int, int, str]]) -> str:
@@ -392,23 +303,17 @@ def _edited(text: str, edits: Sequence[tuple[int, int, str]]) -> str:
     return "".join([*parts, text[at:]])
 
 
-def _notice(failing: Sequence[str], max_chars: int) -> str:
-    """TOO_LONG as a first paragraph when a claim of failing has more than max_chars
-    characters, then a paragraph starting with NOTICE that lists each other claim of
-    failing as inline code on one line with each bidirectional control written as its
-    code point, none when there is none"""
-    too_long = any(len(claim) > max_chars for claim in failing)
+def _notice(failing: Sequence[str]) -> str:
+    """A first paragraph starting with NOTICE that lists each claim of failing as
+    inline code on one line with each bidirectional control written as its code point,
+    none when there is none"""
     codes: list[str] = []
     for claim in failing:
-        if len(claim) > max_chars:
-            continue
         line = " ".join(claim.splitlines())
         line = _edited(line, controls(line))
         fence = "`" * (max(map(len, re.findall("`+", line)), default=0) + 1)
         codes.append(f"{fence} {line} {fence}")
-    return (f"{TOO_LONG}\n\n" if too_long else "") + (
-        f"{NOTICE} {', '.join(codes)}\n\n" if codes else ""
-    )
+    return f"{NOTICE} {', '.join(codes)}\n\n" if codes else ""
 
 
 def _failing(round_: GateRound) -> list[str]:
@@ -428,26 +333,15 @@ def _unmarked(answer: str, notice: str) -> str:
     return kept + _WRITTEN.sub("", answer[end:])
 
 
-def _shown(
-    answer: str,
-    failing: Sequence[Claim],
-    uncovered: Sequence[str],
-    values: Sequence[tuple[int, str]],
-    max_chars: int,
-) -> str:
-    """answer with each value in values written before the result citation at its
-    position, UNVERIFIED after each failing claim but a fenced code block and each
+def _shown(answer: str, failing: Sequence[Claim]) -> str:
+    """answer with UNVERIFIED after each failing claim but a fenced code block and each
     bidirectional control written as its code point, such as U+202E, so none reorders
-    the answer, and when any fails or a part of the plan is uncovered, a first
-    paragraph listing each one as inline code on one line, after TOO_LONG in place of
-    one with more than max_chars characters"""
+    the answer, and when any fails, a first paragraph listing each as inline code on
+    one line"""
     blocks = fenced(answer)
-    return _notice(
-        [*(claim.text for claim in failing), *uncovered], max_chars
-    ) + _edited(
+    return _notice([claim.text for claim in failing]) + _edited(
         answer,
         [
-            *((at, at, f"{value} ") for at, value in values),
             *(
                 (claim.end, claim.end, f" {UNVERIFIED}")
                 for claim in failing
@@ -486,17 +380,15 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     def __init__(
         self,
         reader: SourceReader,
-        check_support: CheckSupport,
+        check_support: CheckSupport | None,
         retracted: Retracted,
         results: Results,
         settings: CompletionGateSettings,
-        written: WrittenPages | None,
     ) -> None:
         """Checks each claim of the agent's answer when it ends, in code, with
         retracted for each cited DOI and results for each cited experiment result, and
-        then with check_support, and in a run with the wiki that a deep research report
-        is in its plan's note, sends the agent back to fix what fails, marks what still
-        fails unverified and writes each cited result's value"""
+        then with check_support, when given, sends the agent back to fix what fails and
+        marks what still fails unverified"""
         super().__init__()
         self._reader = reader
         """Reads the run's snapshots from the ledger"""
@@ -505,17 +397,14 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         """Reads the run's experiment results"""
 
         self._check_support = check_support
-        """The support check"""
+        """The support check, none when it is off"""
 
         self._retracted = retracted
         """Asks Crossref whether a DOI is retracted"""
 
         self._settings = settings
-        """How many lines a citation names, how often the agent is sent back, how
-        many support checks run at once and how long an answer may be to be checked"""
-
-        self._written = written
-        """The files the run wrote in its wiki, none for a run without the wiki"""
+        """How many lines a citation names, how often the agent is sent back and how
+        many support checks run at once"""
 
         self._answers: dict[str, bool | None] = {}
         """What Crossref answered of each DOI this run asked about, so it is asked
@@ -530,8 +419,7 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         """Adds the gate's prompt to the system prompt"""
         prompt = _gate_prompt().substitute(
             max_cited_lines=self._settings.max_cited_lines,
-            max_claims=self._settings.max_claims,
-            max_answer_chars=self._settings.max_answer_chars,
+            support="" if self._check_support is None else f"{_support_prompt()} ",
         )
         return await handler(
             request.override(
@@ -577,9 +465,9 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
         slots: asyncio.Semaphore,
         judged: Mapping[str, list[ClaimFailure]],
     ) -> CheckedClaim:
-        """claim with failures, the code checks', or else the support check's: the one
-        judged holds for the same text, or one run once slots has room"""
-        if failures:
+        """claim with failures, the code checks', or else the support check's, when it
+        is on: the one judged holds for the same text, or one run once slots has room"""
+        if failures or self._check_support is None:
             return {"claim": claim.text, "failures": failures}
         if claim.text in judged:
             return {"claim": claim.text, "failures": judged[claim.text]}
@@ -624,16 +512,13 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
     async def aafter_agent(
         self, state: GateState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Checks the answer's claims and plan, with its source list, the list of
-        failing claims the gate last put first in it and every UNVERIFIED and cited
-        result's value the gate writes outside fenced code removed, sending the model
-        back to fix the ones that fail, or to write again an answer that is empty or cut
-        off or shorten one over the limits without checking it, while it has repairs
-        left, else marking them unverified, listing them first, writing each cited
-        result's value before its citation when it stands alone and each bidirectional
-        control as its code point, or raising AnswerUnfinished for an answer still empty
-        or cut off; leaves an answer code wrote as it is; logs the last round's code
-        and support checks as feedback on the run's trace"""
+        """Checks the answer's claims, with its source list, the list of failing
+        claims the gate last put first in it and every UNVERIFIED the gate writes
+        outside fenced code removed, sending the model back to fix the ones that fail
+        while it has repairs left, else marking them unverified, listing them first and
+        writing each bidirectional control as its code point; leaves an answer code
+        wrote as it is; logs the last round's code and support checks as feedback on
+        the run's trace"""
         if state.get("answered_in_code"):
             return None
         if state.get("deep_research") and state.get("research_plan") is None:
@@ -648,76 +533,16 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
             ),
             [],
         )
-        text = _unmarked(
-            without_source_list(answer.text),
-            _notice(listed, self._settings.max_answer_chars),
-        )
+        text = _unmarked(without_source_list(answer.text), _notice(listed))
         repairs = sum(round_["outcome"] == "sent_back" for round_ in rounds)
-        if not text.strip() or answer.response_metadata.get(
-            "normalized_finish_reason"
-        ) not in ("stop", "tool_call"):
-            if repairs >= self._settings.max_repairs:
-                log_check(
-                    "code_checks",
-                    False,
-                    "The answer is empty or was cut off before it ended normally",
-                    None,
-                )
-                raise AnswerUnfinished
-            return {
-                "completion_gate": [
-                    *rounds,
-                    {
-                        "outcome": "sent_back",
-                        "claims": [
-                            {
-                                "claim": text.strip(),
-                                "failures": [
-                                    {
-                                        "check": "answer_unfinished",
-                                        "reason": "The answer is empty or was cut off "
-                                        "before it ended normally",
-                                    }
-                                ],
-                            }
-                        ],
-                        "retractions": {},
-                    },
-                ],
-                "messages": [HumanMessage(_unfinished_prompt())],
-                "jump_to": "model",
-            }
         reads = await self._reader.reads()
         snapshots = {read.snapshot_id: (read.text or "").split("\n") for read in reads}
         logged = await self._results()
-        values = {
-            run: {metric: rendered(value) for metric, value in metrics.items()}
-            for run, metrics in logged.items()
-        }
-        plan = state.get("research_plan")
-        found = (
-            [
-                Claim(
-                    text=text.strip(),
-                    end=len(text.rstrip()),
-                    citations=(),
-                    results=(),
-                    numbers=(),
-                    stray_ids=(),
-                    direction_controls=(),
-                )
-            ]
-            if len(text) > self._settings.max_answer_chars
-            else await asyncio.to_thread(claims, text)
-        )
-        too_long = (
-            len(text) > self._settings.max_answer_chars
-            or len(found) > self._settings.max_claims
-        )
+        found = await asyncio.to_thread(claims, text)
         cited = sorted(
             {
                 citation.source_id
-                for claim in ([] if too_long else found)
+                for claim in found
                 for citation in claim.citations
                 if citation.source_id in snapshots
             }
@@ -732,150 +557,88 @@ class CompletionGateMiddleware(AgentMiddleware[GateState]):
                 strict=True,
             )
         )
-        uncovered: list[CheckedClaim] = []
-        if (
-            plan is not None
-            and self._written is not None
-            and plan["note"] not in await self._written()
-        ):
-            uncovered.append(
-                {
-                    "claim": f"The report is in the note {plan['note']}",
-                    "failures": [
-                        {
-                            "check": "note_written",
-                            "reason": f"The report isn't written into the plan's note: "
-                            f"plan /wiki/{plan['note']} with plan_note at "
-                            f"{plan['note']} and write its sections with "
-                            "write_section",
-                        }
-                    ],
-                }
-            )
-        if too_long:
-            checked: list[CheckedClaim] = [
-                {
-                    "claim": claim.text,
-                    "failures": [
-                        {
-                            "check": "answer_length",
-                            "reason": "The answer has more than "
-                            f"{self._settings.max_claims} claims or "
-                            f"{self._settings.max_answer_chars} characters",
-                        }
-                    ],
-                }
+        judged = {
+            claim["claim"]: claim["failures"]
+            for round_ in rounds
+            for claim in round_["claims"]
+            if all(failure["check"] == "supported" for failure in claim["failures"])
+        }
+        coded = await asyncio.to_thread(
+            lambda: [
+                code_failures(
+                    claim,
+                    snapshots,
+                    logged,
+                    self._settings.max_cited_lines,
+                    retractions,
+                )
                 for claim in found
             ]
-            written: list[tuple[int, str]] = []
-            if repairs < self._settings.max_repairs:
-                return {
-                    "completion_gate": [
-                        *rounds,
-                        {
-                            "outcome": "sent_back",
-                            "claims": [*checked, *uncovered],
-                            "retractions": retractions,
-                        },
-                    ],
-                    "messages": [
-                        HumanMessage(
-                            _shorten_prompt().substitute(
-                                max_claims=self._settings.max_claims,
-                                max_answer_chars=self._settings.max_answer_chars,
-                            )
+        )
+        slots = asyncio.Semaphore(self._settings.max_concurrent_checks)
+        checked = await asyncio.gather(
+            *(
+                self._checked(claim, failures, snapshots, logged, slots, judged)
+                for claim, failures in zip(found, coded, strict=True)
+            )
+        )
+        fixable = [
+            claim
+            for claim in checked
+            if any(
+                failure["check"] not in ("support_unchecked", "retraction_unchecked")
+                for failure in claim["failures"]
+            )
+        ]
+        if fixable and repairs < self._settings.max_repairs:
+            return {
+                "completion_gate": [
+                    *rounds,
+                    {
+                        "outcome": "sent_back",
+                        "claims": checked,
+                        "retractions": retractions,
+                    },
+                ],
+                "messages": [
+                    HumanMessage(
+                        (
+                            _deep_repair_prompt()
+                            if state.get("deep_research")
+                            else _repair_prompt()
+                        ).substitute(
+                            failures="\n".join(
+                                f"- {claim['claim']}\n  "
+                                + "; ".join(
+                                    untrusted("reason", failure["reason"])
+                                    if failure["check"] == "supported"
+                                    else failure["reason"]
+                                    for failure in claim["failures"]
+                                )
+                                for claim in fixable
+                            ),
+                            max_cited_lines=self._settings.max_cited_lines,
                         )
-                    ],
-                    "jump_to": "model",
-                }
-        else:
-            judged = {
-                claim["claim"]: claim["failures"]
-                for round_ in rounds
-                for claim in round_["claims"]
-                if all(failure["check"] == "supported" for failure in claim["failures"])
-            }
-            coded = await asyncio.to_thread(
-                _code_checks,
-                found,
-                snapshots,
-                logged,
-                self._settings.max_cited_lines,
-                retractions,
-            )
-            slots = asyncio.Semaphore(self._settings.max_concurrent_checks)
-            checked = await asyncio.gather(
-                *(
-                    self._checked(claim, failures, snapshots, logged, slots, judged)
-                    for claim, failures in zip(found, coded, strict=True)
-                )
-            )
-            fixable = [
-                claim
-                for claim in [*checked, *uncovered]
-                if any(
-                    failure["check"]
-                    not in (
-                        "support_unchecked",
-                        "retraction_unchecked",
                     )
-                    for failure in claim["failures"]
-                )
-            ]
-            if fixable and repairs < self._settings.max_repairs:
-                return {
-                    "completion_gate": [
-                        *rounds,
-                        {
-                            "outcome": "sent_back",
-                            "claims": [*checked, *uncovered],
-                            "retractions": retractions,
-                        },
-                    ],
-                    "messages": [
-                        HumanMessage(
-                            (
-                                _deep_repair_prompt()
-                                if state.get("deep_research")
-                                else _repair_prompt()
-                            ).substitute(
-                                failures="\n".join(
-                                    f"- {claim['claim']}\n  "
-                                    + "; ".join(
-                                        untrusted("reason", failure["reason"])
-                                        if failure["check"] == "supported"
-                                        else failure["reason"]
-                                        for failure in claim["failures"]
-                                    )
-                                    for claim in fixable
-                                ),
-                                max_cited_lines=self._settings.max_cited_lines,
-                            )
-                        )
-                    ],
-                    "jump_to": "model",
-                }
-            written = await asyncio.to_thread(result_values, text, values)
-        _log_checks(checked, None if too_long else self._settings.support_model)
+                ],
+                "jump_to": "model",
+            }
+        _log_checks(
+            checked,
+            None if self._check_support is None else self._settings.support_model,
+        )
         failing = [
             claim
             for claim, result in zip(found, checked, strict=True)
             if result["failures"]
         ]
-        marked = await asyncio.to_thread(
-            _shown,
-            text,
-            failing,
-            [claim["claim"] for claim in uncovered],
-            written,
-            self._settings.max_answer_chars,
-        )
+        marked = await asyncio.to_thread(_shown, text, failing)
         return {
             "completion_gate": [
                 *rounds,
                 {
-                    "outcome": "unverified" if failing or uncovered else "passed",
-                    "claims": [*checked, *uncovered],
+                    "outcome": "unverified" if failing else "passed",
+                    "claims": checked,
                     "retractions": retractions,
                 },
             ],
