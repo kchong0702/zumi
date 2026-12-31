@@ -10,6 +10,7 @@ from typing import cast
 from uuid import uuid4
 
 import httpx
+from agent_runtime.langgraph import SteerMiddleware
 from dependency_injector import providers
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -19,8 +20,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import OperationalError
 
 from src.agents import Agent, build_agent
-from src.agents.steer import SteerMiddleware
-from src.app.agui import Executable
+from src.app.agui import Executable, steered_messages
 from src.app.app import create_app
 from src.app.container import Container
 from src.core.config import AgentSettings, ModelSettings
@@ -160,7 +160,7 @@ def _served(
                     write_quiz,
                     ask_before_greeting,
                 ),
-                middleware=[SteerMiddleware()],
+                middleware=[SteerMiddleware(steered_messages)],
             ).copy(update={"checkpointer": container.checkpointer()})
         ),
     )
