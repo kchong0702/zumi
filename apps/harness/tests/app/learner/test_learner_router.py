@@ -349,7 +349,7 @@ def test_a_threads_quizzes_show_what_was_answered_and_no_right_answer_before_tha
         }
     ]
     assert [(topic["topic"], topic["level"]) for topic in topics_done.json()] == [
-        ("pods", "known")
+        ("pods", "fading")
     ]
     assert someone_elses.json() == []
     assert another_chats.json() == []
