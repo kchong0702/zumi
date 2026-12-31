@@ -410,7 +410,6 @@ async def test_a_deep_research_report_left_out_of_its_note_is_sent_back_to_write
                 sub_questions=["What does a pod run?"],
                 note="k8s/pods.md",
             ),
-            _call("mark_sub_question", "call-mark", number=1, status="not_found"),
             AIMessage(report),
             _call(
                 "edit_file",
@@ -436,20 +435,17 @@ async def test_a_deep_research_report_left_out_of_its_note_is_sent_back_to_write
         )
         state = await graph.ainvoke(Command(resume={"type": "approve"}), config)
 
-    told = model.requests[3][-1]
+    told = model.requests[2][-1]
     assert isinstance(told, HumanMessage)
     assert "- The report is in the note k8s/pods.md" in told.text
-    assert "Sub-question 1" not in told.text
     assert "Write the report into the plan's note at /wiki/k8s/pods.md" in (
         model.requests[1][0].text
     )
     assert [round_["outcome"] for round_ in state["completion_gate"]] == [
         "sent_back",
-        "unverified",
+        "passed",
     ]
-    assert state["messages"][-1].text == (
-        f"Couldn't verify: ` Sub-question 1: What does a pod run? `\n\n{report}"
-    )
+    assert state["messages"][-1].text == report
     assert report in (_landed(wiki_api.access, tmp_path) / "k8s/pods.md").read_text()
 
 
@@ -1269,7 +1265,6 @@ async def test_a_wiki_page_the_researcher_reads_reaches_it_marked_untrusted(
             ),
             _call("read_file", "call-2", file_path="/wiki/k8s/pods.md"),
             _call("Findings", "call-findings", findings=[]),
-            _call("mark_sub_question", "call-mark", number=1, status="not_found"),
             AIMessage(report),
             _call(
                 "edit_file",
