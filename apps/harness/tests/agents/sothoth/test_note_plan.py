@@ -20,8 +20,8 @@ from src.agents.sothoth.middlewares.deep_research import DeepResearchMiddleware
 from src.agents.sothoth.middlewares.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.middlewares.notes_middleware import NotesMiddleware
 from src.agents.sothoth.middlewares.sources_middleware import (
-    SnippetsMiddleware,
     SourcesMiddleware,
+    UnreadSearchResultsMiddleware,
 )
 from src.agents.sothoth.middlewares.tag_evidence_middleware import TagEvidenceMiddleware
 from src.agents.sothoth.subagents import researcher_subagent
@@ -138,7 +138,7 @@ def _graph(
             researcher_subagent(
                 researcher or ScriptedChatModel(replies=[]),
                 tools,
-                [SnippetsMiddleware(reader)],
+                [UnreadSearchResultsMiddleware(reader)],
                 ResearchLimitSettings(),
                 3,
             )
