@@ -37,7 +37,7 @@ def llm_provider(
         )
     if gateway.url is None or gateway.key is None:
         raise ValueError(
-            f"{family} models need the gateway: set [model_gateway] url and key"
+            f"{family} models need the gateway: set AIGW_BASE_URL and AIGW_API_KEY"
         )
     return ChatOpenAI(
         model=name,
