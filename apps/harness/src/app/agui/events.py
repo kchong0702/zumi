@@ -26,6 +26,8 @@ from ag_ui.core import (
     ToolCallStartEvent,
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
+from ag_ui_langgraph.agent import PreparedStream
+from ag_ui_langgraph.types import State
 from ag_ui_langgraph.utils import agui_messages_to_langchain
 from anthropic import AnthropicError
 from langchain_core.messages import (
@@ -103,7 +105,59 @@ async def _resumed(
     return turn.model_copy(update={"forwarded_props": {"nodeName": history[1].next[0]}})
 
 
+def _as_update(output: Any) -> Any:
+    """output, or when it holds Commands, as a node returns them, their updates of
+    this graph's state merged in order, with every message they add"""
+    outputs = output if isinstance(output, list) else [output]
+    if not any(isinstance(item, Command) for item in outputs):
+        return output
+    merged: dict[str, Any] = {"messages": []}
+    for item in outputs:
+        update = (
+            item.update
+            if isinstance(item, Command) and item.graph is None
+            else item
+            if isinstance(item, dict)
+            else {}
+        )
+        if not isinstance(update, dict):
+            continue
+        added = update.get("messages", [])
+        merged |= {
+            **update,
+            "messages": [
+                *merged["messages"],
+                *(added if isinstance(added, list) else [added]),
+            ],
+        }
+    return merged
+
+
+async def _with_updates(events: AsyncIterator[Any]) -> AsyncIterator[Any]:
+    """events, with each node's Commands at its end as the state update they make, so
+    the adapter's state follows tools that return them, such as write_todos"""
+    async with aclosing(events) as stream:
+        async for event in stream:
+            output = event["data"].get("output")
+            update = _as_update(output)
+            yield (
+                event
+                if event["event"] != "on_chain_end" or update is output
+                else {**event, "data": {**event["data"], "output": update}}
+            )
+
+
 class _ResumingAgent(LangGraphAgent):
+    @override
+    async def prepare_stream(
+        self, input: RunAgentInput, agent_state: State, config: RunnableConfig
+    ) -> PreparedStream:
+        """The adapter's stream, with nodes' Commands read as state updates"""
+        prepared = await super().prepare_stream(input, agent_state, config)
+        if prepared["stream"] is None:
+            return prepared
+        return {**prepared, "stream": _with_updates(prepared["stream"])}
+
     @override
     def _build_command_from_agui_resume(
         self, entries: list, *, open_interrupts: list[Interrupt] | None = None
