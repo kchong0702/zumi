@@ -4,7 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Message } from "../api/chat";
 import type { Approval } from "../api/approvals";
 import type { Experiment } from "../api/experiments";
@@ -152,22 +152,34 @@ export function useOlderMessages({
   return setSentinel;
 }
 
-export function useSteadyScroll({
-  entries,
-  history,
-}: Pick<ReturnType<typeof useConversation>, "entries" | "history">) {
-  const scroller = useRef<HTMLDivElement>(null);
-  const measured = useRef({ height: 0, pages: 0 });
-  const pages = history.data?.pages.length ?? 0;
+export function useSteadyScroll() {
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
 
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    const grown = element.scrollHeight - measured.current.height;
-    if (element.scrollTop < 0 && pages === measured.current.pages)
-      element.scrollTop -= grown;
-    measured.current = { height: element.scrollHeight, pages };
-  }, [entries, pages]);
+  useEffect(() => {
+    const list = scroller?.firstElementChild;
+    if (!scroller || !list) return;
+    let reading: { item: Element; top: number } | undefined;
+    const remember = () => {
+      const { bottom } = scroller.getBoundingClientRect();
+      const item = [...list.children].findLast((child) => {
+        const { height, top } = child.getBoundingClientRect();
+        return height > 0 && top < bottom;
+      });
+      reading = item && { item, top: item.getBoundingClientRect().top };
+    };
+    const observer = new ResizeObserver(() => {
+      if (reading?.item.isConnected && scroller.scrollTop < 0)
+        scroller.scrollTop +=
+          reading.item.getBoundingClientRect().top - reading.top;
+      remember();
+    });
+    observer.observe(list);
+    scroller.addEventListener("scroll", remember, { passive: true });
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener("scroll", remember);
+    };
+  }, [scroller]);
 
-  return scroller;
+  return [scroller, setScroller] as const;
 }

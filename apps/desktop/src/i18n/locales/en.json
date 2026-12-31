@@ -276,6 +276,7 @@
       "openPage": "Open the page",
       "pick": "Choose one",
       "loadFailed": "What needs your OK couldn't be loaded.",
+      "cannotShow": "This version of Zumi can't show this card. Update the app to see it.",
       "modeFailed": "That wasn't saved. Try again.",
       "yes": "Yes",
       "no": "No",

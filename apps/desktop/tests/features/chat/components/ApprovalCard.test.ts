@@ -1,38 +1,59 @@
+// @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Approval, ProviderRequest } from "@/features/chat/api/approvals";
-import ApprovalCard from "@/features/chat/components/ApprovalCard";
+import ApprovalSurface from "@/features/chat/components/ApprovalSurface";
+import { useChatStore } from "@/features/chat/state/chatStore";
 import { queryClient } from "@/shared/api/queryClient";
 import "@/i18n";
+import { approvalOf } from "../approval";
 
-const email: Approval = {
-  id: "approval-1",
-  runId: "run-1",
-  threadId: "general",
-  tool: "gmail_send_message",
+const email = {
   args: {
     body: "Running 15 minutes late.",
     subject: "Late",
     to: ["ali@example.com", "mei@example.com"],
     replyToMessageId: "m-1",
   },
-  target: null,
-  reason: null,
-  question: null,
-  canAlwaysAllow: true,
-  status: "waiting",
 };
 
-const show = (changes: Partial<Approval> = {}) =>
-  renderToStaticMarkup(
-    createElement(
-      QueryClientProvider,
-      { client: queryClient },
-      createElement(ApprovalCard, { approval: { ...email, ...changes } }),
+let page: HTMLElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  page.remove();
+  useChatStore.getState().reset();
+  vi.unstubAllGlobals();
+});
+
+function render(approval: Approval) {
+  act(() =>
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(ApprovalSurface, { approval }),
+      ),
     ),
   );
+  return page.innerHTML;
+}
+
+const show = (
+  details: Parameters<typeof approvalOf>[0] = {},
+  answers?: Parameters<typeof approvalOf>[1],
+) => render(approvalOf({ ...email, ...details }, answers));
+
+const answer = (name: string, context = {}) => ({ event: { name, context } });
 
 const buttons = (html: string) =>
   [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(([, label]) => label);
@@ -58,12 +79,14 @@ test("a card says what to know about the action, until it is turned down", () =>
 });
 
 test("an action that asks every time can't be always allowed", () => {
-  const html = show({
-    tool: "delete_schedule",
-    args: { id: "job-1" },
-    target: { task: "Morning brief", when: "Every weekday at 08:00" },
-    canAlwaysAllow: false,
-  });
+  const html = show(
+    {
+      tool: "delete_schedule",
+      args: { id: "job-1" },
+      target: { task: "Morning brief", when: "Every weekday at 08:00" },
+    },
+    { allow: answer("allow"), deny: answer("deny") },
+  );
 
   expect(html).toContain("Delete this job?");
   expect(html).toContain("Morning brief");
@@ -112,7 +135,7 @@ test("a forwarded email shows apart from what the user adds", () => {
       shortened: true,
     },
   });
-  const [added, original] = html.split("The email you&#x27;re forwarding");
+  const [added, original] = html.split("The email you're forwarding");
 
   expect(added).toMatch(/To<\/dt><dd>mei@example.com/);
   expect(added).toContain("<strong>FYI</strong>");
@@ -162,37 +185,51 @@ test("an email's text shows as text", () => {
   expect(show({ args: { body: "<img src=x>" } })).not.toContain("<img");
 });
 
-const question: Approval["question"] = {
-  provider: "Google",
-  title: "Allow Zumi to send this email?",
-  message: "**To** ali@example.com",
-  choices: [
-    { value: "ALLOW_ONCE", label: "Allow this time", kind: "once" },
-    {
-      value: "ALLOW_TOOL_ALWAYS",
-      label: "Always for this tool",
-      kind: "always",
+const requests: Record<string, ProviderRequest> = {
+  share: {
+    message: "**Google** asks before this email leaves your domain.",
+    mode: "form",
+    requested_schema: {
+      type: "object",
+      properties: {
+        reason: { type: "string", title: "Why" },
+        copies: { type: "integer", title: "Copies", default: 1 },
+        notify: { type: "boolean", title: "Tell them" },
+        scope: {
+          type: "string",
+          title: "Scope",
+          enum: ["once", "always"],
+          enumNames: ["This time", "Every time"],
+        },
+      },
+      required: ["reason", "scope"],
     },
-    { value: "DENY_ONCE", label: "Don't allow", kind: "deny" },
-  ],
+  },
+  consent: {
+    message: "Sign in to Google again.",
+    mode: "url",
+    url: "https://accounts.google.com/consent",
+  },
 };
 
-test("the provider's own question replaces the buttons with its choices", () => {
-  const html = show({ question, canAlwaysAllow: false });
+test("a provider's questions show their text, a form and the page to open", () => {
+  const html = show({ requests });
 
-  expect(html).toContain("Running 15 minutes late.");
-  expect(html).toContain("Google asks too");
-  expect(html).toContain("Allow Zumi to send this email?");
-  expect(html).toContain("<strong>To</strong> ali@example.com");
-  expect(buttons(html)).toEqual([
-    "Allow this time",
-    "Always for this tool",
-    "Don&#x27;t allow",
-  ]);
+  expect(html).toContain("<strong>Google</strong> asks before");
+  expect(html).toMatch(/Why \*<input[^>]*required/);
+  expect(html).toMatch(/Copies<input[^>]*type="number"[^>]*value="1"/);
+  expect(html).toMatch(/type="checkbox"[^>]*>Tell them/);
+  expect(html).toContain('<option value="always">Every time</option>');
+  expect(html).toContain('href="https://accounts.google.com/consent"');
+  expect(buttons(html)).toEqual(["Send", "Deny"]);
 });
 
-test("an answered question no longer shows", () => {
-  const html = show({ question, canAlwaysAllow: false, status: "allowed" });
+test("a provider's answered questions show what the user gave", () => {
+  const html = show({
+    requests,
+    status: "allowed",
+    args: { share: { reason: "Client", copies: 2, scope: "always" } },
+  });
 
   expect(html).toMatch(/Why<\/dt><dd>Client/);
   expect(html).toMatch(/Copies<\/dt><dd>2/);
@@ -200,4 +237,150 @@ test("an answered question no longer shows", () => {
   expect(html).toMatch(/Scope<\/dt><dd>Every time/);
   expect(html).not.toContain("accounts.google.com");
   expect(buttons(html)).toEqual([]);
+});
+
+test("arguments named like the card's own bindings are only shown", () => {
+  const html = show({
+    tool: "notion_archive",
+    args: { "@path": "/tool", "@call": "formatString" },
+  });
+
+  expect(html).toMatch(/@path<\/dt><dd>\/tool/);
+  expect(html).toMatch(/@call<\/dt><dd>formatString/);
+});
+
+test.each([
+  { component: "PlanCard" },
+  { "@catalogId": "other-cards" },
+  { args: undefined },
+])("a card this version doesn't know says to update: %o", (changes) => {
+  const approval = approvalOf();
+  Object.assign(approval.card?.createSurface.components?.[0] ?? {}, changes);
+
+  expect(render(approval)).toContain("Update the app to see it.");
+});
+
+test("a card the backend left out says to update", () => {
+  expect(render({ ...approvalOf(), card: null })).toContain(
+    "Update the app to see it.",
+  );
+});
+
+const click = (name: string) =>
+  act(() =>
+    [...page.querySelectorAll("button")]
+      .find(({ textContent }) => textContent === name)
+      ?.click(),
+  );
+
+const type = (text: string) =>
+  act(() => {
+    const body = [...page.querySelectorAll("textarea")].at(-1);
+    if (!body) return;
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )?.set?.call(body, text);
+    body.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+const decided = () =>
+  useChatStore.getState().runs.map(({ threadId, approval }) => ({
+    threadId,
+    ...approval,
+  }));
+
+test.each([
+  ["Allow once", { type: "allow" }],
+  ["Always allow", { type: "always_allow", tool: "gmail_send_message" }],
+  ["Deny", { type: "deny" }],
+])("%s answers the card's own action", (name, decision) => {
+  useChatStore.setState({ connection: "connected" });
+  show();
+
+  click(name);
+
+  expect(decided()).toEqual([
+    { threadId: "general", interruptId: "approval-1", decision },
+  ]);
+});
+
+test("an edit sends every argument, with the user's changes", () => {
+  useChatStore.setState({ connection: "connected" });
+  show();
+
+  click("Edit");
+  type("Ten minutes late.");
+  click("Allow with changes");
+
+  expect(decided()).toEqual([
+    {
+      threadId: "general",
+      interruptId: "approval-1",
+      decision: {
+        type: "edit",
+        args: { ...email.args, body: "Ten minutes late." },
+      },
+    },
+  ]);
+});
+
+test("what the user typed stays when the card changes meanwhile", () => {
+  useChatStore.setState({ connection: "connected" });
+  show();
+  click("Edit");
+  type("Ten minutes late.");
+
+  show({}, { edit: answer("edit"), deny: answer("deny") });
+  const typed = [...page.querySelectorAll("textarea")].at(-1)?.value;
+  click("Cancel");
+
+  expect(typed).toBe("Ten minutes late.");
+  expect(buttons(page.innerHTML)).toEqual(["Edit", "Deny"]);
+});
+
+const fill = (name: string, value: string) =>
+  act(() => {
+    const field = [...page.querySelectorAll("label")]
+      .find(({ textContent }) => textContent?.startsWith(name))
+      ?.querySelector<HTMLInputElement | HTMLSelectElement>("input, select");
+    if (!field) return;
+    Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(field),
+      "value",
+    )?.set?.call(field, value);
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+test("answering a provider sends what the user gave for each of its questions", () => {
+  useChatStore.setState({ connection: "connected" });
+  show({ requests });
+
+  fill("Why", "Client");
+  fill("Copies", "3");
+  fill("Scope", "once");
+  click("Send");
+
+  expect(decided()).toEqual([
+    {
+      threadId: "general",
+      interruptId: "approval-1",
+      decision: {
+        type: "edit",
+        args: {
+          share: { reason: "Client", copies: 3, notify: false, scope: "once" },
+          consent: null,
+        },
+      },
+    },
+  ]);
+});
+
+test("denying a provider sends deny", () => {
+  useChatStore.setState({ connection: "connected" });
+  show({ requests });
+
+  click("Deny");
+
+  expect(decided()).toMatchObject([{ decision: { type: "deny" } }]);
 });

@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "vitest";
-import type { Approval } from "@/features/chat/api/approvals";
 import type { Message } from "@/features/chat/api/chat";
 import type { Experiment } from "@/features/chat/api/experiments";
 import type { Quiz } from "@/features/chat/api/quizzes";
 import { conversationOf } from "@/features/chat/hooks/useChat";
 import { useChatStore } from "@/features/chat/state/chatStore";
+import { approvalOf } from "../approval";
 
 const message = (runId: string, role: Message["role"]): Message => ({
   id: `${runId}-${role}`,
@@ -36,17 +36,10 @@ const quiz = (runId: string): Quiz => ({
   level: null,
 });
 
-const approval = (runId: string): Approval => ({
+const approval = (runId: string) => ({
+  ...approvalOf(),
   id: `${runId}-approval`,
   runId,
-  threadId: "thread-1",
-  tool: "gmail_send_message",
-  args: {},
-  target: null,
-  reason: null,
-  question: null,
-  canAlwaysAllow: true,
-  status: "waiting",
 });
 
 afterEach(() => useChatStore.getState().reset());
@@ -76,7 +69,7 @@ test("a reply, its experiment, its quiz and its approval follow their own messag
     [
       approval("second"),
       approval("first"),
-      { ...approval("settled"), status: "allowed" },
+      { ...approval("settled"), status: "allowed" as const },
       approval("not-loaded"),
     ],
   );

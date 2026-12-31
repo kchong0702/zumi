@@ -14,7 +14,7 @@ export class HttpError extends Error {
 
 async function request(
   path: string,
-  init: RequestInit & ClientOptions = {},
+  init: RequestInit & ClientOptions & { headers?: Record<string, string> } = {},
 ): Promise<Response> {
   const { accessToken } = await currentSession();
   const response = await fetch(`${ZUMI_API_URL}${path}`, {
@@ -23,6 +23,7 @@ async function request(
       Accept: "application/json",
       Authorization: `Bearer ${accessToken}`,
       ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...init.headers,
     },
   });
   if (response.status === 401)
@@ -39,8 +40,11 @@ async function request(
 }
 
 export const http = {
-  get: async <T>(path: string, signal?: AbortSignal) =>
-    (await request(path, { signal })).json() as Promise<T>,
+  get: async <T>(
+    path: string,
+    signal?: AbortSignal,
+    headers?: Record<string, string>,
+  ) => (await request(path, { signal, headers })).json() as Promise<T>,
   post: async <T>(path: string, body: unknown) =>
     (
       await request(path, { method: "POST", body: JSON.stringify(body) })
