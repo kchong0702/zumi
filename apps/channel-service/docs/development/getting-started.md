@@ -10,7 +10,7 @@ The channel service needs Postgres for `agent_runs`, Keycloak to check and excha
 4. Start the harness on `http://127.0.0.1:8300` (`[harness] url`) and the Zumi API on `http://127.0.0.1:8500` (`[zumi_api] url`). Without the Zumi API no run starts.
 5. Run `pnpm exec nx run channel-service:dev`. The server listens on `127.0.0.1:8400`. `GET /health` answers `{"status":"ok","version":...}`, and the app connects to `ws://127.0.0.1:8400/ws`.
 
-To try the socket without the app, get an app token the way the app does: sign in to `zumi-app` in a browser with PKCE and send the code to the Zumi API's `POST /api/auth/session`, which answers it as `accessToken`. Then connect with any WebSocket client, send `Authorization: Bearer <token>`, and send `{"type":"message","id":"<uuid>","text":"Hi","threadId":"<uuid>","mode":"normal"}`, where `threadId` is the `id` the Zumi API's `POST /api/threads` answers to `{"kind":"general"}`.
+To try the socket without the app, get an app token the way the app does: sign in to `zumi-app` in a browser with PKCE and send the code to the Zumi API's `POST /api/auth/session`, which answers it as `accessToken`. Then connect with any WebSocket client, send `Authorization: Bearer <token>`, and send `{"type":"message","id":"<uuid>","content":[{"type":"text","text":"Hi"}],"threadId":"<uuid>","mode":"normal"}`, where `threadId` is the `id` the Zumi API's `POST /api/threads` answers to `{"kind":"general"}`.
 
 ## In Docker Compose
 

@@ -293,7 +293,7 @@ impl Peer {
                     id,
                     thread_id,
                     mode,
-                    text,
+                    content,
                 }) => {
                     let message = UserMessage {
                         thread_id,

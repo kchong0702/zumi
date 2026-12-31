@@ -95,7 +95,10 @@ impl ClientMessage {
             Err(_) => "A message must be a JSON object.".to_owned(),
             Ok(tagged) => match tagged.kind.as_str() {
                 "auth" => "auth needs a token.".to_owned(),
-                "message" => "message needs a UUID id and threadId, and a known mode.".to_owned(),
+                "message" => "message needs a UUID id and threadId, a known mode, and content: \
+                    text parts that aren't empty and image or document parts, each a zumi file \
+                    with its SHA-256 as value, a mimeType and a filename."
+                    .to_owned(),
                 "resume" => "resume needs a runId and a lastEventId of 0 or more.".to_owned(),
                 "edit" => "edit needs a runId and content: text parts that aren't empty and \
                     image or document parts, each a zumi file with its SHA-256 as value, a \

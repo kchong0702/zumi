@@ -137,7 +137,7 @@ sequenceDiagram
   participant C as channel service
   participant K as Keycloak
   participant H as harness
-  A->>C: message {id, text, threadId, mode}
+  A->>C: message {id, content, threadId, mode}
   C->>K: exchange the app token (audience zumi-harness)
   C->>K: client credentials as zumi-channel
   C->>Z: GET /api/users/{userId}/settings

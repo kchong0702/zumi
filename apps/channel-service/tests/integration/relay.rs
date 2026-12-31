@@ -176,7 +176,7 @@ async fn sends_each_message_to_its_thread_in_its_mode(_: PgPoolOptions, options:
                 "id": run_id,
                 "threadId": thread_id,
                 "mode": mode,
-                "text": "Hi",
+                "content": [{ "type": "text", "text": "Hi" }],
             }))
             .await;
 
@@ -191,6 +191,58 @@ async fn sends_each_message_to_its_thread_in_its_mode(_: PgPoolOptions, options:
             "{mode} mode"
         );
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn sends_a_message_with_its_picture_and_file_as_content_parts(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+    let run_id = Uuid::new_v4();
+
+    let content = json!([
+        { "type": "text", "text": "What's in this picture?" },
+        {
+            "type": "image",
+            "source": {
+                "type": "file",
+                "value": "a".repeat(64),
+                "provider": "zumi",
+                "mimeType": "image/png",
+            },
+            "metadata": { "filename": "cat.png" },
+        },
+        {
+            "type": "document",
+            "source": {
+                "type": "file",
+                "value": "b".repeat(64),
+                "provider": "zumi",
+                "mimeType": "application/pdf",
+            },
+            "metadata": { "filename": "paper.pdf" },
+        },
+    ]);
+
+    client
+        .send(json!({
+            "type": "message",
+            "id": run_id,
+            "threadId": THREAD,
+            "content": content,
+        }))
+        .await;
+
+    client.expect_events(run_id, 101..=102).await;
+
+    let posts = env.harness.requests("POST", "/runs");
+
+    assert_eq!(
+        posts[0].body.as_ref().unwrap()["messages"],
+        json!([{ "id": run_id, "role": "user", "content": content }])
+    );
 }
 
 #[sqlx::test(migrations = false)]
