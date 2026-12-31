@@ -18,6 +18,7 @@ from src.core.runners.runner import Runner
 from src.db import create_engine
 from src.db.engine import psycopg_url
 from src.features.sources.service import SourceService, record_cited_sources
+from src.features.tasks.service import TaskService
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.message_queues import NatsMessageQueue
 from src.infrastructure.sources import (
@@ -128,6 +129,15 @@ class Container(containers.DeclarativeContainer):
     )
     """What keeps the agents' runs, handles their ends and wakes threads"""
 
+    task_service = providers.Singleton(
+        TaskService,
+        sessions=sessions,
+        runner=runner,
+        max_report_chars=settings.provided.deep_research.max_report_chars,
+    )
+    """Serves Zumi's deep research tasks over the Agent Protocol and tells a wake its
+    task's news"""
+
     wakes = providers.Singleton(
         OutboxWorker,
         sessions,
@@ -157,8 +167,6 @@ class Container(containers.DeclarativeContainer):
         registry=registry,
         checkpointer=checkpointer,
         open_research_agent=sothoth.agent_executable.provided.open_graph,
-        sessions=sessions,
-        runner=runner.provider,
     )
     """zumi, the orchestrator"""
 
@@ -175,6 +183,7 @@ class Container(containers.DeclarativeContainer):
         sessions,
         clients.zumi_api,
         settings.provided.spend,
+        task_service,
     )
     """The handler of each agent's graph, by its name"""
 
