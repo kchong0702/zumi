@@ -94,9 +94,9 @@ To the app:
 | `{"type":"status","runId","state":"reconnected"}`                      | The stream is back after one or more `reconnecting`                   |
 | `{"type":"error","runId","code","message"}`                            | A message was invalid, or the harness or Keycloak refused the request |
 
-Error codes are `bad_request`, `unauthorized`, `not_found`, `run_in_progress` (the harness's 409 for a message, such as an id another thread's run has), `not_queued` (the harness's 409 for an `edit`, `delete` or `send_now`: the run left the queue), `run_ended`, `harness_error` and `internal`. A run or thread that isn't the user's is `not_found`. The `message` is the harness's own message when it refused the request with one, the name of its HTTP status when it refused without one (such as `Not Found`), a fixed text per code otherwise, or for `bad_request` what was wrong with the app's message. An `error` for a message that couldn't be parsed has no `runId`. Internal error text never reaches the app.
+Error codes are `bad_request`, `unauthorized`, `not_found`, `run_in_progress` (the harness's 409 for a message, such as an id another thread's run has), `not_queued` (the harness's 409 for an `edit`, `delete` or `send_now`: the run left the queue), `run_ended`, `harness_error` (also when the Zumi API can't give the user's settings for a new run) and `internal`. A run or thread that isn't the user's is `not_found`. The `message` is the harness's own message when it refused the request with one, the name of its HTTP status when it refused without one (such as `Not Found`), a fixed text per code otherwise, or for `bad_request` what was wrong with the app's message. An `error` for a message that couldn't be parsed has no `runId`. Internal error text never reaches the app.
 
-A message the harness gets while another run holds its thread waits queued in the harness, which streams it as usual: its events start with `RUN_STARTED` and the `CUSTOM` event `run_queued`, and the rest follow once it runs, or once it steers into the running run, which ends it.
+A message the harness gets while another run holds its thread waits queued in the harness, which streams it as usual: its events start with `RUN_STARTED` and the `CUSTOM` event `run_queued`, and the rest follow once it runs, or once it steers into the running run, which ends it. The service doesn't choose between queueing and steering: it sends the user's `followUp` with every run (see [relaying a run](#relaying-a-run)), and the harness decides from it.
 
 The service handles a `cancel`, `edit`, `delete` or `send_now` in its own task, so the socket keeps answering pings, and gives the token exchange and the harness call `[harness] cancel_timeout` (10 s).
 
@@ -139,7 +139,13 @@ sequenceDiagram
   participant H as harness
   A->>C: message {id, text, threadId, mode}
   C->>K: exchange the app token (audience zumi-harness)
-  C->>H: POST /runs (runId = id, threadId, forwardedProps.mode)
+  C->>K: client credentials as zumi-channel
+  C->>Z: GET /api/users/{userId}/settings
+  alt the settings can't be read
+    C-->>A: error harness_error, no run
+  end
+  Z-->>C: approvals, followUp, capabilitiesOff, alwaysAllowedTools, dailyLimit
+  C->>H: POST /runs (runId = id, threadId, forwardedProps.mode and the settings)
   Note over C,H: another user's thread is 404, which the app gets as error not_found
   H-->>C: SSE RUN_STARTED without an id, events 101, 102
   C-->>A: RUN_STARTED, events 101, 102, to every socket of the user
@@ -185,4 +191,4 @@ On SIGINT or SIGTERM the service stops accepting connections and waits for open 
 
 ## Settings
 
-`config.toml` holds every URL, limit and timeout. Environment variables with the `CHANNEL_SERVICE_` prefix override it, and `__` separates the section from the key, such as `CHANNEL_SERVICE_APP__PORT` or `CHANNEL_SERVICE_DATABASE__URL`. `main.rs` first reads the `.env` in the folder it runs from into the environment with `dotenvy`, which never overrides a variable already set. Secrets live only in `.env`, which git ignores; `.env.example` lists them. It also sets `CHANNEL_SERVICE_WEBSOCKET__ALLOWED_ORIGINS` to the shipped origins plus `http://localhost:1420`, the Tauri dev server, which `config.toml` leaves out. Each section checks itself with the `validator` derive, and `Config::load` refuses unknown keys, empty required settings, zero durations, URLs that don't parse and settings that contradict each other: `reconnect_max` below `reconnect_initial`, `give_up_after` not above `reconnect_initial`, `ping_interval` not above `write_timeout`, an `[app] env` other than `dev`, `staging` or `prod`, or an empty `allowed_origins`. `Harness` drops a trailing `/` from `[harness] url`.
+`config.toml` holds every URL, limit and timeout. Environment variables with the `CHANNEL_SERVICE_` prefix override it, and `__` separates the section from the key, such as `CHANNEL_SERVICE_APP__PORT` or `CHANNEL_SERVICE_DATABASE__URL`. `main.rs` first reads the `.env` in the folder it runs from into the environment with `dotenvy`, which never overrides a variable already set. Secrets live only in `.env`, which git ignores; `.env.example` lists them. It also sets `CHANNEL_SERVICE_WEBSOCKET__ALLOWED_ORIGINS` to the shipped origins plus `http://localhost:1420`, the Tauri dev server, which `config.toml` leaves out. Each section checks itself with the `validator` derive, and `Config::load` refuses unknown keys, empty required settings, zero durations, URLs that don't parse and settings that contradict each other: `reconnect_max` below `reconnect_initial`, `give_up_after` not above `reconnect_initial`, `ping_interval` not above `write_timeout`, an `[app] env` other than `dev`, `staging` or `prod`, or an empty `allowed_origins`. `Harness` drops a trailing `/` from `[harness] url`, and `ZumiApi` from `[zumi_api] url`, the Zumi API's address. `[zumi_api] timeout` limits each call to Keycloak or the Zumi API that the settings and always-allowed tools need.
