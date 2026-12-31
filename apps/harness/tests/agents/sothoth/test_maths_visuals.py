@@ -33,7 +33,7 @@ from src.app.agui import steered_messages
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import (
     BrowserServer,
-    CompletionGateSettings,
+    CitationSettings,
     SandboxSettings,
     WikiSettings,
     get_settings,
@@ -250,7 +250,7 @@ async def test_an_overlapping_scene_is_repaired_and_an_equation_and_plot_land_in
             lambda: save_checkout(
                 checkout, wiki, access, page_checks(settings.maths), "edits"
             ),
-            CompletionGateSettings(),
+            CitationSettings(),
             checkout=checkout,
         ).ainvoke(
             {"messages": [HumanMessage("Note the power rule.")]},
