@@ -1,5 +1,4 @@
 import re
-import time
 from collections.abc import Awaitable, Callable, Mapping
 from functools import cache
 from pathlib import Path
@@ -58,7 +57,6 @@ class ResearchPlan(TypedDict):
 
 ResearchLimit = Literal["time", "spend", "searches", "page_reads"]
 """A limit a research call stopped at"""
-
 RESEARCHER = "researcher"
 """The subagent deep research gives each sub-question of its plan to"""
 
@@ -85,13 +83,6 @@ class DeepResearchState(AgentState):
 
     plan_refusals: NotRequired[int]
     """How many proposed plans the research call sent back to the model"""
-
-    research_limit: NotRequired[ResearchLimit | None]
-    """The first limit the research call stopped at, none while it reaches none"""
-
-    research_started_at: NotRequired[float | None]
-    """When the research call started researching, in seconds since the epoch; for
-    deep research, when the user started its plan"""
 
 
 class _PlanArgs(BaseModel):
@@ -276,8 +267,7 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
     async def _write_plan(
         self, sub_questions: list[str], note: str, runtime: ToolRuntime
     ) -> ToolMessage | Command:
-        """write_research_plan, which runs once the user starts the plan, starting
-        the research's clock, and fails when it has more sub-questions than researchers
+        """write_research_plan, which runs once the user starts the plan, and fails when it has more sub-questions than researchers
         or the run can't save a report written into its note"""
         if refused := self._too_many(sub_questions) or await self._left_out(note):
             return ToolMessage(
@@ -291,7 +281,6 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
                 "research_plan": ResearchPlan(sub_questions=sub_questions, note=note),
                 "plan_marks": Overwrite({}),
                 "research_round": 1,
-                "research_started_at": time.time(),
                 "messages": [
                     ToolMessage(
                         "The user started the plan. Round 1 of "
@@ -483,13 +472,9 @@ class DeepResearchMiddleware(AgentMiddleware[DeepResearchState]):
         self, state: DeepResearchState, runtime: Runtime
     ) -> dict[str, Any] | None:
         """Sends started deep research into the next round while sub-questions are
-        unmarked, rounds are left and it stopped at no limit"""
+        unmarked and rounds are left"""
         plan = state.get("research_plan")
-        if (
-            not state.get("deep_research")
-            or plan is None
-            or state.get("research_limit") is not None
-        ):
+        if not state.get("deep_research") or plan is None:
             return None
         marks = state.get("plan_marks", {})
         open_numbers = [

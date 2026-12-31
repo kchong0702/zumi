@@ -759,21 +759,24 @@ class DeepResearchSettings(BaseModel):
     """Most task calls a deep research job makes per sub-question its plan may have"""
 
 
-class QuickResearchSettings(BaseModel):
+class ResearchLimitSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
     max_searches: int = Field(default=3, ge=0)
-    """Most web_search calls answering one question"""
+    """Most web_search calls the research agent makes in one run"""
 
     max_page_reads: int = Field(default=5, ge=0)
-    """Most fetch_source and browser_navigate calls answering one question, each
-    later part of a long source counted"""
+    """Most fetch_source calls, and most browser_navigate calls, the research agent
+    makes in one run"""
 
-    max_s: float = Field(default=120, gt=0)
-    """Most seconds the research agent researches one question; past it, the agent
-    answers from what it has"""
+    researcher_max_searches: int = Field(default=10, ge=0)
+    """Most web_search calls one researcher subagent makes"""
+
+    researcher_max_page_reads: int = Field(default=15, ge=0)
+    """Most fetch_source calls, and most browser_navigate calls, one researcher
+    subagent makes"""
 
 
 PAID_PROVIDERS = ("tavily", "exa", "brave")
@@ -990,7 +993,9 @@ class Settings(BaseSettings):
     deep_research: DeepResearchSettings = Field(default_factory=DeepResearchSettings)
     """How deep research runs its plan"""
 
-    quick_research: QuickResearchSettings = Field(default_factory=QuickResearchSettings)
+    research_limits: ResearchLimitSettings = Field(
+        default_factory=ResearchLimitSettings
+    )
     """How far quick research goes on one question"""
 
     spend: SpendSettings = Field(default_factory=SpendSettings)
