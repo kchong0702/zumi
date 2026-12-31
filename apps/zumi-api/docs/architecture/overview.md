@@ -1,6 +1,6 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history and their deep research that waits or runs, read from the Zumi harness with a token exchanged for the harness, keeps the user's preferences and the tools they always allow and hands them to every run it starts, serves the MCP server, which holds the tools that need credentials, starting with web search, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and their quizzes, and records their answers, keeps the raw files of the sources runs read, keeps the user's scheduled jobs and starts each one when it is due, starts a run that updates the user's notes when a source they cite changed, and lists the skills and MCP servers the user can add, keeps the accounts they connect, and gives their runs what they added. Usage and memory edits come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, opens the user's threads and serves their chat history and their deep research that waits or runs, read from the Zumi harness with a token exchanged for the harness, keeps the user's preferences and the tools they always allow and hands them to every run it starts, serves the MCP server, which holds the tools that need credentials, starting with web search, and reaches each user's long-term memory on Hindsight, hands each run a token for its user's wiki on Gitea and serves that wiki's notes to the app, serves how well the user knows each topic and their quizzes, and records their answers, keeps the raw files of the sources runs read, keeps the user's scheduled jobs and starts each one when it is due, starts a run that updates the user's notes when a source they cite changed, and lists the skills and MCP servers the user can add, keeps the accounts they connect, and gives their runs what they added. Usage and memory edits come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -64,6 +64,7 @@ flowchart LR
   preferences --> schema
   connections -- "redeem the code, refresh, revoke" --> google[Google OAuth]
   mcp -- "MCP, the user's Google token" --> googlemcp[Gmail, Calendar and Drive MCP servers]
+  mcp -- "MCP at /mcp/{userId}/, API key" --> hindsight[(Hindsight: one memory bank per user)]
 ```
 
 ## Modules
@@ -130,6 +131,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | Next runs                | `jiff` with its own copy of the timezone database, `jiff-sqlx` for the columns                                                        | `chrono-tz`, which leaves a time a clock change skips or repeats to us                                                                     |
 | Due jobs                 | A loop that leases rows with `FOR UPDATE SKIP LOCKED`                                                                                 | `apalis` with `apalis-postgres`, which keeps a second copy of each job's next time in its own queue tables                                 |
 | NATS                     | `async-nats` 0.53 with `jetstream`, `nkeys` and `ring`                                                                                | The `nats` crate, which NATS deprecated for `async-nats`; an HTTP route the harness calls, which loses a change while this service is down |
+| Long-term memory         | Hindsight 1.3.2 and its MCP server per bank, behind the MCP server                                                                    | MemOS; a memory store of our own                                                                                                           |
 | Object storage           | `rusty-s3`, which signs S3 URLs for the service's own `reqwest` client                                                                | `aws-sdk-s3` and `object_store`, whole storage clients of their own for three requests                                                     |
 
 ## Chat history
@@ -586,6 +588,14 @@ sequenceDiagram
   P->>D: response: finished
   P-->>H: result
 ```
+
+### Memory
+
+Every run with the `connections` scope also gets the tools of its user's long-term memory, without the user connecting anything. The memory is [Hindsight](https://github.com/vectorize-io/hindsight), its own container in Docker Compose, which keeps its data in the `hindsight` schema of the same Postgres. Hindsight serves MCP for each memory bank at `/mcp/{bank_id}/`, and the MCP server uses the user's id as the bank id, so a call only ever reaches the caller's own bank. Hindsight makes a bank on its first use.
+
+- **Key.** Hindsight runs with its API key tenant extension, so it refuses a request without `Authorization: Bearer` and the key in `HINDSIGHT_API_TENANT_API_KEY`. The MCP server sends `[hindsight] api_key`, a secret, which is `HINDSIGHT_API_KEY` in Docker Compose, the same for both. The key reaches every bank, so only this service holds it.
+- **Tools.** Hindsight's `HINDSIGHT_API_MCP_ENABLED_TOOLS` in `docker-compose.yaml` registers only `recall`, `reflect` and `retain`, so those are all it lists, and the MCP server offers what it lists, as `hindsight_recall`, `hindsight_reflect` and `hindsight_retain`, with Hindsight's descriptions, input schemas and read-only hints: `recall` and `reflect` read, `retain` writes. It lists them as it lists a connected server's, kept for `[connections] tools_max_age` and not asked again for `[connections] tools_retry_after` after a failure, so while Hindsight is down a run has no memory tools.
+- **Calls.** A call is sent on to the user's bank with the prefix taken off and Hindsight's answer handed back as it came. A call keeps no row in `tool_idempotency_keys`, so a repeated `retain` is sent again. `reflect` writes its answer with a model, so a call may take up to `[hindsight] timeout` (60 seconds). Hindsight's own error is the tool's error text; one that doesn't answer is "Memory didn't answer. Try again later."
 
 ### Skills
 

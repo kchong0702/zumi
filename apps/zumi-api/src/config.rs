@@ -313,6 +313,7 @@ mod tests {
             assert!(config.nats.url.is_none());
             assert!(config.nats.credentials.is_none());
             assert!((config.preferences.default_daily_limit - 5.0).abs() < f64::EPSILON);
+            assert_eq!(config.hindsight.url.as_str(), "http://localhost:8890/");
 
             Ok(())
         });
