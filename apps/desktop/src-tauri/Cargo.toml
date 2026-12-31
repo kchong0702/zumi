@@ -19,6 +19,7 @@ oauth2 = { version = "5", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = [] }
+tauri-plugin-http = "2"
 tauri-plugin-oauth = "2"
 tauri-plugin-opener = "2"
 thiserror = "2"

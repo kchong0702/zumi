@@ -1,0 +1,44 @@
+.message {
+  max-width: 88%;
+  align-self: flex-start;
+}
+
+.bubble {
+  width: fit-content;
+  max-width: 100%;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--t2);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.meta {
+  margin-top: 6px;
+  padding: 0 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 11px;
+  color: var(--t4);
+}
+
+.user {
+  align-self: flex-end;
+}
+
+.user .bubble {
+  margin-left: auto;
+  border-color: var(--line2);
+  background: var(--fill2);
+  color: var(--t1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.user .meta {
+  justify-content: flex-end;
+}

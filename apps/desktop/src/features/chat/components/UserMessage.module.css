@@ -1,0 +1,51 @@
+.chip {
+  padding: 1px 7px;
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--t3);
+}
+
+.action {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--t3);
+  font-size: 11px;
+}
+
+.action:hover:enabled {
+  color: var(--t1);
+}
+
+.editor {
+  width: 88%;
+  align-self: flex-end;
+}
+
+.input {
+  width: 100%;
+  min-height: 72px;
+  max-height: 200px;
+  padding: 12px 16px;
+  resize: none;
+  outline: 0;
+  field-sizing: content;
+  border: 1px solid var(--line2);
+  border-radius: 16px;
+  background: var(--fill2);
+  color: var(--t1);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.input:focus-visible {
+  border-color: var(--acc);
+}
+
+.actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
