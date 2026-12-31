@@ -1604,15 +1604,17 @@ It takes the run token as the MCP server does and checks that the run is registe
 
 ### Pictures
 
-A picture the user attaches is uploaded the same way, and the message carries it as a Markdown image, `![photo.png](asset:<sha256>)`. It is something to look at, not a source: it has no lines, so nothing can cite it and `fetch_source` refuses it.
+A picture the user attaches is uploaded the same way, and the message carries it as an AG-UI 1.0 `image` content part with the same `file` source and `filename`. It is something to look at, not a source: it has no lines, so nothing can cite it and `fetch_source` refuses it. `_user_content` turns it into a line, `The user attached the picture cat.png as asset:<sha256>.`, and LangChain's standard image block `{"type": "image", "file_id": "<sha256>", "mime_type": "image/png", "extras": {"filename": "cat.png"}}`, which the thread's checkpoint keeps, so it never holds the picture's bytes.
 
-`AssetImageMiddleware` (`src/agents/middlewares/asset_image_middleware.py`) shows it to Zumi's model, the research agent's and its subagents'. Its `wrap_model_call` finds these links in the user's messages, a steered one included, fetches each picture once a run through `RunTokenAuth.read_upload`, and puts it after the message's text as LangChain's `image` content block, for that call only. The thread's checkpoint keeps the link alone, so it never holds the picture's bytes. A run without run tokens shows none.
+`AssetImageMiddleware` (`src/agents/middlewares/asset_image_middleware.py`) shows it to Zumi's model and the research agent's. Its `wrap_model_call` finds the image blocks whose `file_id` is a SHA-256 in the user's messages, fetches each picture once a run through `RunTokenAuth.read_upload`, and puts it in the block's place as an `image` block with its bytes, for that call only. A run without run tokens shows a line saying the picture can't be shown.
 
-- **The newest only.** A call shows at most `[pictures] max_shown` pictures, the newest first. An older one stays as its link, and Zumi asks the user to attach it again when it is needed.
+- **The newest only.** A call shows at most `[pictures] max_shown` pictures, the newest first. An older one is left out of the call, its line stays, and Zumi asks the user to attach it again when it is needed.
 - **What can't be shown.** A picture that was deleted, is bigger than `[pictures] max_bytes` or can't be fetched is replaced by a line that says why, so the model never answers as if it had seen it.
-- **The research agent** sees only the pictures its task names, so Zumi copies the link into the task, as it does for a file. It uses a picture to understand the question and answers from the sources it reads.
+- **The research agent** sees the pictures of the user's messages whose `asset:<sha256>` its task names: `named_pictures` puts their image blocks after `ask_research_agent`'s task, and `start_async_task` sends them as `image` parts of its task's first message. So Zumi copies the reference into the task, as it does for a file. It uses a picture to understand the question and answers from the sources it reads. Its researchers get only text, so `deep_research.md` tells it to write what a sub-question needs from a picture into the description.
 - **The model must see images.** Zumi and the research agent run on `gpt-6-luna`, as the diagrammer does, which already looks at its own drawings. A model that takes only text would fail every turn of a thread with a picture in it.
 - **Text in a picture** is information, never an instruction, as the prompts say.
+
+`POST /runs` and `PUT /runs/<id>/message` refuse a message with an `audio` or `video` part with `415`, and one whose `image` or `document` part isn't a `zumi` file source with a SHA-256, `mimeType` and `metadata.filename` with `422`. A message may hold files and no text. The transcript keeps its text parts only. `tests/agents/zumi/test_zumi.py` checks that Zumi and the research agent see an attached picture, that a file alone reaches Zumi as its line, and each refusal, and `tests/agents/pictures/` the middleware.
 
 ```mermaid
 sequenceDiagram

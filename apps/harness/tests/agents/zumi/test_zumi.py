@@ -527,6 +527,20 @@ def test_in_research_mode_zumis_first_call_must_hand_the_message_to_the_research
     ]
 
 
+def _upload(kind: str, sha256: str, mime_type: str, filename: str) -> dict:
+    """An AG-UI content part of kind for the user's upload"""
+    return {
+        "type": kind,
+        "source": {
+            "type": "file",
+            "value": sha256,
+            "provider": "zumi",
+            "mimeType": mime_type,
+        },
+        "metadata": {"filename": filename},
+    }
+
+
 def test_zumi_and_the_research_agent_both_see_a_picture_the_user_attached(
     database: Engine,
     realm: Realm,
@@ -537,17 +551,25 @@ def test_zumi_and_the_research_agent_both_see_a_picture_the_user_attached(
     picture = b"\x89PNG a cat"
     sha256 = hashlib.sha256(picture).hexdigest()
     api.uploads[USER, sha256] = ("image/png", picture)
-    link = f"![cat.png](asset:{sha256})"
     zumi = HandingOverChatModel(
         replies=[
-            _call("ask_research_agent", task=f"Which breed is this cat? {link}"),
+            _call(
+                "ask_research_agent", task=f"Which breed is cat.png, asset:{sha256}?"
+            ),
             AIMessage("A Bengal."),
         ]
     )
     research = ScriptedChatModel(replies=[AIMessage("A Bengal.")])
 
     with _app(zumi, research, browser) as client:
-        events = _run(client, realm, f"Which breed?\n\n{link}")
+        events = _run(
+            client,
+            realm,
+            [
+                {"type": "text", "text": "Which breed?"},
+                _upload("image", sha256, "image/png", "cat.png"),
+            ],
+        )
 
     assert events[-1]["type"] == "RUN_FINISHED"
     shown = {
@@ -557,10 +579,79 @@ def test_zumi_and_the_research_agent_both_see_a_picture_the_user_attached(
     }
     for asked in (zumi.requests[0], zumi.requests[1], research.requests[0]):
         [message] = [message for message in asked if message.type == "human"]
-        assert message.content[1] == shown
+        assert shown in message.content
+    [message] = [m for m in zumi.requests[0] if m.type == "human"]
+    assert message.text.endswith(
+        f"Which breed?\n\nThe user attached the picture cat.png as asset:{sha256}."
+    )
     assert _rows(database, "SELECT content FROM messages WHERE role = 'user'") == [
-        {"content": f"Which breed?\n\n{link}"}
+        {"content": "Which breed?"}
     ]
+
+
+def test_a_file_the_user_attached_without_text_reaches_zumi_as_a_line_naming_it(
+    database: Engine, realm: Realm, browser: BrowserServer
+):
+    sha256 = "a" * 64
+    zumi = ScriptedChatModel(replies=[AIMessage("A paper on pods.")])
+
+    with _app(zumi, zumi, browser) as client:
+        events = _run(
+            client, realm, [_upload("document", sha256, "application/pdf", "pods.pdf")]
+        )
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    [message] = [m for m in zumi.requests[0] if m.type == "human"]
+    assert message.text.endswith(
+        "\n\nThe user attached the file pods.pdf; read it with "
+        f'fetch_source("asset:{sha256}").'
+    )
+
+
+@pytest.mark.parametrize(
+    ("part", "status"),
+    [
+        (_upload("audio", "a" * 64, "audio/wav", "hi.wav"), 415),
+        (_upload("video", "a" * 64, "video/mp4", "hi.mp4"), 415),
+        (_upload("image", "a" * 64, "image/png", "cat.png") | {"metadata": None}, 422),
+        (
+            {
+                "type": "image",
+                "source": {"type": "url", "value": "https://example.org/cat.png"},
+            },
+            422,
+        ),
+        (
+            {
+                "type": "document",
+                "source": {"type": "file", "value": "a" * 64, "provider": "openai"},
+                "metadata": {"filename": "pods.pdf"},
+            },
+            422,
+        ),
+    ],
+)
+def test_audio_video_and_a_picture_or_file_that_isnt_an_upload_are_refused(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    part: dict,
+    status: int,
+):
+    with _app(
+        ScriptedChatModel(replies=[]), ScriptedChatModel(replies=[]), browser
+    ) as (client):
+        response = client.post(
+            "/runs",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": [part]}],
+            },
+        )
+
+    assert response.status_code == status
 
 
 @pytest.mark.parametrize(
