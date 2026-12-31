@@ -749,15 +749,6 @@ class DeepResearchSettings(BaseModel):
     checking it; a longer one is cut there; less than [completion_gate]
     max_answer_chars"""
 
-    grader: str | None = None
-    """The name of the [[judges]] table that grades each deep research report against
-    its rubric once the completion gate let it through; none leaves reports
-    ungraded"""
-
-    max_grades: int = Field(default=3, ge=1)
-    """Most times the grader grades one report; the report is sent back after each
-    grade but the last that finds a rubric item missing"""
-
     max_subagents: int = Field(default=5, ge=1)
     """Most sub-questions a deep research plan has, each given to its own
     researcher"""
@@ -839,38 +830,12 @@ class JudgeSettings(BaseModel):
     )
 
     name: str = Field(pattern=r"^[a-z][a-z_]*$")
-    """Judge name, such as answered or deep_research_grader; an eval judge's names its
-    prompt file in src/evals/prompts, its registered MLflow judge and its MLflow AI
-    Gateway endpoint"""
-
-    agent: str | None = None
-    """The agent whose answers it grades inside its runs, such as sothoth for the deep
-    research grader; none for an eval judge, which grades every agent's answers in
-    the eval workflows and online on EVALS_MODEL_NAME"""
-
-    model: str | None = None
-    """Exact model a judge of an agent runs on, such as glm-5.3, one [models] offers;
-    none for an eval judge"""
-
-    reasoning_effort: ReasoningEffort = "low"
-    """How hard a judge of an agent reasons before answering; glm ignores it"""
+    """Judge name, such as answered, which names its prompt file in src/evals/prompts,
+    its registered MLflow judge and its MLflow AI Gateway endpoint"""
 
     sample_rate: float | None = Field(default=None, gt=0, le=1)
     """Share of real runs' traces the MLflow server grades with an eval judge once it
     is live; none for a judge only the eval workflows use"""
-
-    @model_validator(mode="after")
-    def _only_a_judge_of_an_agent_names_a_model(self) -> Self:
-        """Refuses a judge of an agent without a model, and an eval judge with one"""
-        if self.agent is not None and self.model is None:
-            raise ValueError(
-                f"judge {self.name} judges {self.agent} but names no model"
-            )
-        if self.agent is None and self.model is not None:
-            raise ValueError(
-                f"judge {self.name} is an eval judge, which runs on EVALS_MODEL_NAME and takes no model"
-            )
-        return self
 
 
 class ModelSettings(BaseModel):
@@ -1126,36 +1091,11 @@ class Settings(BaseSettings):
         return self.browser
 
     @model_validator(mode="after")
-    def _judges_grade_other_families(self) -> Self:
-        """Refuses two judges of one name, a judge of an agent on a model [models] does
-        not offer, of an agent no [[agents]] table builds or of that agent's family,
-        and a deep research grader that names no judge of sothoth"""
+    def _judges_have_their_own_names(self) -> Self:
+        """Refuses two judges of one name"""
         names = [judge.name for judge in self.judges]
         if len(names) != len(set(names)):
             raise ValueError("two [[judges]] share a name")
-        families = {
-            agent.name: self.models[agent.model].family for agent in self.agents
-        }
-        for judge in self.judges:
-            if judge.agent is None:
-                continue
-            if judge.model not in self.models:
-                raise ValueError(
-                    f"judge {judge.name} runs {judge.model}, which [models] does not offer"
-                )
-            if judge.agent not in families:
-                raise ValueError(
-                    f"judge {judge.name} judges {judge.agent}, which no [[agents]] table builds"
-                )
-            family = self.models[judge.model].family
-            if family == families[judge.agent]:
-                raise ValueError(
-                    f"judge {judge.name} is a {family} model, the family of an agent it grades"
-                )
-        if self.deep_research.grader is not None and self.grader is None:
-            raise ValueError(
-                "deep_research.grader names no [[judges]] table of a judge of sothoth"
-            )
         return self
 
     @model_validator(mode="after")
@@ -1169,19 +1109,6 @@ class Settings(BaseSettings):
             if provider not in self.spend.tool_prices:
                 raise ValueError(f"{provider} has no price in [spend.tool_prices]")
         return self
-
-    @property
-    def grader(self) -> JudgeSettings | None:
-        """The judge that grades deep research reports, none when [deep_research]
-        grader names no judge of sothoth"""
-        return next(
-            (
-                judge
-                for judge in self.judges
-                if judge.name == self.deep_research.grader and judge.agent == "sothoth"
-            ),
-            None,
-        )
 
 
 @lru_cache(maxsize=1)
