@@ -101,13 +101,6 @@ class DeepResearchProgress(BaseModel):
     """How many of them are marked answered or not found, none before the plan is
     written"""
 
-    round: int | None
-    """The round the research is in, 0 while the plan waits, none before it is
-    written"""
-
-    max_rounds: int | None
-    """Most rounds it takes, none before the plan is written"""
-
     note: str | None
     """The wiki note the report updates or creates, none before the plan is written"""
 

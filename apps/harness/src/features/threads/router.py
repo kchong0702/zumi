@@ -30,7 +30,6 @@ def get_thread_service(
         request.app.state.runner,
         request.app.state.agents,
         lambda: request.app.state.checkpointer,
-        request.app.state.deep_research.max_rounds,
     )
 
 

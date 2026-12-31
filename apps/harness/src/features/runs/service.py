@@ -138,7 +138,9 @@ class RunService:
             forwarded_props={
                 **props.model_dump(mode="json", exclude_none=True),
                 "mode": mode,
-                "force_tool": served.forced_tools.get(mode),
+                "force_tool": served.forced_tools.get(
+                    Mode.deep_research if thread.kind == ThreadKind.research else mode
+                ),
                 "deep_research": thread.kind == ThreadKind.research,
                 "subject": thread.subject if thread.kind == ThreadKind.note else None,
                 "answer_to_save": saving,
