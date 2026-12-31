@@ -1,5 +1,5 @@
 import hashlib
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from datetime import timedelta
 from typing import Literal
 
@@ -13,7 +13,6 @@ from langchain_mcp_adapters.interceptors import MCPToolCallRequest, ToolCallInte
 from langchain_mcp_adapters.sessions import StreamableHttpConnection, create_session
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.types import Command
-from mcp import ClientSession
 from mcp.types import CallToolResult, TextResourceContents
 from pydantic import AnyUrl, BaseModel, ConfigDict
 
@@ -152,42 +151,57 @@ class _Skills(BaseModel):
     """The skills the user installed"""
 
 
-async def _skill_files(session: ClientSession, skill: _Skill) -> dict[str, str]:
-    """The skill's files by path, such as /daily-plan/SKILL.md; none when one doesn't
-    match its digest"""
-    files: dict[str, str] = {}
-    for file in skill.resources:
-        text = "".join(
-            contents.text
-            for contents in (await session.read_resource(AnyUrl(file.uri))).contents
-            if isinstance(contents, TextResourceContents)
-        )
-        if f"sha256:{hashlib.sha256(text.encode()).hexdigest()}" != file.digest:
-            structlog.stdlib.get_logger().error(
-                "the agent runs without a skill that doesn't match its digest",
-                skill=skill.uri,
-                file=file.uri,
-            )
-            return {}
-        files[file.uri.removeprefix("skill:/")] = text
-    return files
-
-
-async def load_skills(
+async def list_skills(
     mcp: McpSettings, run_tokens: RunTokenAuth | None
 ) -> dict[str, str]:
-    """The files of the skills the run's user installed, by path; none without an MCP
-    server, and without those a failing MCP server didn't serve"""
+    """The digest of each file of the skills the run's user installed, by path, such as
+    /daily-plan/SKILL.md; none without an MCP server, or when it fails"""
     if mcp.url is None or run_tokens is None:
         return {}
-    files: dict[str, str] = {}
+    skills: tuple[_Skill, ...] = ()
     try:
         async with create_session(_connection(mcp, mcp.url, run_tokens)) as session:
             await session.initialize()
-            for skill in (await session.send_request(_ListSkills(), _Skills)).skills:
-                files |= await _skill_files(session, skill)
+            skills = (await session.send_request(_ListSkills(), _Skills)).skills
     except* Exception:
         structlog.stdlib.get_logger().warning(
-            "the agent runs without some or all of the user's skills", exc_info=True
+            "the agent runs without the user's skills", exc_info=True
+        )
+    return {
+        file.uri.removeprefix("skill:/"): file.digest
+        for skill in skills
+        for file in skill.resources
+    }
+
+
+async def read_skill_files(
+    mcp: McpSettings, run_tokens: RunTokenAuth | None, digests: Mapping[str, str]
+) -> dict[str, str]:
+    """The text of each file in digests, by path, that the MCP server serves and that
+    matches its digest"""
+    files: dict[str, str] = {}
+    if mcp.url is None or run_tokens is None:
+        return files
+    try:
+        async with create_session(_connection(mcp, mcp.url, run_tokens)) as session:
+            await session.initialize()
+            for path, digest in digests.items():
+                text = "".join(
+                    contents.text
+                    for contents in (
+                        await session.read_resource(AnyUrl(f"skill:/{path}"))
+                    ).contents
+                    if isinstance(contents, TextResourceContents)
+                )
+                if f"sha256:{hashlib.sha256(text.encode()).hexdigest()}" != digest:
+                    structlog.stdlib.get_logger().error(
+                        "the agent reads no skill file that doesn't match its digest",
+                        file=path,
+                    )
+                    continue
+                files[path] = text
+    except* Exception:
+        structlog.stdlib.get_logger().warning(
+            "the agent reads some or none of the skill files", exc_info=True
         )
     return files

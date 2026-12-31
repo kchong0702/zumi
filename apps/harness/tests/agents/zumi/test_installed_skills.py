@@ -1,6 +1,6 @@
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
@@ -8,6 +8,7 @@ from mcp.server.fastmcp import FastMCP
 from sqlalchemy import Engine
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from src.agents.zumi.middlewares.installed_skills import HubSkillsBackend
 from src.core.config import BrowserServer
 from tests.agents.zumi.test_zumi import (
     McpServer,
@@ -177,3 +178,45 @@ def test_a_skill_that_does_not_match_its_digest_is_refused(
     assert _text(events) == "Hello."
     assert "daily-plan" in _system(zumi, 0)
     assert "tampered" not in _system(zumi, 0)
+
+
+def test_a_skill_installed_after_a_run_is_offered_in_the_next(
+    database: Engine, realm: Realm, browser: BrowserServer, skill_mcp: SkillServer
+):
+    zumi = ScriptedChatModel(replies=[AIMessage("Hello."), AIMessage("Hello again.")])
+
+    with _app(zumi, zumi, browser) as client:
+        _run(client, realm, "Hi")
+        skill_mcp.skills["meeting-notes"] = SKILL.replace("daily-plan", "meeting-notes")
+        _run(client, realm, "Hi")
+
+    assert "meeting-notes" not in _system(zumi, 0)
+    assert "meeting-notes" in _system(zumi, 1)
+
+
+async def test_a_skills_file_is_downloaded_only_once_it_is_read():
+    asked: list[list[str]] = []
+
+    async def read(digests: Mapping[str, str]) -> dict[str, str]:
+        asked.append(sorted(digests))
+        return {path: f"Text of {path}" for path in digests}
+
+    backend = HubSkillsBackend(
+        {"/daily-plan/SKILL.md": "sha256:a", "/daily-plan/notes.md": "sha256:b"}, read
+    )
+
+    listed = await backend.als("/")
+    inside = await backend.als("/daily-plan/")
+    [skill] = await backend.adownload_files(["/daily-plan/SKILL.md"])
+    first = await backend.aread("/daily-plan/notes.md")
+    again = await backend.aread("/daily-plan/notes.md")
+
+    assert [entry["path"] for entry in listed.entries or []] == ["/daily-plan/"]
+    assert [entry["path"] for entry in inside.entries or []] == [
+        "/daily-plan/SKILL.md",
+        "/daily-plan/notes.md",
+    ]
+    assert skill.content == b"Text of /daily-plan/SKILL.md"
+    assert first.file_data == again.file_data
+    assert (first.file_data or {}).get("content") == "Text of /daily-plan/notes.md"
+    assert asked == [["/daily-plan/SKILL.md"], ["/daily-plan/notes.md"]]
