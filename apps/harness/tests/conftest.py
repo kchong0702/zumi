@@ -574,7 +574,6 @@ def database(realm: Realm, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
     monkeypatch.setenv("ZUMI_HARNESS_DATABASE__SCHEMA_NAME", schema)
     monkeypatch.setenv("ZUMI_HARNESS_AGENT_RUNTIME__SCHEMA_NAME", runtime_schema)
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__POLL_S", "30")
-    monkeypatch.setenv("ZUMI_HARNESS_RUNS__CANCEL_WAIT_S", "45")
     monkeypatch.setenv("ZUMI_HARNESS_RUNS__WAKE_RETRY_S", "1")
     monkeypatch.setenv(
         "ZUMI_HARNESS_AGENT_RUNTIME__OVERRIDES",

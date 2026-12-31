@@ -1,0 +1,249 @@
+import json
+import time
+from functools import partial
+from typing import cast
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from agent_runtime import RunRead, RunStatus
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from httpx import Response
+from langchain_core.messages import AIMessage, HumanMessage, get_notification_metadata
+from langgraph_sdk.client import LangGraphClient
+from sqlalchemy import Engine, text
+from z0_guardrail import untrusted
+
+from src.core.config import BrowserServer, get_settings
+from src.features.tasks.service import TaskService
+from tests.agents.zumi import test_zumi
+from tests.agents.zumi.test_zumi import (
+    HandingOverChatModel,
+    McpServer,
+    _app,
+    _call,
+    _humans,
+    _run,
+    _system,
+)
+from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
+from tests.features.conftest import _events, _rows, _runs, _text, _thread
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+QUESTION = "Who wrote the first program?"
+REPORT = "No source I read says who wrote the first program."
+SHOWN = (
+    "Couldn't verify: ` Sub-question 1: Who wrote the first program? `, "
+    f"` Sub-question 2: When? `\n\n{REPORT}"
+)
+WRITE_PLAN = _call(
+    "write_research_plan",
+    sub_questions=["Who wrote the first program?", "When?"],
+    note="history/first-program.md",
+)
+MARK_FIRST = _call("mark_sub_question", number=1, status="not_found")
+MARK_SECOND = _call("mark_sub_question", number=2, status="not_found")
+browser = test_zumi.browser
+api = test_zumi.api
+mcp = test_zumi.mcp
+
+
+def _in_process(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Has deepagents call the task endpoints of the client's app in process"""
+    monkeypatch.setattr(
+        "deepagents.middleware.async_subagents.get_client",
+        lambda url, headers: LangGraphClient(
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(client.app),
+                base_url=url,
+                headers=headers,
+            )
+        ),
+    )
+
+
+def _core_runs(client: TestClient) -> list[RunRead]:
+    """Every run of the app's agent runtime, newest first"""
+    runtime = cast(FastAPI, client.app).state.runner.runtime
+    return client.portal.call(partial(runtime.runs.list, page_size=1000)).runs
+
+
+def _settled(client: TestClient, runs: int) -> None:
+    """Waits until exactly runs runs were created and none waits for or holds a
+    worker"""
+    deadline = time.monotonic() + 15
+    while True:
+        statuses = [run.status for run in _core_runs(client)]
+        if len(statuses) == runs and not {
+            RunStatus.pending,
+            RunStatus.running,
+        } & set(statuses):
+            return
+        assert time.monotonic() < deadline, statuses
+        time.sleep(0.05)
+
+
+def _approve(
+    client: TestClient, realm: Realm, database: Engine, **props: object
+) -> Response:
+    """Approves the deep research plan that waits for the user, as the client does
+    with forwardedProps props"""
+    research = {
+        row["id"]
+        for row in _rows(database, "SELECT id FROM threads WHERE kind = 'research'")
+    }
+    waiting = next(
+        run
+        for run in _core_runs(client)
+        if run.thread_id in research and run.status == RunStatus.interrupted
+    )
+    return client.post(
+        "/runs",
+        headers=realm.headers(),
+        json={
+            "threadId": str(waiting.thread_id),
+            "runId": str(uuid4()),
+            "messages": [],
+            "resume": [
+                {
+                    "interruptId": json.loads(waiting.result or b"")["outcome"][
+                        "interrupts"
+                    ][0]["id"],
+                    "status": "resolved",
+                    "payload": {"type": "approve"},
+                }
+            ],
+            "forwardedProps": props,
+        },
+    )
+
+
+def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    mcp: McpServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = HandingOverChatModel(
+        replies=[AIMessage("Your plan is ready."), AIMessage("Your report is done.")]
+    )
+    research = ScriptedChatModel(
+        replies=[WRITE_PLAN, MARK_FIRST, MARK_SECOND, AIMessage(REPORT)]
+    )
+
+    with _app(zumi, research, browser) as client:
+        _in_process(client, monkeypatch)
+        events = _run(client, realm, QUESTION, mode="deep_research")
+        _settled(client, 3)
+        researched = [event for _, event in _events(_approve(client, realm, database))]
+        _settled(client, 5)
+        runs = _runs(client, database)
+
+    waiting, done = zumi.requests[0][-1], zumi.requests[1][-1]
+    task_id = str(
+        _rows(database, "SELECT id FROM threads WHERE kind = 'research'")[0]["id"]
+    )
+    assert _text(events) == f"Launched async subagent. task_id: {task_id}"
+    assert zumi.tool_choices == ["start_async_task", None, None, None]
+    assert isinstance(waiting, HumanMessage)
+    assert get_notification_metadata(waiting)["data"]["status"] == "waiting"
+    assert isinstance(done, HumanMessage)
+    assert get_notification_metadata(done) == {
+        "source": "async_subagent",
+        "data": {
+            "task_id": task_id,
+            "agent_name": "research-agent",
+            "status": "success",
+            "run_id": done.additional_kwargs["lc_data"]["run_id"],
+        },
+    }
+    assert done.text.startswith("An async subagent task you started has an update.")
+    assert (
+        untrusted("result", SHOWN)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        in done.text
+    )
+    assert _humans(research, 0) == [QUESTION]
+    assert "The user asked for deep research" in _system(research, 0)
+    assert _text(researched) == SHOWN
+    assert runs == [
+        {"client_id": "zumi-channel", "status": "success"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "harness-wake", "status": "success"},
+        {"client_id": "zumi-channel", "status": "success"},
+        {"client_id": "harness-wake", "status": "success"},
+    ]
+
+
+def test_a_wake_without_news_of_its_task_ends_without_zumis_model(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    mcp: McpServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    zumi = HandingOverChatModel(
+        replies=[AIMessage("Your plan is ready."), AIMessage("Again.")]
+    )
+    research = ScriptedChatModel(replies=[WRITE_PLAN])
+
+    with _app(zumi, research, browser) as client:
+        _in_process(client, monkeypatch)
+        _run(client, realm, QUESTION, mode="deep_research")
+        _settled(client, 3)
+        with database.begin() as connection:
+            connection.execute(
+                text(
+                    "WITH wake AS (INSERT INTO outbox (subject, message)"
+                    " SELECT 'threads.wake', jsonb_build_object('runId', runs.id,"
+                    " 'threadId', runs.thread_id) FROM runs"
+                    " WHERE client_id = 'zumi-channel'"
+                    " RETURNING message->>'runId' AS run_id) SELECT pg_notify("
+                    "current_schema() || '.run_wakes', run_id) FROM wake"
+                )
+            )
+        _settled(client, 4)
+        runs = _runs(client, database)
+        app = cast(FastAPI, client.app)
+        saved = client.portal.call(
+            app.state.checkpointer.aget_tuple,
+            {
+                "configurable": {
+                    "thread_id": _thread(client, realm),
+                    "checkpoint_ns": "",
+                }
+            },
+        )
+        task_id = _rows(database, "SELECT id FROM threads WHERE kind = 'research'")[0][
+            "id"
+        ]
+        news = client.portal.call(
+            TaskService(
+                app.state.sessions,
+                app.state.runner,
+                get_settings().deep_research.max_report_chars,
+            ).news,
+            UUID(USER),
+            task_id,
+            uuid4(),
+            saved.checkpoint["channel_values"],
+        )
+
+    assert len(zumi.requests) == 1
+    assert runs == [
+        {"client_id": "zumi-channel", "status": "success"},
+        {"client_id": "harness", "status": "interrupted"},
+        {"client_id": "harness-wake", "status": "success"},
+        {"client_id": "harness-wake", "status": "success"},
+    ]
+    assert news is None

@@ -49,7 +49,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH" \
     ZUMI_HARNESS_APP__HOST=0.0.0.0 \
-    ZUMI_HARNESS_APP__PORT=8000
+    ZUMI_HARNESS_APP__PORT=8000 \
+    ZUMI_HARNESS_APP__URL=http://127.0.0.1:8000
 
 COPY --from=harness-build /app/.venv /app/.venv
 

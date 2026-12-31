@@ -394,6 +394,11 @@ class RunTokenAuth(httpx.Auth):
         at most max_bytes; raises UploadUnreadable when it can't be read"""
         return await self._api.read_upload(self, sha256, max_bytes)
 
+    async def access_token(self) -> str:
+        """The run's token, renewed near expiry; raises RunTokenRefused for a run that
+        isn't registered"""
+        return (await self._current(renew=False)).access_token
+
     async def scope(self) -> frozenset[str]:
         """The scopes the run's token grants"""
         return frozenset((await self._current(renew=False)).scope.split())

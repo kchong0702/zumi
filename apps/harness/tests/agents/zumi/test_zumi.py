@@ -866,7 +866,7 @@ def test_zumi_registers_its_run_calls_the_mcp_server_with_the_run_token_and_ends
         algorithms=["RS256"],
         audience="zumi-mcp",
     )
-    assert (claims["sub"], claims["scope"]) == (USER, "openid search browse")
+    assert (claims["sub"], claims["scope"]) == (USER, "openid search browse tasks")
     assert _text(events) == "You see the dentist at 9."
     assert api.ended == {run_id}
 

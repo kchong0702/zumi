@@ -62,7 +62,7 @@ The client sends a `mode` with each message in AG-UI's `forwardedProps`, as `{"m
 
 `ForceToolCallMiddleware` does the routing with LangChain's `wrap_model_call`, so each turn still goes through Zumi's model, which sees the thread. When the run's context names a tool and no AI message follows the last human message the user typed, one without LangChain's notification metadata, it sets `tool_choice` to that tool, so the model must call it and writes its task from the chat: a follow-up such as "what about his brother?" or a typed "save that" reaches the research agent with what it refers to. Every later model call of the turn is free, so Zumi's model answers from the call's result. The middleware imports nothing from the harness. The client sees Zumi's `TOOL_CALL_START` and `TOOL_CALL_END` for the call, then the research agent's text, the call's `TOOL_CALL_RESULT` and Zumi's answer.
 
-`ask_research_agent` returns a `Command` that adds the research agent's final answer and each quiz it wrote as the tool message, and copies the research call's `notes` and `saved_notes` into Zumi's state (see [The note document](#the-note-document)), keys `ResearchCallState` declares. LangGraph keeps nothing a step writes when the step raises, so when the research call raises, the call doesn't: it adds the error as an error tool message and puts the last `saved_notes` the call streamed in both keys, and Zumi's model then tells the user the research failed. When the user saves an answer with Save to wiki, the forced call hands over the user's message as the task, and the saved answer reaches the research agent as `answer_to_save` (see [Saving an answer](#saving-an-answer)). `start_async_task` starts a task with the links the user gave (see [Deep research](#deep-research)).
+`ask_research_agent` returns a `Command` that adds the research agent's final answer and each quiz it wrote as the tool message, and copies the research call's `notes` and `saved_notes` into Zumi's state (see [The note document](#the-note-document)), keys `ResearchCallState` declares. LangGraph keeps nothing a step writes when the step raises, so when the research call raises, the call doesn't: it adds the error as an error tool message and puts the last `saved_notes` the call streamed in both keys, and Zumi's model then tells the user the research failed. When the user saves an answer with Save to wiki, the forced call hands over the user's message as the task, and the saved answer reaches the research agent as `answer_to_save` (see [Saving an answer](#saving-an-answer)). The task endpoints start a task with the links the user typed in Zumi's thread (see [Deep research](#deep-research)).
 
 The research agent sees only its task, not the thread's earlier turns, in every mode, and an answer the user saves with Save to wiki (see [Saving an answer](#saving-an-answer)).
 
@@ -89,7 +89,7 @@ sequenceDiagram
   else deep_research
   Z->>M: the thread, tool_choice start_async_task
   M->>Z: start_async_task(description)
-  Z->>Z: start a research thread and run in the background
+  Z->>Z: POST /tasks/threads, then POST /tasks/threads/{id}/runs
   Z-->>M: that it started
   M-->>C: Zumi's answer
   end
