@@ -10,7 +10,7 @@ interface PinState {
 export const usePinStore = create<PinState>()(
   persist(
     (set) => ({
-      pinned: ["chat", "research"],
+      pinned: ["chat", "schedule", "research"],
       togglePin: (key) =>
         set(({ pinned }) => ({
           pinned: pinned.includes(key)
