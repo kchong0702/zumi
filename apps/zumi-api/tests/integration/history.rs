@@ -19,7 +19,7 @@ fn thread(id: Uuid, kind: &str, subject: Option<&str>) -> Value {
     json!({ "id": id, "kind": kind, "subject": subject, "createdAt": "2026-12-10T01:00:00.5Z" })
 }
 
-fn message(role: &str, content: &str) -> Value {
+fn message(role: &str, content: Value) -> Value {
     json!({
         "id": Uuid::new_v4(),
         "runId": "run-1",
@@ -70,7 +70,10 @@ impl Env {
                 (ME, thread(Uuid::from_u128(11), "note", Some("ai"))),
                 (SOMEONE_ELSE, thread(THEIR_THREAD, "general", None)),
             ],
-            vec![message("user", "Hi"), message("assistant", "Hello")],
+            vec![
+                message("user", json!("Hi")),
+                message("assistant", json!("Hello")),
+            ],
         )
         .await;
 
@@ -198,6 +201,32 @@ async fn pages_a_threads_messages() {
         requests[0].query.as_deref(),
         Some("before=2026-12-10T01%3A00%3A02.5Z&limit=2")
     );
+}
+
+#[tokio::test]
+async fn passes_a_messages_content_parts_on_unchanged() {
+    let parts = json!([
+        { "type": "text", "text": "What is this?" },
+        {
+            "type": "image",
+            "source": { "type": "file", "value": "a".repeat(64), "mimeType": "image/png" },
+            "metadata": { "filename": "cat.png" },
+        },
+    ]);
+
+    let harness = FakeHarness::start(
+        vec![(ME, thread(MY_THREAD, "general", None))],
+        vec![message("user", parts.clone())],
+    )
+    .await;
+
+    let url = harness.url.clone();
+    let env = Env::serve(harness, url).await;
+
+    let (status, body) = env.get(&format!("/api/threads/{MY_THREAD}/messages")).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body[0]["content"], parts);
 }
 
 #[tokio::test]

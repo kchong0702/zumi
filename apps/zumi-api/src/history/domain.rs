@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -15,7 +16,7 @@ pub(crate) struct Message {
     id: Uuid,
     run_id: String,
     role: Role,
-    content: String,
+    content: Value,
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
 }
