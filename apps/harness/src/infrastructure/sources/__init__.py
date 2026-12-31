@@ -1,11 +1,8 @@
 from src.infrastructure.sources.citations import (
     claims,
     controls,
-    decimal,
     fenced,
-    numbers,
     open_fence,
-    result_values,
 )
 from src.infrastructure.sources.errors import SourceUnreadable
 from src.infrastructure.sources.fetch import PublicTransport
@@ -58,19 +55,16 @@ __all__ = [
     "cited",
     "claims",
     "controls",
-    "decimal",
     "fenced",
     "holds_snapshot",
     "line_ranges",
     "links",
     "moved_citations",
-    "numbers",
     "open_fence",
     "outdated_claims",
     "page_end",
     "pinned",
     "record_cited_sources",
-    "result_values",
     "source_line",
     "upload_sha256",
     "video_part_citations",

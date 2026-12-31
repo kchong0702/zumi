@@ -32,13 +32,13 @@ from src.agents.sothoth.tools import (
     write_quiz_tool,
 )
 from src.agents.sothoth.tools.write_page_note import write_page_note
-from src.core.config import QuizSettings, SourcesSettings, get_settings
+from src.core.config import LearnerSettings, QuizSettings, SourcesSettings, get_settings
 from src.core.wiki import WIKI_PERMISSIONS
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.sources.reader import WriteNote
 from src.infrastructure.wiki import PagesFailedChecks
-from tests.conftest import DATABASE_URL, USER, KeptUsage, ScriptedChatModel
+from tests.conftest import DATABASE_URL, USER, KeptUsage, ScriptedChatModel, topic_tags
 from tests.infrastructure.sources.test_reader import ARTICLE, ARTICLE_LINES
 from tests.infrastructure.sources.test_reuse import _run_of
 
@@ -174,7 +174,14 @@ async def _run(
                     web_search, response_format="content_and_artifact"
                 ),
                 write_quiz_tool(
-                    sessions, UUID(USER), run_id, reader, QuizSettings(), 3
+                    sessions,
+                    UUID(USER),
+                    run_id,
+                    reader,
+                    QuizSettings(),
+                    3,
+                    lambda: ScriptedChatModel(replies=[topic_tags()]),
+                    LearnerSettings(),
                 ),
             ],
             middleware=[

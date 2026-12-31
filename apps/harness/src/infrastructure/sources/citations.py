@@ -1,15 +1,9 @@
 import html
 import re
-import unicodedata
 from collections import defaultdict, deque
-from collections.abc import Mapping, Sequence
-from decimal import Decimal, InvalidOperation
 from functools import cache
-from itertools import pairwise
 
 import pysbd
-from markdown_it import MarkdownIt
-from markdown_it.tree import SyntaxTreeNode
 
 from src.infrastructure.sources.schemas import Citation, Claim, ResultCitation
 
@@ -24,29 +18,12 @@ _BRACKETED = re.compile(r"[\[［](?:src|run)_[^\]］\n]*[\]］]?", re.IGNORECASE
 source or a result, or such an opening bracket with the rest of its line when no
 bracket closes it, so a line is read once"""
 
-_NUMBER = re.compile(
-    r"(?<![\w.,])(?<![^\W\d_]-)(?:\d{4}-\d{2}-\d{2}|(?P<number>[-+\u2212]?"
-    r"(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?))"
-    r"(?!\w|[.,]\d)"
+_VALUE = re.compile(
+    r"(?<![\w.,])(?P<number>[-+\u2212]?(?:\d+(?:\.\d+)?|\.\d+))(?P<percent>[ \t]?%)?"
+    r"[ \t]*\Z"
 )
-"""A number as prose writes it, signed with +, - or \u2212 or not, such as 0.93, .93,
-\u22122, 1,200 or 3e-4, in the group number; the end of a range such as 0.9-0.95 is a
-number of its own, while a date such as 2026-12-01 and the digits after a letter and
-a hyphen, such as GPT-4's, are none"""
-
-_SENTENCE_GOES_ON = re.compile(r"[.,;!?]?(?:[ \t\r\n]|\Z)")
-"""What may follow a result citation that stands alone in a sentence: a space, a
-tab, a line break or the text's end, with at most one of . , ; ! ? before it"""
-
-_CELL_STARTS = re.compile(r"(?<!\\)\|[ \t]+\Z")
-"""What a table cell's text holds before a result citation that is all of it: a |
-with no backslash before it, which would escape it, then spaces or tabs"""
-
-_CELL_ENDS = re.compile(r"[ \t]+\|")
-"""What a table cell's text holds after a result citation that is all of it"""
-
-_LIST_ITEM = re.compile(r"\s*\d+[.)]\s")
-"""An ordered list item's number"""
+"""A number written right before a result citation, signed with +, - or \u2212 or
+not, such as 0.93, .93 or 93.1 %, with its percent sign"""
 
 _SOURCE_ID = re.compile(r"\bsrc_[0-9a-f]{12}\b", re.IGNORECASE)
 """A source id"""
@@ -61,10 +38,6 @@ follows; an address stops at a bracket, a parenthesis or an angle bracket"""
 
 _LEADING = re.compile(r"(?:\s*\[(?:src|run)_[^\]\n]*\])+")
 """Citations at the start of a sentence, which belong to the sentence before it"""
-
-_MARK = "\ue000"
-"""A private use character that stands in for a result's value while markdown parses
-the answer"""
 
 _DIRECTION = re.compile(
     r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]|&(?:lrm|rlm);"
@@ -145,115 +118,9 @@ def controls(text: str) -> list[tuple[int, int, str]]:
     ]
 
 
-def numbers(text: str) -> list[str]:
-    """The numbers text writes, as prose writes them"""
-    return [match["number"] for match in _NUMBER.finditer(text) if match["number"]]
-
-
-def decimal(number: str) -> Decimal | None:
-    """A number as prose writes it, with its sign, none when it isn't zero and its
-    exponent is out of a Decimal's range"""
-    text = number.replace(",", "").replace("\u2212", "-")
-    try:
-        return Decimal(text)
-    except InvalidOperation:
-        return None if text.lower().partition("e")[0].strip("+-0.") else Decimal(0)
-
-
 def _free(text: str) -> list[tuple[int, int]]:
     """Where text's fenced code, inline code and web addresses start and end"""
     return [*fenced(text), *_unchecked(text)]
-
-
-def _alone(text: str, start: int, end: int) -> bool:
-    """Whether the result citation text holds from start to end stands alone: right
-    after one space after an upper, lower or title case letter, and right before a
-    space, a tab, a line break or text's end with at most one of . , ; ! ? between,
-    or as all of a table cell's text, with spaces or tabs and a | on each side"""
-    return (
-        start >= 2
-        and unicodedata.category(text[start - 2]) in ("Lu", "Ll", "Lt")
-        and text[start - 1] == " "
-        and _SENTENCE_GOES_ON.match(text, end) is not None
-    ) or (
-        _CELL_STARTS.search(text, text.rfind("\n", 0, start) + 1, start) is not None
-        and _CELL_ENDS.match(text, end) is not None
-    )
-
-
-def _isolated(value: str) -> str:
-    """value inside a left-to-right isolate, so no direction control around it can
-    reorder it"""
-    return f"\u2066{value}\u2069"
-
-
-@cache
-def _markdown() -> MarkdownIt:
-    """markdown-it parsing CommonMark, raw HTML included, with GFM's tables"""
-    return MarkdownIt("commonmark").enable("table")
-
-
-def _plain(text: str, starts: Sequence[int]) -> set[int]:
-    """Which of starts, where result citations of text start in order, have the value
-    written before them shown by markdown as top-level text of a paragraph or a table
-    cell that holds no ~ outside code; none when text holds _MARK, raw HTML or a $
-    outside code"""
-    marked = text
-    for index, start in reversed(list(enumerate(starts))):
-        marked = (
-            f"{marked[:start]}{_isolated(f'{_MARK}{index}{_MARK}')} {marked[start:]}"
-        )
-    tokens = _markdown().parse(marked)
-    nodes = list(SyntaxTreeNode(tokens).walk())
-    if (
-        _MARK in text
-        or any(node.type in ("html_block", "html_inline") for node in nodes)
-        or any(node.type == "text" and "$" in node.content for node in nodes)
-    ):
-        return set()
-    return {
-        starts[int(index)]
-        for parent, token in pairwise(tokens)
-        if token.type == "inline"
-        and parent.type in ("paragraph_open", "th_open", "td_open")
-        and not any(
-            child.type == "text" and "~" in child.content
-            for child in token.children or ()
-        )
-        for child in token.children or ()
-        if child.type == "text" and child.level == 0
-        for index in re.findall(f"{_MARK}([0-9]+){_MARK}", child.content)
-    }
-
-
-def _standing(text: str) -> dict[int, bool]:
-    """Where text starts each result citation outside code and web addresses that
-    stands alone, and whether markdown shows the value written before it as plain
-    text"""
-    free = _free(text)
-    alone = [
-        match.start()
-        for match in _RESULT.finditer(text)
-        if not any(first <= match.start() < last for first, last in free)
-        and _alone(text, match.start(), match.end())
-    ]
-    plain = _plain(text, alone)
-    return {start: start in plain for start in alone}
-
-
-def result_values(
-    text: str, values: Mapping[int, Mapping[str, str]]
-) -> list[tuple[int, str]]:
-    """Where text starts each result citation outside code and web addresses that
-    stands alone and whose value markdown shows as plain text, with the value values
-    gives it inside a left-to-right isolate"""
-    standing = _standing(text)
-    return [
-        (match.start(), _isolated(value))
-        for match in _RESULT.finditer(text)
-        if standing.get(match.start(), False)
-        and (value := values.get(int(match[1]), {}).get(match[2])) is not None
-    ]
 
 
 @cache
@@ -311,11 +178,10 @@ def _spans(answer: str) -> list[tuple[int, int]]:
 def claims(answer: str) -> list[Claim]:
     """Each sentence of answer, split by pySBD line by line, and each fenced code
     block, with the citations written in it outside inline code, web addresses and
-    fenced code, the numbers it writes and the bidirectional controls written from the
-    end of the claim before it, or the answer's start, to its end, or the answer's end
-    for the last"""
+    fenced code, the number written right before each result citation and the
+    bidirectional controls written from the end of the claim before it, or the answer's
+    start, to its end, or the answer's end for the last"""
     found = []
-    standing = _standing(answer)
     spans = _spans(answer)
     controls = [
         (match.start(), f"U+{ord(match[0]):04X}" if len(match[0]) == 1 else match[0])
@@ -325,7 +191,6 @@ def claims(answer: str) -> list[Claim]:
     for index, (begin, end) in enumerate(spans):
         upto = len(answer) if index == len(spans) - 1 else end
         text = answer[begin:end].strip()
-        offset = begin + len(answer[begin:end]) - len(answer[begin:end].lstrip())
         free = _free(text)
         cited = [
             match
@@ -342,7 +207,6 @@ def claims(answer: str) -> list[Claim]:
             for match in _RESULT.finditer(text)
             if not any(first <= match.start() < last for first, last in free)
         ]
-        listed = _LIST_ITEM.match(text)
         found.append(
             Claim(
                 text=text,
@@ -361,23 +225,25 @@ def claims(answer: str) -> list[Claim]:
                         run=int(match[1]),
                         metric=match[2],
                         written=match[0],
-                        alone=offset + match.start() in standing,
-                        plain=standing.get(offset + match.start(), False),
+                        value=None
+                        if (
+                            value := _VALUE.search(
+                                text,
+                                max(
+                                    (
+                                        other.end()
+                                        for other in [*cited, *results]
+                                        if other.end() <= match.start()
+                                    ),
+                                    default=0,
+                                ),
+                                match.start(),
+                            )
+                        )
+                        is None
+                        else value[0].strip(),
                     )
                     for match in results
-                ),
-                numbers=tuple(
-                    number["number"]
-                    for number in _NUMBER.finditer(text)
-                    if number["number"]
-                    and not any(
-                        first <= number.start() < last
-                        for first, last in [
-                            *free,
-                            *(match.span() for match in [*cited, *results]),
-                            *([listed.span()] if listed else []),
-                        ]
-                    )
                 ),
                 stray_ids=tuple(
                     mention[0]

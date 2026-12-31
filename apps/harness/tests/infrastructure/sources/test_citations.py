@@ -5,7 +5,7 @@ from itertools import pairwise
 
 import pytest
 
-from src.infrastructure.sources import claims, result_values
+from src.infrastructure.sources import claims
 
 SOURCE = "src_7f3a9c2e81b4"
 
@@ -183,9 +183,9 @@ async def test_other_tasks_keep_running_while_inline_code_of_many_lengths_is_fou
     assert max(later - earlier for earlier, later in pairwise(ticks)) < 0.1
 
 
-def test_a_claim_holds_its_result_citations_and_the_numbers_it_types():
+def test_a_claim_holds_its_result_citations_with_the_number_written_before_each():
     answer = (
-        "1. Accuracy was [run_12:accuracy] over 1,200 trials, not `0.5` or "
+        "1. Accuracy was 0.93 [run_12:accuracy] over 1,200 trials, not `0.5` or "
         "https://example.org/0.7.\n```\nscore = 0.8\n```\nOdd [run_x] and -3e-4."
     )
 
@@ -193,130 +193,46 @@ def test_a_claim_holds_its_result_citations_and_the_numbers_it_types():
 
     assert [
         (
-            [result.written for result in claim.results],
-            [(result.run, result.metric, result.alone) for result in claim.results],
-            claim.numbers,
+            [(result.run, result.metric, result.value) for result in claim.results],
             claim.stray_ids,
         )
         for claim in found
     ] == [
-        (["[run_12:accuracy]"], [(12, "accuracy", True)], ("1,200",), ()),
-        ([], [], (), ()),
-        ([], [], ("-3e-4",), ("[run_x]",)),
+        ([(12, "accuracy", "0.93")], ()),
+        ([], ()),
+        ([], ("[run_x]",)),
     ]
 
 
 @pytest.mark.parametrize(
-    ("answer", "alone"),
+    ("answer", "value"),
     [
-        ("Accuracy was [run_1:accuracy].", True),
-        ("Accuracy was [run_1:accuracy]", True),
-        ("Was it [run_1:accuracy]? Yes.", True),
-        ("Accuracy was [run_1:accuracy] on the test set.", True),
-        ("Accuracy was [run_1:accuracy]\tthen fell.", True),
-        ("Accuracy was [run_1:accuracy]\r\nThen it fell.", True),
-        ("\u00d6l\u00e7\u00fcm [run_1:accuracy].", True),
-        ("\u01c5 [run_1:accuracy]", True),
-        ("| accuracy | [run_1:accuracy] |", True),
-        ("| accuracy |  [run_1:accuracy]\t|", True),
-        ("Loss fell to -**[run_1:accuracy]**", False),
-        ("Gain 5*[run_1:accuracy]*", False),
-        ("-([run_1:accuracy])", False),
-        ("Acc=-=[run_1:accuracy]", False),
-        ("1|[run_1:accuracy]", False),
-        ("\u30fc [run_1:accuracy]", False),
-        ("\u4e00 [run_1:accuracy]", False),
-        ("Accuracy e\u0301 [run_1:accuracy].", False),
-        ("Accuracy was 5 [run_1:accuracy].", False),
-        ("Accuracy was  [run_1:accuracy].", False),
-        ("Accuracy was\t[run_1:accuracy].", False),
-        ("Accuracy was\u00a0[run_1:accuracy].", False),
-        ("Accuracy was[run_1:accuracy].", False),
-        ("Accuracy: [run_1:accuracy].", False),
-        ("Accuracy ([run_1:accuracy]) held.", False),
-        ("[run_1:accuracy] was the accuracy.", False),
-        ("- [run_1:accuracy]", False),
-        ("Accuracy was [run_1:accuracy]!1", False),
-        ("Accuracy was [run_1:accuracy]%.", False),
-        ("Accuracy was [run_1:accuracy]\x1f%", False),
-        ("Accuracy was [run_1:accuracy].\x85%", False),
-        ("Accuracy was [run_1:accuracy]\u00a0%", False),
-        ("Accuracy was [run_1:accuracy]\u2028%", False),
-        ("Accuracy was [run_1:accuracy]\u3000%", False),
-        ("Accuracy was [run_1:accuracy].5 higher.", False),
-        ("Accuracy was [run_1:accuracy]) held.", False),
-        ("Accuracy was [run_1:accuracy]* held.", False),
-        ("Accuracy was [run_1:accuracy]: held.", False),
-        ("| accuracy | -[run_1:accuracy] |", False),
-        ("| accuracy | [run_1:accuracy] % |", False),
-        ("|[run_1:accuracy]|", False),
-        ("| accuracy | -\\| [run_1:accuracy] |", False),
-        ("| accuracy | -\\\\| [run_1:accuracy] |", False),
-        ("Accuracy rose [src_7f3a9c2e81b4:2] [run_1:accuracy].", False),
+        ("Accuracy was 0.93 [run_1:accuracy].", "0.93"),
+        ("Accuracy was .93 [run_1:accuracy].", ".93"),
+        ("Accuracy was 93.1% [run_1:accuracy].", "93.1%"),
+        ("Accuracy was 93.1 % [run_1:accuracy].", "93.1 %"),
+        ("Loss fell by \u22120.2 [run_1:loss].", "\u22120.2"),
+        ("| accuracy | 0.9 [run_1:accuracy] |", "0.9"),
+        ("Accuracy was [run_1:accuracy].", None),
+        ("Accuracy was 0.9 then [run_1:accuracy].", None),
+        ("Version 1.2.3 [run_1:accuracy].", None),
     ],
 )
-def test_a_result_citation_stands_alone_only_after_a_cased_letter_and_a_space_or_as_a_table_cell(
-    answer: str, alone: bool
+def test_the_number_right_before_a_result_citation_is_its_value(
+    answer: str, value: str | None
 ):
-    found = [result.alone for claim in claims(answer) for result in claim.results]
-
-    assert found == [alone]
-
-
-@pytest.mark.parametrize(
-    ("answer", "plain"),
-    [
-        ("Accuracy was [run_1:accuracy].", True),
-        ("- Accuracy was [run_1:accuracy].", True),
-        ("> Accuracy was [run_1:accuracy].", True),
-        ("| a | b |\n| - | - |\n| accuracy | [run_1:accuracy] |", True),
-        ("**Note.** Accuracy was [run_1:accuracy].", True),
-        ("Accuracy was [run_1:accuracy] in `~/x` with `$HOME`.", True),
-        ("Accuracy was [run_1:accuracy] when a < b.", True),
-        ("~~Accuracy was [run_1:accuracy] then.~~", False),
-        ("~Accuracy was [run_1:accuracy] then.~", False),
-        ("~~First. Accuracy was [run_1:accuracy] then. Last.~~", False),
-        ("Note <!-- Accuracy was [run_1:accuracy] --> here.", False),
-        ("<!--\nAccuracy was [run_1:accuracy] here.\n-->", False),
-        ("<span hidden>\n\nAccuracy was [run_1:accuracy].\n\n</span>", False),
-        ("$-\\phantom x [run_1:accuracy] $", False),
-        ("Accuracy was [run_1:accuracy].\n\nIt cost $5.", False),
-        ("![Accuracy was [run_1:accuracy] here](chart.png)", False),
-        ("[Accuracy was [run_1:accuracy] here](https://example.org)", False),
-        ('[a](https://example.org "Accuracy was [run_1:accuracy] here")', False),
-        ('[a]: https://example.org "Accuracy was [run_1:accuracy] here"\n\n[a]', False),
-        ("*Accuracy was [run_1:accuracy] then.*", False),
-        ("# Accuracy was [run_1:accuracy]", False),
-        ("Accuracy was [run_1:accuracy]\n---", False),
-        ("    Accuracy was [run_1:accuracy].", False),
-        ("Accuracy\ue000 was [run_1:accuracy].", False),
-        ("![$](a) Accuracy was [run_1:accuracy]. ![$](b)", False),
-        ("![<b>](a) Accuracy was [run_1:accuracy].", False),
-    ],
-)
-def test_a_result_citation_s_value_must_show_as_plain_text_of_a_paragraph_or_cell(
-    answer: str, plain: bool
-):
-    found = [
-        (result.alone, result.plain)
-        for claim in claims(answer)
-        for result in claim.results
+    assert [result.value for claim in claims(answer) for result in claim.results] == [
+        value
     ]
 
-    assert found == [(True, plain)]
-    assert bool(result_values(answer, {1: {"accuracy": "0.9"}})) == plain
 
-
-def test_only_a_result_citation_standing_alone_gets_its_value():
-    answer = (
-        "It was [run_12:accuracy], -[run_12:accuracy], not `[run_12:accuracy]` "
-        "or [run_3:accuracy].\n| accuracy | [run_12:accuracy] |"
+def test_a_result_citation_after_another_citation_has_no_value_of_the_number_before_it():
+    (claim,) = claims(
+        "Accuracy was 0.9 [src_aaaaaaaaaaaa:1] [run_1:accuracy] and 0.8 "
+        "[run_1:accuracy] [run_2:accuracy]."
     )
 
-    assert result_values(answer, {12: {"accuracy": "0.9"}}) == [
-        (answer.index("[run_12"), "\u20660.9\u2069"),
-        (answer.rindex("[run_12"), "\u20660.9\u2069"),
-    ]
+    assert [result.value for result in claim.results] == [None, "0.8", None]
 
 
 def test_a_claim_holds_every_bidirectional_control_written_in_or_before_it():
@@ -334,30 +250,3 @@ def test_a_claim_holds_every_bidirectional_control_written_in_or_before_it():
             ("&rlm;", "&#0008207;", "U+061C"),
         ),
     ]
-
-
-def test_a_number_is_signed_or_not_with_or_without_digits_before_its_point():
-    answer = (
-        "It was .876543 or +3 or \u22122 or -0.5, in 0.90-0.95, near 0.93 (95% CI)."
-    )
-
-    (claim,) = claims(answer)
-
-    assert claim.numbers == (
-        ".876543",
-        "+3",
-        "\u22122",
-        "-0.5",
-        "0.90",
-        "0.95",
-        "0.93",
-        "95",
-    )
-
-
-def test_a_number_after_a_letter_and_a_hyphen_or_in_a_date_is_not_a_number():
-    answer = "GPT-4 and Llama-3.1 shipped on 2026-12-01, with 4 runs of 3-4 steps."
-
-    (claim,) = claims(answer)
-
-    assert claim.numbers == ("4", "3", "4")

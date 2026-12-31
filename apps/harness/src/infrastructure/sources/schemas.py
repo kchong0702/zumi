@@ -86,13 +86,9 @@ class ResultCitation(BaseModel):
     written: str
     """The citation as the answer writes it, such as [run_12:accuracy]"""
 
-    alone: bool
-    """Whether it stands alone, with nothing typed next to it that its value, written
-    before it, could be read with"""
-
-    plain: bool
-    """Whether it stands alone and markdown shows its value as plain text of a
-    paragraph or a table cell, where nothing can strike, hide or redraw it"""
+    value: str | None
+    """The number written right before it, after any citation before it, with its
+    percent sign, such as 0.93 or 93.1%; none when no number is"""
 
 
 class Claim(BaseModel):
@@ -111,10 +107,6 @@ class Claim(BaseModel):
 
     results: tuple[ResultCitation, ...]
     """The experiment results cited in it as [run_<id>:<metric>]"""
-
-    numbers: tuple[str, ...]
-    """The numbers it writes outside citations, code and web addresses, but for an
-    ordered list's"""
 
     stray_ids: tuple[str, ...]
     """The source ids, and the brackets written like a citation of a source or a
