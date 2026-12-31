@@ -15,17 +15,8 @@ const approvalCard = createComponentImplementation(
       args: DynamicValue,
       target: DynamicValue,
       reason: DynamicValue,
-      question: DynamicValue,
       status: DynamicString,
-      choices: z
-        .array(
-          z.object({
-            label: z.string(),
-            kind: z.enum(["once", "always", "deny"]),
-            choose: Action,
-          }),
-        )
-        .optional(),
+      requests: DynamicValue,
       allow: Action.optional(),
       alwaysAllow: Action.optional(),
       edited: DynamicValue.optional(),
@@ -41,9 +32,8 @@ const approvalCard = createComponentImplementation(
         args={props.args}
         target={props.target ?? null}
         reason={props.reason ?? null}
-        question={props.question ?? null}
         status={props.status}
-        choices={props.choices}
+        requests={props.requests ?? null}
         onAllow={props.allow}
         onAlwaysAllow={props.alwaysAllow}
         onEdit={

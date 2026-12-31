@@ -1,11 +1,11 @@
-import type { Approval } from "@/features/chat/api/approvals";
+import type { Approval, ProviderRequest } from "@/features/chat/api/approvals";
 
 type Details = Pick<Approval, "status"> & {
   tool: string;
   args: Record<string, unknown>;
   target: Record<string, unknown> | null;
   reason: string | null;
-  question: { provider: string; title: string; message: string } | null;
+  requests: Record<string, ProviderRequest> | null;
 };
 
 const event = (name: string, context = {}) => ({ event: { name, context } });
@@ -27,7 +27,7 @@ export function approvalOf(
     args: {},
     target: null,
     reason: null,
-    question: null,
+    requests: null,
     status: "waiting",
     ...details,
   };

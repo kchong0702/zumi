@@ -185,34 +185,51 @@ test("an email's text shows as text", () => {
   expect(show({ args: { body: "<img src=x>" } })).not.toContain("<img");
 });
 
-const question = {
-  provider: "Google",
-  title: "Allow Zumi to send this email?",
-  message: "**To** ali@example.com",
+const requests: Record<string, ProviderRequest> = {
+  share: {
+    message: "**Google** asks before this email leaves your domain.",
+    mode: "form",
+    requested_schema: {
+      type: "object",
+      properties: {
+        reason: { type: "string", title: "Why" },
+        copies: { type: "integer", title: "Copies", default: 1 },
+        notify: { type: "boolean", title: "Tell them" },
+        scope: {
+          type: "string",
+          title: "Scope",
+          enum: ["once", "always"],
+          enumNames: ["This time", "Every time"],
+        },
+      },
+      required: ["reason", "scope"],
+    },
+  },
+  consent: {
+    message: "Sign in to Google again.",
+    mode: "url",
+    url: "https://accounts.google.com/consent",
+  },
 };
 
-const choices = [
-  { label: "Allow this time", kind: "once", choose: answer("choose") },
-  { label: "Always for this tool", kind: "always", choose: answer("choose") },
-  { label: "Don't allow", kind: "deny", choose: answer("choose") },
-];
+test("a provider's questions show their text, a form and the page to open", () => {
+  const html = show({ requests });
 
-test("the provider's own question replaces the buttons with its choices", () => {
-  const html = show({ question }, { choices });
-
-  expect(html).toContain("Running 15 minutes late.");
-  expect(html).toContain("Google asks too");
-  expect(html).toContain("Allow Zumi to send this email?");
-  expect(html).toContain("<strong>To</strong> ali@example.com");
-  expect(buttons(html)).toEqual([
-    "Allow this time",
-    "Always for this tool",
-    "Don't allow",
-  ]);
+  expect(html).toContain("<strong>Google</strong> asks before");
+  expect(html).toMatch(/Why \*<input[^>]*required/);
+  expect(html).toMatch(/Copies<input[^>]*type="number"[^>]*value="1"/);
+  expect(html).toMatch(/type="checkbox"[^>]*>Tell them/);
+  expect(html).toContain('<option value="always">Every time</option>');
+  expect(html).toContain('href="https://accounts.google.com/consent"');
+  expect(buttons(html)).toEqual(["Send", "Deny"]);
 });
 
-test("an answered question no longer shows", () => {
-  const html = show({ question, status: "allowed" });
+test("a provider's answered questions show what the user gave", () => {
+  const html = show({
+    requests,
+    status: "allowed",
+    args: { share: { reason: "Client", copies: 2, scope: "always" } },
+  });
 
   expect(html).toMatch(/Why<\/dt><dd>Client/);
   expect(html).toMatch(/Copies<\/dt><dd>2/);
@@ -322,24 +339,48 @@ test("what the user typed stays when the card changes meanwhile", () => {
   expect(buttons(page.innerHTML)).toEqual(["Edit", "Deny"]);
 });
 
-test("a choice sends the provider's own value", () => {
+const fill = (name: string, value: string) =>
+  act(() => {
+    const field = [...page.querySelectorAll("label")]
+      .find(({ textContent }) => textContent?.startsWith(name))
+      ?.querySelector<HTMLInputElement | HTMLSelectElement>("input, select");
+    if (!field) return;
+    Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(field),
+      "value",
+    )?.set?.call(field, value);
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+test("answering a provider sends what the user gave for each of its questions", () => {
   useChatStore.setState({ connection: "connected" });
-  show(
-    { question },
+  show({ requests });
+
+  fill("Why", "Client");
+  fill("Copies", "3");
+  fill("Scope", "once");
+  click("Send");
+
+  expect(decided()).toEqual([
     {
-      choices: [
-        {
-          label: "Allow this time",
-          kind: "once",
-          choose: answer("choose", { choice: "ALLOW_ONCE" }),
+      threadId: "general",
+      interruptId: "approval-1",
+      decision: {
+        type: "edit",
+        args: {
+          share: { reason: "Client", copies: 3, notify: false, scope: "once" },
+          consent: null,
         },
-      ],
+      },
     },
-  );
-
-  click("Allow this time");
-
-  expect(decided()).toMatchObject([
-    { decision: { type: "choose", choice: "ALLOW_ONCE" } },
   ]);
+});
+
+test("denying a provider sends deny", () => {
+  useChatStore.setState({ connection: "connected" });
+  show({ requests });
+
+  click("Deny");
+
+  expect(decided()).toMatchObject([{ decision: { type: "deny" } }]);
 });

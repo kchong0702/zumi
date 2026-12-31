@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import ExternalLink from "@/shared/components/ExternalLink";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
-import type { ApprovalStatus } from "../api/approvals";
+import type { ApprovalStatus, ProviderRequest } from "../api/approvals";
 import { MAX_TEXT_LENGTH } from "../api/socket";
 import { ApprovalState } from "../hooks/useApprovals";
 import { approvalFields, editedArgs } from "../lib/approvalFields";
@@ -17,12 +17,7 @@ export interface ApprovalCardProps {
   target: Record<string, unknown> | null;
   reason: string | null;
   status: ApprovalStatus;
-  question: { provider: string; title: string; message: string } | null;
-  choices?: {
-    label: string;
-    kind: "once" | "always" | "deny";
-    choose: () => void;
-  }[];
+  requests: Record<string, ProviderRequest> | null;
   onAllow?: () => void;
   onAlwaysAllow?: () => void;
   onEdit?: (args: Record<string, unknown>) => void;
@@ -35,8 +30,7 @@ export default function ApprovalCard({
   target,
   reason,
   status,
-  question,
-  choices,
+  requests,
   onAllow,
   onAlwaysAllow,
   onEdit,
@@ -163,31 +157,7 @@ export default function ApprovalCard({
               </ExternalLink>
             </p>
           )}
-          {waiting && question && (
-            <div className={styles.question}>
-              <p className={styles.label}>
-                {t("chat.approval.asks", { provider: question.provider })}
-              </p>
-              <p className={styles.title}>{question.title}</p>
-              <Markdown>{question.message}</Markdown>
-              <div className={styles.actions}>
-                {choices?.map(({ label, kind, choose }, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    className={
-                      kind === "once" ? button.primary : button.outline
-                    }
-                    disabled={busy}
-                    onClick={choose}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          {waiting && !question && (
+          {waiting && (
             <div className={styles.actions}>
               {onAllow && (
                 <button

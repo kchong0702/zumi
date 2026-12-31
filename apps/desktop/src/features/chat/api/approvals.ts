@@ -22,6 +22,28 @@ export type ApprovalStatus =
   | "replaced"
   | "expired";
 
+export interface RequestedField {
+  type: "string" | "number" | "integer" | "boolean";
+  title?: string;
+  description?: string;
+  default?: string | number | boolean;
+  enum?: string[];
+  enumNames?: string[];
+  oneOf?: { const: string; title: string }[];
+}
+
+export type ProviderRequest = { message: string } & (
+  | {
+      mode: "form";
+      requested_schema: {
+        type: "object";
+        properties: Record<string, RequestedField>;
+        required?: string[];
+      };
+    }
+  | { mode: "url"; url: string }
+);
+
 export interface Approval {
   id: string;
   runId: string;
@@ -35,7 +57,6 @@ export const approvalDecision = z.discriminatedUnion("type", [
   z.object({ type: z.literal("always_allow"), tool: z.string() }),
   z.object({ type: z.literal("edit"), args: z.record(z.unknown()) }),
   z.object({ type: z.literal("deny") }),
-  z.object({ type: z.literal("choose"), choice: z.string() }),
 ]);
 
 export type ApprovalDecision = z.infer<typeof approvalDecision>;
