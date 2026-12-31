@@ -779,7 +779,9 @@ async def test_a_rerun_says_it_left_a_result_the_user_wrote_in(
     )
     _commit_as_ada(clone, "k8s/pods.md", mine)
 
-    rerun = client.post("/experiments/modulo-hits/runs", headers=realm.headers())
+    rerun = client.post(
+        "/experiments/modulo-hits/runs?dailyLimit=5", headers=realm.headers()
+    )
     viewed = client.get("/experiments/modulo-hits", headers=realm.headers())
     landed = _clone(api, tmp_path, "landed")
 
