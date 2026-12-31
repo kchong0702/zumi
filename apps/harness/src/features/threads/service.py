@@ -76,15 +76,15 @@ class ThreadService:
         return await list_thread_messages(self._sessions, thread_id, before, limit)
 
     async def _progress(self, research: DeepResearchProgress) -> DeepResearchProgress:
-        """research with its plan's progress from its thread's latest checkpoint: the
-        started plan's todos, or the plan that waits for the user"""
-        latest = await self._checkpointer().aget_tuple(
-            {
-                "configurable": {
-                    "thread_id": str(research.thread_id),
-                    "checkpoint_ns": "",
-                }
-            }
+        """research with its plan's progress from its thread's latest checkpoint, its
+        agent's while it runs: the started plan's todos, or the plan that waits"""
+        latest = await anext(
+            aiter(
+                self._checkpointer().alist(
+                    {"configurable": {"thread_id": str(research.thread_id)}}, limit=1
+                )
+            ),
+            None,
         )
         if latest is None:
             return research
