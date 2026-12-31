@@ -2,7 +2,7 @@
 version: "1.0"
 description: "Added to the research agent's system prompt when the user asked for deep research: plan first, then give each sub-question to a researcher in rounds, mark each sub-question and report from the findings"
 author: "kchong0702"
-date: "2026-12-24"
+date: "2026-12-31"
 status: "active"
 ---
 
