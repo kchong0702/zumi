@@ -1283,7 +1283,7 @@ A path outside `/wiki/`, in `sources/` or a hidden folder, or not ending in `.dr
 sequenceDiagram
   participant R as Research agent
   participant D as draw_diagram
-  participant W as Drawer
+  participant W as Diagrammer
   participant S as Draw sandbox
   R->>D: spec, path, once write_section wrote its section
   D->>W: spec as JSON

@@ -913,6 +913,12 @@ class DiagramSettings(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
+    model: str = "gpt-6-luna"
+    """Exact model the diagrammer runs on, one [models] offers"""
+
+    reasoning_effort: ReasoningEffort = "low"
+    """How hard the diagrammer reasons before answering; glm ignores it"""
+
     render_timeout_s: int = Field(default=120, gt=0)
     """Longest one drawing or Graphviz layout may take in the sandbox"""
 
@@ -920,11 +926,11 @@ class DiagramSettings(BaseModel):
     """Largest drawing, its picture included, the sandbox may hand back"""
 
     max_renders: int = Field(default=4, gt=0)
-    """Most drawings the drawer may render for one diagram before the fallbacks
+    """Most drawings the diagrammer may render for one diagram before the fallbacks
     take over"""
 
     max_questions: int = Field(default=2, ge=0)
-    """Most questions the drawer may ask about one diagram's spec in a run, after
+    """Most questions the diagrammer may ask about one diagram's spec in a run, after
     which it draws its best reading"""
 
 
@@ -1167,7 +1173,7 @@ class Settings(BaseSettings):
     logged"""
 
     diagrams: DiagramSettings = Field(default_factory=DiagramSettings)
-    """How the research agent's drawer draws diagrams"""
+    """How the research agent's diagrammer draws diagrams"""
 
     research: ResearchSettings = Field(default_factory=ResearchSettings)
     """How long uncited reads are kept"""
@@ -1222,6 +1228,10 @@ class Settings(BaseSettings):
         if self.sources.note_model not in self.models:
             raise ValueError(
                 f"page notes run {self.sources.note_model}, which [models] does not offer"
+            )
+        if self.diagrams.model not in self.models:
+            raise ValueError(
+                f"diagrams are drawn by {self.diagrams.model}, which [models] does not offer"
             )
         if self.wiki.writer_model not in self.models:
             raise ValueError(

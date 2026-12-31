@@ -195,7 +195,7 @@ class Rendered(BaseModel):
     """The drawing as a .drawio.svg, the diagram's XML embedded in it"""
 
     png: str
-    """The drawing as a base64 PNG, for the drawer to look at"""
+    """The drawing as a base64 PNG, for the diagrammer to look at"""
 
     boxes: tuple[RenderedBox, ...]
     """Every box as drawn"""
