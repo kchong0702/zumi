@@ -17,7 +17,6 @@ from e2b import AsyncSandbox, RateLimitException
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from langgraph.store.memory import InMemoryStore
 from pydantic import SecretStr
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -117,10 +116,8 @@ def api(
 
 
 def _app() -> FastAPI:
-    """The harness, with a store for the user's preferences"""
-    app = create_app(Container())
-    app.state.store = InMemoryStore()
-    return app
+    """The harness"""
+    return create_app(Container())
 
 
 def _git(clone: Path, *args: str) -> str:
