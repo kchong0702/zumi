@@ -30,9 +30,8 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.sothoth.middlewares.deep_research import discarded
-from src.agents.zumi.middlewares import async_tasks, research_mode_middleware
+from src.agents.zumi.middlewares import async_tasks
 from src.agents.zumi.middlewares.async_tasks import AsyncTasksMiddleware
-from src.agents.zumi.middlewares.research_mode_middleware import deep_research_started
 from src.core.config import BrowserServer, NatsSettings, get_settings
 from src.core.runners.runner import Runner
 from src.features.threads.enums import ThreadKind
@@ -120,7 +119,7 @@ class _HeldChatModel(ScriptedChatModel):
 class _HeldZumiModel(HandingOverChatModel):
     @override
     def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
-        if kwargs.get("tool_choice") is None:
+        if kwargs.get("tool_choice") is None and not self.relays(args[0]):
             ZUMI_CALLED.set()
             assert ZUMI_MAY_ANSWER.wait(10)
         return super()._generate(*args, **kwargs)
@@ -131,7 +130,11 @@ class _StallingZumiModel(HandingOverChatModel):
     def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
         """Stalls on the first call it isn't made to hand over until the test lets it
         go on, and answers the next at once"""
-        if kwargs.get("tool_choice") is None and not ZUMI_CALLED.is_set():
+        if (
+            kwargs.get("tool_choice") is None
+            and not self.relays(args[0])
+            and not ZUMI_CALLED.is_set()
+        ):
             ZUMI_CALLED.set()
             assert ZUMI_MAY_ANSWER.wait(10)
         return super()._generate(*args, **kwargs)
@@ -195,7 +198,11 @@ class _DroppingZumiModel(HandingOverChatModel):
     def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
         """Fails the first call it isn't made to hand over, as a dropped database
         connection does, and answers as scripted after"""
-        if kwargs.get("tool_choice") is None and not ZUMI_CALLED.is_set():
+        if (
+            kwargs.get("tool_choice") is None
+            and not self.relays(args[0])
+            and not ZUMI_CALLED.is_set()
+        ):
             ZUMI_CALLED.set()
             raise OperationalError("SELECT", {}, ConnectionError("dropped"))
         return super()._generate(*args, **kwargs)
@@ -346,8 +353,8 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     task_id = str(
         _rows(database, "SELECT id FROM threads WHERE kind = 'research'")[0]["id"]
     )
-    assert _text(events) == deep_research_started()
-    assert zumi.tool_choices == ["start_async_task", None, None]
+    assert _text(events) == f"Started the task. task_id: {task_id}"
+    assert zumi.tool_choices == ["start_async_task", None, None, None]
     assert [
         (e["type"], e.get("toolCallName") or e.get("content"))
         for e in events
@@ -399,7 +406,7 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     assert ended_list.json() == []
     assert [(m["role"], m["content"]) for m in transcript] == [
         ("user", QUESTION),
-        ("assistant", deep_research_started()),
+        ("assistant", f"Started the task. task_id: {task_id}"),
         ("assistant", "Your plan is ready."),
         ("assistant", "Your report is done."),
     ]
@@ -1094,7 +1101,7 @@ def test_a_deep_research_message_a_takeover_runs_again_starts_no_second_task(
 ):
     zumi = HandingOverChatModel(replies=[AIMessage("Your plan is ready.")])
     research = ScriptedChatModel(replies=[WRITE_PLAN])
-    started = research_mode_middleware.start_research_task
+    started = async_tasks.start_research_task
     died = threading.Event()
 
     async def start_research_task(*args: Any) -> Any:
@@ -1106,9 +1113,7 @@ def test_a_deep_research_message_a_takeover_runs_again_starts_no_second_task(
             await asyncio.Event().wait()
         return task
 
-    monkeypatch.setattr(
-        research_mode_middleware, "start_research_task", start_research_task
-    )
+    monkeypatch.setattr(async_tasks, "start_research_task", start_research_task)
 
     dying = _app(zumi, research, browser)
     dying.__enter__()
@@ -1121,10 +1126,12 @@ def test_a_deep_research_message_a_takeover_runs_again_starts_no_second_task(
     with _app(zumi, research, browser) as client:
         _settled(client, 3)
         runs = _runs(client, database)
-        runs = _runs(client, database)
 
-    assert len(_rows(database, "SELECT id FROM threads WHERE kind = 'research'")) == 1
-    assert _zumis_answers(database) == [deep_research_started(), "Your plan is ready."]
+    [task] = _rows(database, "SELECT id FROM threads WHERE kind = 'research'")
+    assert [m.text for m in zumi.requests[-1] if m.type == "tool"] == [
+        f"Started the task. task_id: {task['id']}"
+    ]
+    assert _zumis_answers(database) == ["Your plan is ready."]
     assert runs == [
         {"client_id": "zumi-channel", "status": "success"},
         {"client_id": "harness", "status": "interrupted"},

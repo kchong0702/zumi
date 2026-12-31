@@ -1,21 +1,59 @@
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, aclosing, asynccontextmanager
 from functools import partial, update_wrapper
-from typing import Any
+from typing import Any, NotRequired
 
-from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
-from langchain_core.tools import BaseTool, StructuredTool, ToolException
+from ag_ui_langgraph import CustomEventNames
+from langchain.agents.middleware import AgentState
+from langchain.tools import ToolRuntime
+from langchain_core.callbacks import adispatch_custom_event
+from langchain_core.messages import (
+    AnyMessage,
+    BaseMessage,
+    HumanMessage,
+    ToolMessage,
+    get_notification_metadata,
+)
+from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.errors import GraphBubbleUp
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
 from pydantic import ConfigDict, Field, create_model
 
 from src.features.quizzes.quizzes import WRITE_QUIZ
+from src.infrastructure.sources import links
 
 QUIZ_WRITTEN = "The research agent wrote this quiz, which the user sees:"
 """What starts each quiz the research agent wrote, after its answer to Zumi"""
 
 OpenResearchAgent = Callable[[], AbstractAsyncContextManager[CompiledStateGraph]]
 """Opens the research agent's graph for one task as the caller"""
+
+
+class ResearchCallState(AgentState):
+    notes: NotRequired[dict[str, list[str] | None]]
+    """The wiki pages the last research call wrote, sentence by sentence"""
+
+    saved_notes: NotRequired[dict[str, list[str] | None]]
+    """The notes as the last research call saved them"""
+
+    answer_to_save: NotRequired[str | None]
+    """An earlier answer of the research agent's that the user asked to save as a note
+    with the app's Save to wiki action, none otherwise"""
+
+
+def user_links(messages: Sequence[AnyMessage]) -> list[str]:
+    """The canonical addresses of the links and uploaded files' references in the
+    messages the user typed"""
+    return sorted(
+        {
+            link
+            for message in messages
+            if isinstance(message, HumanMessage)
+            and get_notification_metadata(message) is None
+            for link in links(message.text)
+        }
+    )
 
 
 @asynccontextmanager
@@ -56,27 +94,63 @@ def written_quizzes(messages: list[BaseMessage]) -> list[str]:
     ]
 
 
-async def _ask_research_agent(open_research_agent: OpenResearchAgent, task: str) -> str:
+async def _ask_research_agent(
+    open_research_agent: OpenResearchAgent, task: str, runtime: ToolRuntime
+) -> Command:
     """Hands a question to the research agent, which researches it and answers with
     the sources it cites, and each quiz it wrote. It sees only task, nothing else of
     this conversation"""
+    shared: dict[str, Any] = {}
+    answer = "The research agent gave no answer."
+    quizzes: list[str] = []
     try:
-        answer = "The research agent gave no answer."
-        quizzes: list[str] = []
         async with run_research_agent(
             open_research_agent,
             task,
-            pasted_links=[],
-            answer_to_save=None,
+            pasted_links=user_links(runtime.state["messages"]),
+            answer_to_save=runtime.state.get("answer_to_save"),
         ) as states:
             async for state in states:
+                latest = {
+                    key: state[key] for key in ("notes", "saved_notes") if key in state
+                }
+                if latest != shared:
+                    shared = latest
+                    await adispatch_custom_event(
+                        CustomEventNames.ManuallyEmitState, shared
+                    )
                 answer = state["messages"][-1].text
                 quizzes = written_quizzes(state["messages"])
-        return "\n\n".join([answer, *quizzes])
     except GraphBubbleUp:
         raise
     except Exception as error:
-        raise ToolException(f"The research agent failed: {error}") from error
+        return Command(
+            update={
+                "messages": [
+                    ToolMessage(
+                        f"The research agent failed: {error}",
+                        tool_call_id=runtime.tool_call_id,
+                        status="error",
+                    )
+                ],
+                **{
+                    key: shared["saved_notes"]
+                    for key in ("notes", "saved_notes")
+                    if "saved_notes" in shared
+                },
+            }
+        )
+    return Command(
+        update={
+            "messages": [
+                ToolMessage(
+                    "\n\n".join([answer, *quizzes]), tool_call_id=runtime.tool_call_id
+                )
+            ],
+            "notes": shared.get("notes", {}),
+            "saved_notes": shared.get("saved_notes", {}),
+        }
+    )
 
 
 def research_agent_tool(open_research_agent: OpenResearchAgent) -> BaseTool:
@@ -88,13 +162,13 @@ def research_agent_tool(open_research_agent: OpenResearchAgent) -> BaseTool:
         name="ask_research_agent",
         args_schema=create_model(
             "AskResearchAgentArgs",
-            __config__=ConfigDict(extra="forbid"),
+            __config__=ConfigDict(extra="forbid", arbitrary_types_allowed=True),
             task=(
                 str,
                 Field(
                     description="The whole question, with everything the research agent needs to answer it"
                 ),
             ),
+            runtime=(ToolRuntime, Field(description="The tool call's runtime")),
         ),
-        handle_tool_error=True,
     )

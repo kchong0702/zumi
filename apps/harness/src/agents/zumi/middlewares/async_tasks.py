@@ -32,8 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid_utils.compat import uuid7
 from z0_guardrail import untrusted
 
-from src.agents.enums import Mode
 from src.agents.prompt import read_prompt
+from src.agents.zumi.tools import user_links
 from src.core.config import DeepResearchSettings
 from src.core.runners.runner import Runner
 from src.features.runs.constants import HARNESS_CLIENT
@@ -359,7 +359,7 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
             self._runner,
             UUID(runtime.config["configurable"]["thread_id"]),
             description,
-            [],
+            user_links(runtime.state["messages"]),
             f"{runtime.config['metadata']['run_id']}/{runtime.tool_call_id}",
         )
         return _told(runtime, started_text(task), {task["task_id"]: task})
@@ -521,12 +521,9 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
     async def abefore_agent(
         self, state: AsyncSubAgentState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Tells Zumi of the tasks whose runs ended since it last looked, outside the
-        research modes, where it can only hand the message over, and ends before the
-        model a run that adds no message and whose last message isn't a human one, such
-        as a wake with no news"""
-        if state.get("mode", Mode.normal) != Mode.normal:
-            return None
+        """Tells Zumi of the tasks whose runs ended since it last looked, and ends
+        before the model a run that adds no message and whose last message isn't a
+        human one, such as a wake with no news"""
         pulled = await self._pulled(state) or {}
         if pulled.get("messages") or isinstance(state["messages"][-1], HumanMessage):
             return pulled
@@ -536,8 +533,5 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
     async def abefore_model(
         self, state: AsyncSubAgentState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Tells Zumi of the tasks whose runs ended while it works, outside the
-        research modes"""
-        if state.get("mode", Mode.normal) != Mode.normal:
-            return None
+        """Tells Zumi of the tasks whose runs ended while it works"""
         return await self._pulled(state)

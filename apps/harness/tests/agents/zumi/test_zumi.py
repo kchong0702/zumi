@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from typing import Any, cast, override
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import httpx
 import jwt
@@ -33,6 +33,7 @@ from structlog.testing import capture_logs
 
 from src.agents.memory import MemoryStore
 from src.agents.sothoth import graph as graph_module
+from src.agents.zumi.tools import user_links
 from src.app.agui.handler import TOOLS_UNAVAILABLE
 from src.app.app import create_app
 from src.app.container import Container
@@ -91,6 +92,11 @@ class HandingOverChatModel(ScriptedChatModel):
     tool_choices: list[str | None] = Field(default_factory=list)
     handed_over: list[list[BaseMessage]] = Field(default_factory=list)
 
+    def relays(self, messages: list[BaseMessage]) -> bool:
+        """Whether the call only repeats the result of a hand-off it was made to call"""
+        last = messages[-1]
+        return isinstance(last, ToolMessage) and last.tool_call_id.startswith("forced-")
+
     @override
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> Runnable:
         super().bind_tools(tools, **kwargs)
@@ -106,21 +112,27 @@ class HandingOverChatModel(ScriptedChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         tool = kwargs.pop("tool_choice", None)
+        if tool is None and self.relays(messages):
+            return ChatResult(
+                generations=[ChatGeneration(message=AIMessage(messages[-1].text))]
+            )
         if tool is None:
             return super()._generate(messages, stop, run_manager, **kwargs)
         self.handed_over.append(messages)
-        text = next(m.text for m in reversed(messages) if m.type == "human")
+        human = next(m for m in reversed(messages) if m.type == "human")
+        text = human.text
         args = (
             {"task": text}
             if tool == "ask_research_agent"
             else {"description": text, "subagent_type": "research-agent"}
         )
+        call_id = f"forced-{uuid5(NAMESPACE_URL, f'{tool}/{human.id}')}"
         return ChatResult(
             generations=[
                 ChatGeneration(
                     message=AIMessage(
                         "",
-                        tool_calls=[{"name": tool, "args": args, "id": f"c-{uuid4()}"}],
+                        tool_calls=[{"name": tool, "args": args, "id": call_id}],
                     ),
                     generation_info={"normalized_finish_reason": "tool_call"},
                 )
@@ -432,7 +444,7 @@ def test_in_normal_mode_zumi_answers_and_hands_research_to_the_research_agent(
     ]
 
 
-def test_in_research_mode_zumi_must_hand_the_message_to_the_research_agent_whose_answer_ends_the_turn(
+def test_in_research_mode_zumis_first_call_must_hand_the_message_to_the_research_agent(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
     zumi = HandingOverChatModel(replies=[])
@@ -442,7 +454,7 @@ def test_in_research_mode_zumi_must_hand_the_message_to_the_research_agent_whose
         events = _run(client, realm, "Who wrote the first program?", mode="research")
 
     assert events[-1]["type"] == "RUN_FINISHED"
-    assert zumi.tool_choices == ["ask_research_agent"]
+    assert zumi.tool_choices == ["ask_research_agent", None]
     assert [
         (e["type"], e.get("toolCallName") or e.get("content"))
         for e in events
@@ -450,7 +462,7 @@ def test_in_research_mode_zumi_must_hand_the_message_to_the_research_agent_whose
     ] == [
         ("TOOL_CALL_START", "ask_research_agent"),
         ("TOOL_CALL_END", None),
-        ("TOOL_CALL_RESULT", "The research agent answered the user."),
+        ("TOOL_CALL_RESULT", "Ada Lovelace, in 1843."),
     ]
     assert _humans(research, 0) == ["Who wrote the first program?"]
     assert "The user asked for deep research" not in _system(research, 0)
@@ -462,6 +474,8 @@ def test_in_research_mode_zumi_must_hand_the_message_to_the_research_agent_whose
     assert texts == [
         ("TEXT_MESSAGE_START", "research-agent", None),
         ("TEXT_MESSAGE_CONTENT", "research-agent", "Ada Lovelace, in 1843."),
+        ("TEXT_MESSAGE_START", "zumi", None),
+        ("TEXT_MESSAGE_CONTENT", "zumi", "Ada Lovelace, in 1843."),
     ]
     assert not any(e["type"] == "CUSTOM" for e in events)
     assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
@@ -504,7 +518,7 @@ def test_the_client_gets_only_the_research_agents_answer_that_passed_its_checks(
     assert [
         (e["type"], e["metadata"]["agent"], e.get("delta"))
         for e in events
-        if e["type"].startswith("TEXT_MESSAGE")
+        if e["type"].startswith("TEXT_MESSAGE") and e["metadata"]["agent"] == agent
     ] == [
         (
             "TEXT_MESSAGE_START",
@@ -654,7 +668,7 @@ def _resumed(events: list[Event]) -> list[Event]:
     return events[names.index("run_resumed") + 1 :]
 
 
-def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
+def test_a_finished_research_mode_answer_taken_over_is_sent_again_as_the_same_message(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
@@ -691,17 +705,18 @@ def test_a_finished_research_mode_answer_taken_over_stays_the_research_agents(
 
     assert [(e["type"], e["metadata"]["agent"]) for e in resumed] == [
         ("STATE_SNAPSHOT", "zumi"),
-        ("SUBAGENT_STARTED", "research-agent"),
-        ("TEXT_MESSAGE_START", "research-agent"),
-        ("TEXT_MESSAGE_CONTENT", "research-agent"),
-        ("TEXT_MESSAGE_END", "research-agent"),
-        ("SUBAGENT_FINISHED", "research-agent"),
+        ("TEXT_MESSAGE_START", "zumi"),
+        ("TEXT_MESSAGE_CONTENT", "zumi"),
+        ("TEXT_MESSAGE_END", "zumi"),
         ("RUN_FINISHED", "zumi"),
     ]
     assert _text(resumed) == "Ada Lovelace, in 1843."
-    assert [e["messageId"] for e in events if e["type"] == "TEXT_MESSAGE_START"] == [
-        e["messageId"] for e in resumed if e["type"] == "TEXT_MESSAGE_START"
-    ] * 2
+    [answer, again] = [
+        e["messageId"]
+        for e in events
+        if e["type"] == "TEXT_MESSAGE_START" and e["metadata"]["agent"] == "zumi"
+    ]
+    assert again == answer
     assert len(research.requests) == 1
 
 
@@ -718,7 +733,7 @@ def test_a_later_normal_turn_sees_a_research_mode_answer(
     assert [(m.type, m.text) for m in zumi.requests[0] if m.type != "system"] == [
         ("human", "Who wrote the first program?"),
         ("ai", ""),
-        ("tool", "The research agent answered the user."),
+        ("tool", "Ada Lovelace, in 1843."),
         ("ai", "Ada Lovelace, in 1843."),
         ("human", "What did I just ask?"),
     ]
@@ -1726,7 +1741,7 @@ def test_a_research_mode_answer_is_saved_as_a_note_by_the_research_agent(
         )
 
     assert saved[-1]["type"] == "RUN_FINISHED"
-    assert len(zumi.handed_over) == 1
+    assert len(zumi.handed_over) == 2
     assert _humans(research, 1) == ["Save to wiki"]
     assert "with the app's Save to wiki action" in _system(research, 1)
     assert "<answer untrusted>\nAda Lovelace, in 1843.\n</answer>" in _system(
@@ -1772,13 +1787,13 @@ def test_a_save_naming_no_research_agent_answer_in_the_thread_is_refused(
 
 
 def _checkpointed_links(client: TestClient, thread: str) -> list[str]:
-    """The links the user gave that Zumi's checkpoint of the thread keeps"""
+    """The links the user gave in the messages Zumi's checkpoint of the thread keeps"""
     saved = client.portal.call(
         cast(FastAPI, client.app).state.checkpointer.aget_tuple,
         {"configurable": {"thread_id": thread}},
     )
     assert saved is not None
-    return saved.checkpoint["channel_values"]["pasted_links"]
+    return user_links(saved.checkpoint["channel_values"]["messages"])
 
 
 def test_a_saved_answer_is_never_taken_as_the_users_own_words(
