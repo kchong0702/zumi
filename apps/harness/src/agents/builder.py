@@ -56,8 +56,7 @@ def build_agent(
     prompt: str = "",
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent, its system prompt followed by
-    prompt, offered skill_tools by skill, file_tools or every file tool, and
-    summarizing on summarization_model"""
+    prompt, offered skill_tools by skill and summarizing on summarization_model"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
