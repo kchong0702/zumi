@@ -1,47 +1,28 @@
 import asyncio
-import operator
 import re
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Any, NotRequired, TypedDict, override
+from typing import Annotated, TypedDict
 
-from deepagents.backends.utils import validate_path
-from langchain.agents.middleware import AgentMiddleware, AgentState, ToolCallRequest
 from langchain.tools import ToolRuntime
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import ToolMessage
-from langchain_core.tools import StructuredTool, ToolException
-from langgraph.runtime import Runtime
-from langgraph.types import Command, Overwrite
+from langchain_core.tools import BaseTool, StructuredTool, ToolException
+from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from z0_guardrail import untrusted
 
-from src.agents.sothoth.checks.repairs import repairing
-from src.agents.sothoth.middlewares.deep_research import DeepResearchState
+from src.agents.sothoth.checks.evidence import (
+    EVIDENCE,
+    evidence_lines,
+    evidence_span,
+    returned_lines,
+)
 from src.agents.sothoth.tools.write_note_section import write_note_section
 from src.core.config import WikiSettings
 from src.core.wiki import wiki_writable
-from src.infrastructure.sources import (
-    Claim,
-    SourceReader,
-    claims,
-    fenced,
-    video_part_citations,
-)
-
-_CITING = re.compile(r"src_[0-9a-f]{12}(?::[0-9]+(?:-[0-9]+)?)?", re.IGNORECASE)
-"""A source id, with the lines it cites when it has them"""
-
-_FLAG = re.compile(r"^> \[!warning\][^\n]*(?:\n>[^\n]*)*", re.MULTILINE)
-"""An Obsidian warning callout, which flags a line the user wrote that a source
-contradicts"""
-
-_SECTION = re.compile(r"^ {0,3}##[ \t].*$", re.MULTILINE)
-"""A section's heading line"""
-
-EVIDENCE = r"^src_[0-9a-f]{12}:[0-9]+(?:-[0-9]+)?$"
-"""Snapshot lines a note rests on: src_<id>:<start>-<end>, or src_<id>:<line>"""
+from src.infrastructure.sources import Claim, SourceReader, claims, fenced
 
 
 class PlannedSection(TypedDict):
@@ -66,26 +47,11 @@ class NotePlan(TypedDict):
     """The headings of the sections written, in the plan's order"""
 
 
-def _merged(
+def merged_plans(
     plans: dict[str, NotePlan], update: dict[str, NotePlan]
 ) -> dict[str, NotePlan]:
     """plans with update's plans in place of theirs"""
     return {**plans, **update}
-
-
-class FoundLinesState(AgentState):
-    found_lines: Annotated[NotRequired[list[str]], operator.add]
-    """The snapshot lines deep research's researchers returned in their findings,
-    each src_<id>:<start>-<end>"""
-
-
-class NotePlanState(DeepResearchState, FoundLinesState):
-    note_plans: Annotated[NotRequired[dict[str, NotePlan]], _merged]
-    """The plan of each wiki page this research call writes, by its path from the
-    wiki's root"""
-
-    refresh: NotRequired[str | None]
-    """The source a refresh run refreshes, by its id, none in a research call"""
 
 
 class _SectionArgs(BaseModel):
@@ -149,50 +115,17 @@ class _WriteArgs(BaseModel):
     """The heading of the plan's next section"""
 
 
-def _span(item: str) -> tuple[str, int, int]:
-    """The snapshot id and first and last line of item, src_<id>:<start>-<end> or
-    src_<id>:<line>"""
-    source_id, numbers = item.split(":")
-    first, _, last = numbers.partition("-")
-    return source_id, int(first), int(last or first)
-
-
-def evidence_lines(
-    evidence: list[str], snapshots: dict[str, list[str]]
-) -> dict[tuple[str, int], str] | None:
-    """Each line evidence names, by its snapshot id and number, in order and once; none
-    when a snapshot isn't in snapshots or a line isn't in its snapshot"""
-    lines: dict[tuple[str, int], str] = {}
-    for item in evidence:
-        source_id, first, last = _span(item)
-        snapshot = snapshots.get(source_id)
-        if snapshot is None or not 1 <= first <= last <= len(snapshot):
-            return None
-        for number in range(first, last + 1):
-            lines[(source_id, number)] = snapshot[number - 1]
-    return lines
-
-
 def _plan_problems(
     sections: list[_SectionArgs],
     snapshots: dict[str, list[str]],
     max_chars: int,
-    found: list[str] | None,
+    returned: set[tuple[str, int]] | None,
 ) -> list[str]:
     """Why sections can't be planned on snapshots, the lines of each snapshot this
     research read by its id: a heading two sections share, a source this research didn't
-    read, a line range outside its snapshot or, when found holds the lines deep
-    research's researchers returned, outside found, or a section resting on more than
-    max_chars characters"""
-    returned = (
-        None
-        if found is None
-        else {
-            (source_id, number)
-            for source_id, first, last in map(_span, found)
-            for number in range(first, last + 1)
-        }
-    )
+    read, a line range outside its snapshot or, when returned holds the lines deep
+    research's researchers returned, outside returned, or a section resting on more
+    than max_chars characters"""
     problems = []
     headings = [section.heading for section in sections]
     for heading in dict.fromkeys(headings):
@@ -200,7 +133,7 @@ def _plan_problems(
             problems.append(f"Two sections are headed {heading!r}: give each its own.")
     for section in sections:
         for item in section.evidence:
-            source_id, first, last = _span(item)
+            source_id, first, last = evidence_span(item)
             snapshot = snapshots.get(source_id)
             if snapshot is None:
                 problems.append(
@@ -307,104 +240,37 @@ def _text_problems(
     return problems
 
 
-def _cited(text: str) -> Counter[str]:
-    """How often text writes each source id, with the lines it cites, outside the
-    citation that ends a video part's quote, which the save checks against the
-    transcript, and outside a warning callout flagging a line the user wrote"""
-    return Counter(_CITING.findall(text)) - Counter(
-        _CITING.findall("\n".join([*video_part_citations(text), *_FLAG.findall(text)]))
-    )
+def note_tools(
+    reader: SourceReader,
+    wiki: Path,
+    writer: Callable[[], BaseChatModel],
+    settings: WikiSettings,
+    max_cited_lines: int,
+) -> list[BaseTool]:
+    """plan_note, which plans a wiki page in the checkout at wiki on lines of snapshots
+    reader holds, and write_section, which has a new chat model from writer write its
+    next section, citing at most max_cited_lines lines at once"""
+    writing: set[str] = set()
+    failures: dict[str, Counter[str]] = {}
 
-
-class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
-    state_schema = NotePlanState
-
-    def __init__(
-        self,
-        reader: SourceReader,
-        wiki: Path,
-        writer: Callable[[], BaseChatModel],
-        settings: WikiSettings,
-        max_cited_lines: int,
-    ) -> None:
-        """Has the agent plan each wiki page it writes in the checkout at wiki, each
-        section on lines of snapshots reader holds, and has a new chat model from writer
-        write it a section at a time, citing at most max_cited_lines lines at once;
-        refuses write_file on a page"""
-        super().__init__()
-        self._reader = reader
-        """Reads and records the run's sources"""
-
-        self._wiki = wiki
-        """The run's checkout of the user's wiki"""
-
-        self._writer = writer
-        """Makes the chat model that writes a section"""
-
-        self._settings = settings
-        """The wiki's settings, which bound the characters a section's lines hold, the
-        writer's failures on a section and the page so far it is given"""
-
-        self._max_cited_lines = max_cited_lines
-        """Most lines one citation may name"""
-
-        self._writing: set[str] = set()
-        """The pages a section is being written into"""
-
-        self._failures: dict[str, Counter[str]] = {}
-        """How often the writer failed each section of each page's plan"""
-
-        self.tools = [
-            StructuredTool.from_function(
-                coroutine=self._plan,
-                name="plan_note",
-                description="Saves the plan of a wiki page you write: its title and "
-                "its sections in order, each with the snapshot lines it rests on. "
-                "Call it before write_section; a new plan for a page replaces its old "
-                "one, a section whose heading the page has replaces that section, and "
-                "the others go after what the page holds",
-                infer_schema=False,
-                args_schema=_PlanArgs,
-                handle_tool_error=True,
-            ),
-            StructuredTool.from_function(
-                coroutine=self._write,
-                name="write_section",
-                description="Has the writer write the next section of a planned page "
-                "from only the lines its plan gives it and the page so far, and puts it "
-                "on the page in place of the section with its heading, or after what "
-                "the page holds",
-                infer_schema=False,
-                args_schema=_WriteArgs,
-                handle_tool_error=True,
-            ),
-        ]
-
-    async def _plan(
-        self,
-        path: str,
-        title: str,
-        sections: list[_SectionArgs],
-        runtime: ToolRuntime,
+    async def plan_note(
+        path: str, title: str, sections: list[_SectionArgs], runtime: ToolRuntime
     ) -> Command:
         """plan_note, which fails with what is wrong when the plan can't be written,
         and in deep research rests only on the lines its researchers returned"""
-        state = runtime.state
         problems = _plan_problems(
             sections,
-            await self._reader.snapshots(),
-            self._settings.max_section_chars,
-            state.get("found_lines", [])
-            if state.get("deep_research") and state.get("research_plan") is not None
-            else None,
+            await reader.snapshots(),
+            settings.max_section_chars,
+            returned_lines(runtime.state),
         )
         if problems:
             raise ToolException(
                 "The plan wasn't saved:\n"
                 + "\n".join(f"- {problem}" for problem in problems)
             )
-        exists = await asyncio.to_thread((self._wiki / path).is_file)
-        self._failures.pop(path, None)
+        exists = await asyncio.to_thread((wiki / path).is_file)
+        failures.pop(path, None)
         return Command(
             update={
                 "note_plans": {
@@ -434,7 +300,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
             }
         )
 
-    async def _write(self, path: str, heading: str, runtime: ToolRuntime) -> Command:
+    async def write_section(path: str, heading: str, runtime: ToolRuntime) -> Command:
         """write_section, which fails with why when the section can't be written"""
         plan = runtime.state.get("note_plans", {}).get(path)
         if plan is None:
@@ -458,30 +324,27 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
             raise ToolException(
                 f"Write the sections in the plan's order: the next is {headings[done]!r}."
             )
-        failures = self._failures.setdefault(path, Counter())
-        if failures[heading] >= self._settings.max_section_failures:
+        failed = failures.setdefault(path, Counter())
+        if failed[heading] >= settings.max_section_failures:
             raise ToolException(
-                f"The writer failed {heading!r} {failures[heading]} times, the most one "
+                f"The writer failed {heading!r} {failed[heading]} times, the most one "
                 "section may. Plan the page again with this section on other lines or "
                 "another brief, or without it."
             )
-        if path in self._writing:
+        if path in writing:
             raise ToolException(
                 f"A section of /wiki/{path} is being written. Write one at a time."
             )
-        self._writing.add(path)
+        writing.add(path)
         try:
             section = plan["sections"][done]
-            lines = evidence_lines(
-                section["evidence"],
-                await self._reader.snapshots(),
-            )
+            lines = evidence_lines(section["evidence"], await reader.snapshots())
             if lines is None:
                 raise ToolException(
                     f"The lines {heading!r} rests on are no longer this research's. "
                     "Read them again and plan the page again."
                 )
-            page = self._wiki / path
+            page = wiki / path
             note = (
                 await asyncio.to_thread(page.read_text)
                 if await asyncio.to_thread(page.is_file)
@@ -489,7 +352,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
             )
             span = _section_span(note, heading)
             text = await write_note_section(
-                self._writer,
+                writer,
                 "\n".join(
                     [
                         f"# {plan['title']}",
@@ -502,16 +365,16 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 heading,
                 section["brief"],
                 (note if span is None else note[: span[0]])[
-                    -self._settings.writer_note_chars :
+                    -settings.writer_note_chars :
                 ],
                 [
                     (source_id, number, line)
                     for (source_id, number), line in lines.items()
                 ],
-                self._max_cited_lines,
+                max_cited_lines,
             )
             if text is None:
-                failures[heading] += 1
+                failed[heading] += 1
                 raise ToolException(
                     f"The writer failed to write {heading!r}, so nothing was added. "
                     "Call write_section again to retry."
@@ -521,10 +384,10 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 fenced(text),
                 lines,
                 heading,
-                self._max_cited_lines,
+                max_cited_lines,
             )
             if problems:
-                failures[heading] += 1
+                failed[heading] += 1
                 raise ToolException(
                     f"The writer's text for {heading!r} wasn't added:\n"
                     + "".join(f"- {problem}\n" for problem in problems)
@@ -532,7 +395,7 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
                 )
             await asyncio.to_thread(_write_section, page, plan["title"], heading, text)
         finally:
-            self._writing.discard(path)
+            writing.discard(path)
         rest = (
             f" Next: {headings[done + 1]!r}."
             if done + 1 < len(headings)
@@ -557,96 +420,28 @@ class NotePlanMiddleware(AgentMiddleware[NotePlanState]):
             }
         )
 
-    @override
-    async def abefore_agent(
-        self, state: NotePlanState, runtime: Runtime
-    ) -> dict[str, Any] | None:
-        """Starts a research call with no plans, unless it was sent back to fix its
-        work"""
-        return None if repairing(state) else {"note_plans": Overwrite({})}
-
-    @override
-    async def awrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
-    ) -> ToolMessage | Command[Any]:
-        """Refuses write_file on a markdown page in the wiki and, but in a refresh run,
-        which recites its pages, edit_file that adds a citation or a section to one, or
-        a warning callout citing a line this research didn't read, and calls any other
-        tool"""
-        name = request.tool_call["name"]
-        args = request.tool_call["args"]
-        if name not in ("write_file", "edit_file"):
-            return await handler(request)
-        try:
-            path = validate_path(args.get("file_path", ""))
-        except ValueError:
-            return await handler(request)
-        if not path.startswith("/wiki/") or not path.lower().endswith(".md"):
-            return await handler(request)
-        if name == "write_file":
-            refusal = (
-                "write_file doesn't write wiki pages. Plan the page with plan_note, "
-                "then write each of its sections in order with write_section."
-            )
-        elif request.state.get("refresh") is not None:
-            return await handler(request)
-        else:
-            old = args.get("old_string", "")
-            new = args.get("new_string", "")
-            if not isinstance(old, str) or not isinstance(new, str):
-                return await handler(request)
-            cited = _cited(new) - _cited(old)
-            flagged = Counter(_CITING.findall("\n".join(_FLAG.findall(new)))) - Counter(
-                _CITING.findall("\n".join(_FLAG.findall(old)))
-            )
-            snapshots = await self._reader.snapshots() if flagged else {}
-            returned = (
-                {
-                    (source_id, number)
-                    for source_id, first, last in map(
-                        _span, request.state.get("found_lines", [])
-                    )
-                    for number in range(first, last + 1)
-                }
-                if request.state.get("deep_research")
-                and request.state.get("research_plan") is not None
-                else None
-            )
-            unread = [
-                item
-                for item in flagged
-                if ":" not in item
-                or (lines := evidence_lines([item], snapshots)) is None
-                or (returned is not None and not lines.keys() <= returned)
-            ]
-            headings = Counter(_SECTION.findall(new)) - Counter(_SECTION.findall(old))
-            if cited:
-                refusal = (
-                    "edit_file doesn't add citations to a wiki page: "
-                    f"{', '.join(cited)}. Every citation on a page comes from a "
-                    "section write_section wrote: plan it with plan_note, or keep the "
-                    "citations the edit replaces."
-                )
-            elif unread:
-                refusal = (
-                    "A > [!warning] callout cites only lines of snapshots this "
-                    "research read, and in deep research only lines its "
-                    "researchers returned, and these name other lines: "
-                    f"{', '.join(unread)}."
-                )
-            elif headings:
-                refusal = (
-                    "edit_file doesn't add a section to a wiki page: "
-                    f"{', '.join(map(repr, headings))}. Plan it with plan_note and "
-                    "write it with write_section."
-                )
-            else:
-                return await handler(request)
-        return ToolMessage(
-            refusal,
-            tool_call_id=request.tool_call["id"],
-            name=name,
-            status="error",
-        )
+    return [
+        StructuredTool.from_function(
+            coroutine=plan_note,
+            name="plan_note",
+            description="Saves the plan of a wiki page you write: its title and "
+            "its sections in order, each with the snapshot lines it rests on. "
+            "Call it before write_section; a new plan for a page replaces its old "
+            "one, a section whose heading the page has replaces that section, and "
+            "the others go after what the page holds",
+            infer_schema=False,
+            args_schema=_PlanArgs,
+            handle_tool_error=True,
+        ),
+        StructuredTool.from_function(
+            coroutine=write_section,
+            name="write_section",
+            description="Has the writer write the next section of a planned page "
+            "from only the lines its plan gives it and the page so far, and puts it "
+            "on the page in place of the section with its heading, or after what "
+            "the page holds",
+            infer_schema=False,
+            args_schema=_WriteArgs,
+            handle_tool_error=True,
+        ),
+    ]

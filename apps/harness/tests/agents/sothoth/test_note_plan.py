@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any, override
 from uuid import UUID
@@ -15,14 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.middlewares.deep_research import DeepResearchMiddleware
-from src.agents.sothoth.middlewares.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.middlewares.sources_middleware import (
     UnreadSearchResultsMiddleware,
     without_source_list,
 )
 from src.agents.sothoth.middlewares.tag_evidence_middleware import TagEvidenceMiddleware
+from src.agents.sothoth.state import SothothAgentState
 from src.agents.sothoth.subagents import researcher_subagent
-from src.agents.sothoth.tools import fetch_source_tool
+from src.agents.sothoth.tools import fetch_source_tool, note_tools
 from src.core.config import (
     CompletionGateSettings,
     DeepResearchSettings,
@@ -39,7 +39,7 @@ from tests.agents.sothoth.test_citation_checks import (
     _outcomes,
 )
 from tests.agents.sothoth.test_deep_research import _kept
-from tests.agents.sothoth.test_sources import _call, _reader, _wrapped
+from tests.agents.sothoth.test_sources import FILE_TOOLS, _call, _reader, _wrapped
 from tests.agents.sothoth.test_unverified_notice import _no_results
 from tests.agents.sothoth.test_write_page_note import _DownModel
 from tests.conftest import DATABASE_URL, KeptUsage, ScriptedChatModel
@@ -95,6 +95,7 @@ def _graph(
     model: ScriptedChatModel,
     writer: Callable[[], BaseChatModel],
     researcher: ScriptedChatModel | None = None,
+    save: Callable[[], Awaitable[None]] | None = None,
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(sessions, run_id, wiki)
@@ -107,19 +108,21 @@ def _graph(
             recursion_limit=load_agents(settings.agents, settings.models)[
                 "sothoth"
             ].profile.recursion_limit,
-            tools=tools,
-            middleware=[
-                TagEvidenceMiddleware(reader, 3),
-                HumanInTheLoopMiddleware(
-                    {"write_research_plan": {"allowed_decisions": ["approve"]}},
-                    interrupt_mode="per_call",
-                ),
-                NotePlanMiddleware(
+            tools=[
+                *tools,
+                *note_tools(
                     reader,
                     wiki,
                     writer,
                     WikiSettings(max_section_chars=100, writer_note_chars=100),
                     3,
+                ),
+            ],
+            middleware=[
+                TagEvidenceMiddleware(reader, 3),
+                HumanInTheLoopMiddleware(
+                    {"write_research_plan": {"allowed_decisions": ["approve"]}},
+                    interrupt_mode="per_call",
                 ),
                 DeepResearchMiddleware(DeepResearchSettings(), _kept),
             ],
@@ -134,11 +137,14 @@ def _graph(
             ],
             routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
             permissions=WIKI_PERMISSIONS,
+            state_schema=SothothAgentState,
+            file_tools=FILE_TOOLS,
         ),
         sessions,
         run_id,
         wiki,
         reader,
+        save,
         gate=CompletionGateSettings(max_repairs=1),
         support=Support(),
         results=_no_results,
@@ -236,21 +242,11 @@ async def test_a_section_resting_on_too_many_characters_is_refused(
     assert state["note_plans"] == {}
 
 
-async def test_a_note_is_refused_without_a_plan(
+async def test_a_note_is_written_only_from_a_plan(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     model = ScriptedChatModel(
-        replies=[
-            FETCH_PODS,
-            _call(
-                "write_file",
-                "call-file",
-                file_path="/wiki/k8s/pods.md",
-                content=f"# Pods\n\n{RUNS_TEXT}\n",
-            ),
-            _write(RUNS, "call-section"),
-            AIMessage(RUNS_TEXT),
-        ]
+        replies=[FETCH_PODS, _write(RUNS, "call-section"), AIMessage(RUNS_TEXT)]
     )
     graph = _graph(
         sessions, run_id, tmp_path, model, lambda: pytest.fail("no section is written")
@@ -258,12 +254,9 @@ async def test_a_note_is_refused_without_a_plan(
 
     state = await graph.ainvoke({"messages": [HumanMessage("Note pods.")]}, CONFIG)
 
+    assert "write_file" not in model.offered_tools[0]
+    assert {"edit_file", "plan_note", "write_section"} <= model.offered_tools[0]
     results = _results(state)
-    assert results["call-file"].status == "error"
-    assert results["call-file"].text == (
-        "write_file doesn't write wiki pages. Plan the page with plan_note, then "
-        "write each of its sections in order with write_section."
-    )
     assert results["call-section"].status == "error"
     assert results["call-section"].text == (
         "/wiki/k8s/pods.md has no plan in this research. Plan it with plan_note first."
@@ -271,7 +264,7 @@ async def test_a_note_is_refused_without_a_plan(
     assert not (tmp_path / "k8s/pods.md").exists()
 
 
-async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
+async def test_an_edit_adding_a_citation_or_a_section_is_checked_with_the_page(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
     def edit(call_id: str, old: str, new: str) -> AIMessage:
@@ -294,58 +287,30 @@ async def test_an_edit_may_not_add_a_citation_or_a_section_to_a_page(
                 sections=[PLAN.tool_calls[0]["args"]["sections"][0]],
             ),
             _write(RUNS, "call-runs"),
-            edit("call-cite", "containers [", f"containers, in a network [{PODS}:4] ["),
-            edit("call-line", f"[{PODS}:2]", f"[{PODS}:3]"),
-            edit("call-id", "containers", f"containers of {PODS}"),
-            edit("call-section", "# Pods", f"# Pods\n\n## {FIRST}\n\nMine."),
-            edit("call-reword", "A pod runs one or more", "A pod runs one or several"),
-            edit("call-list", "# Pods", "# Pods\n\n**Study plan**\n\n1. [[k8s/nodes]]"),
-            edit("call-video", "1. [[k8s/nodes]]", f"1. [[k8s/nodes]]\n\n{VIDEO_PART}"),
-            edit(
-                "call-unread",
-                "1. [[k8s/nodes]]",
-                f"1. [[k8s/nodes]]\n\n> [!warning] Not so [{NODES}:1] [{PODS}:12].",
-            ),
-            edit("call-flag", "1. [[k8s/nodes]]", f"1. [[k8s/nodes]]\n\n{FLAG}"),
+            edit("call-section", "# Pods", f"# Pods\n\n## {FIRST}\n\n{FLAG}"),
+            edit("call-cite", f"[{PODS}:2]", f"[{PODS}:40]"),
+            AIMessage(RUNS_TEXT),
+            edit("call-fix", f"[{PODS}:40]", f"[{PODS}:2]"),
             AIMessage(RUNS_TEXT),
         ]
     )
     writer = ScriptedChatModel(replies=[AIMessage(RUNS_TEXT)])
-    graph = _graph(sessions, run_id, tmp_path, model, lambda: writer)
 
-    state = await graph.ainvoke(
-        {"messages": [HumanMessage("Note pods.")]}, {**CONFIG, "recursion_limit": 120}
-    )
+    async def save() -> None:
+        pass
+
+    graph = _graph(sessions, run_id, tmp_path, model, lambda: writer, save=save)
+
+    state = await graph.ainvoke({"messages": [HumanMessage("Note pods.")]}, CONFIG)
 
     results = _results(state)
-    cited = (
-        "edit_file doesn't add citations to a wiki page: {}. Every citation on a "
-        "page comes from a section write_section wrote: plan it with plan_note, or "
-        "keep the citations the edit replaces."
-    )
-    assert results["call-cite"].text == cited.format(f"{PODS}:4")
-    assert results["call-line"].text == cited.format(f"{PODS}:3")
-    assert results["call-id"].text == cited.format(PODS)
-    assert results["call-section"].text == (
-        f"edit_file doesn't add a section to a wiki page: '## {FIRST}'. Plan it with "
-        "plan_note and write it with write_section."
-    )
-    assert results["call-unread"].text == (
-        "A > [!warning] callout cites only lines of snapshots this research read, and "
-        "in deep research only lines its researchers returned, and these name other "
-        f"lines: {NODES}:1, {PODS}:12."
-    )
-    assert {
-        results[call].status for call in ("call-cite", "call-unread", "call-section")
-    } == {"error"}
-    assert results["call-reword"].status == "success"
-    assert results["call-list"].status == "success"
-    assert results["call-video"].status == "success"
-    assert results["call-flag"].status == "success"
+    assert {results[call].status for call in ("call-section", "call-cite")} == {
+        "success"
+    }
+    assert f"[{PODS}:40] names a line {PODS} doesn't have" in model.requests[6][-1].text
+    assert _outcomes(state) == ["sent_back", "passed"]
     assert (tmp_path / "k8s/pods.md").read_text() == (
-        f"# Pods\n\n**Study plan**\n\n1. [[k8s/nodes]]\n\n{FLAG}\n\n{VIDEO_PART}\n\n"
-        f"## {RUNS}\n\n"
-        f"{RUNS_TEXT.replace('one or more', 'one or several')}\n"
+        f"# Pods\n\n## {FIRST}\n\n{FLAG}\n\n## {RUNS}\n\n{RUNS_TEXT}\n"
     )
 
 
@@ -745,6 +710,92 @@ async def test_deep_research_writes_its_report_into_its_note_from_a_plan(
     )
     assert _outcomes(state) == ["passed"]
     assert without_source_list(state["messages"][-1].text) == RUNS_TEXT
+
+
+async def test_a_callout_citing_lines_no_researcher_returned_is_sent_back(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    flag = _call(
+        "edit_file",
+        "call-flag",
+        file_path="/wiki/k8s/pods.md",
+        old_string="# Pods",
+        new_string=f"# Pods\n\n{FLAG}",
+    )
+    unflag = _call(
+        "edit_file",
+        "call-unflag",
+        file_path="/wiki/k8s/pods.md",
+        old_string=f"\n\n{FLAG}",
+        new_string="",
+    )
+    model = ScriptedChatModel(
+        replies=[
+            _call(
+                "write_research_plan",
+                "call-research",
+                sub_questions=["What does a pod run?"],
+                note="k8s/pods.md",
+            ),
+            _call(
+                "task",
+                "call-research",
+                description="What does a pod run?",
+                subagent_type="researcher",
+            ),
+            _call(
+                "plan_note",
+                "call-plan",
+                path="k8s/pods.md",
+                title="Pods",
+                sections=[
+                    {
+                        "heading": RUNS,
+                        "brief": "What it runs.",
+                        "evidence": [f"{PODS}:2"],
+                    }
+                ],
+            ),
+            _write(RUNS, "call-runs"),
+            flag,
+            AIMessage(RUNS_TEXT),
+            unflag,
+            AIMessage(RUNS_TEXT),
+        ]
+    )
+    writer = ScriptedChatModel(replies=[AIMessage(RUNS_TEXT)])
+    researcher = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            _call(
+                "Findings",
+                "call-findings",
+                findings=[
+                    {"finding": "A pod runs containers.", "evidence": [f"{PODS}:2"]}
+                ],
+            ),
+        ]
+    )
+
+    async def save() -> None:
+        pass
+
+    graph = _graph(sessions, run_id, tmp_path, model, lambda: writer, researcher, save)
+
+    await graph.ainvoke(
+        {"messages": [HumanMessage("What does a pod run?")], "deep_research": True},
+        CONFIG,
+    )
+    state = await graph.ainvoke(Command(resume={"type": "approve"}), CONFIG)
+
+    assert (
+        f"[{PODS}:4] names lines no researcher returned: a > [!warning] callout cites "
+        "only lines the researchers' findings give"
+    ) in model.requests[6][-1].text
+    assert _outcomes(state) == ["sent_back", "passed"]
+    assert (tmp_path / "k8s/pods.md").read_text() == (
+        f"# Pods\n\n## {RUNS}\n\n{RUNS_TEXT}\n"
+    )
 
 
 async def test_the_writers_tokens_count_toward_the_research_calls_spend(

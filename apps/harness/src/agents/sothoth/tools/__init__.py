@@ -11,6 +11,7 @@ from src.agents.sothoth.tools.experiments import (
 from src.agents.sothoth.tools.fetch_source import fetch_source_tool
 from src.agents.sothoth.tools.find_images import find_images_tool
 from src.agents.sothoth.tools.lean import open_lean_proofs
+from src.agents.sothoth.tools.note_sections import NotePlan, merged_plans, note_tools
 from src.agents.sothoth.tools.quiz import (
     get_topic_levels_tool,
     mark_quiz_tool,
@@ -26,6 +27,7 @@ __all__ = [
     "BROWSER_TOOLS",
     "EXPERIMENT_TOOLS",
     "SOURCE_TOOLS",
+    "NotePlan",
     "animate_maths_tool",
     "declare_experiment_tool",
     "draw_diagram_tool",
@@ -35,6 +37,8 @@ __all__ = [
     "find_images_tool",
     "get_topic_levels_tool",
     "mark_quiz_tool",
+    "merged_plans",
+    "note_tools",
     "open_browser",
     "open_lean_proofs",
     "reuse_source_tool",
