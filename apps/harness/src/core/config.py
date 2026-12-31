@@ -1180,6 +1180,9 @@ class Settings(BaseSettings):
     maths: MathsSettings = Field(default_factory=MathsSettings)
     """How the maths a run writes is checked"""
 
+    feature_flags: FeatureFlagSettings = Field(default_factory=FeatureFlagSettings)
+    """Features turned on or off"""
+
     citations: CitationSettings = Field(default_factory=CitationSettings)
     """How the research agent's answers are checked before the user sees them"""
 

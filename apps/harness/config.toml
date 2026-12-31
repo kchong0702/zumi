@@ -140,6 +140,9 @@ timeout_s = 10
 max_chars = 4000
 max_per_page = 200
 
+[feature_flags]
+citation_support_check = true
+
 [citations]
 max_cited_lines = 3
 max_repairs = 2
