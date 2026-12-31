@@ -10,7 +10,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header::WWW_AUTHENTICATE},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{post, put},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use reqwest::Url;
@@ -291,6 +291,7 @@ impl FakeAccounts {
             .route("/revoke", post(revoke))
             .route("/mcp/{server}", post(mcp))
             .route("/mcp/{server}/", post(mcp))
+            .route("/v1/default/banks/{bank}", put(bank))
             .with_state(Arc::clone(&fake));
 
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });

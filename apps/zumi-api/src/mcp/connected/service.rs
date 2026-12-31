@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
@@ -42,6 +42,7 @@ pub(crate) struct ConnectedTools {
     limits: Arc<config::Connections>,
     listed: Arc<Mutex<HashMap<String, (Instant, Listed)>>>,
     failed: Arc<Mutex<HashMap<(Uuid, String), Instant>>>,
+    banks: Arc<Mutex<HashSet<Uuid>>>,
 }
 
 async fn attempt<T, F: Future<Output = Result<T, ServiceError>>>(
@@ -77,6 +78,7 @@ impl ConnectedTools {
             limits: Arc::new(limits),
             listed: Arc::default(),
             failed: Arc::default(),
+            banks: Arc::default(),
         }
     }
 
