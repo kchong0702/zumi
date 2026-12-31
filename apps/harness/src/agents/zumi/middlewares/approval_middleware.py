@@ -18,7 +18,14 @@ from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
 from langgraph.types import Command, Overwrite
 from pydantic import JsonValue
-from z0_guardrail import Decision, Guardrail, GuardrailSettings, Mode, Reason, Verdict
+from z0_guardrail import (
+    ApprovalCheck,
+    ApprovalCheckSettings,
+    Decision,
+    Mode,
+    Reason,
+    Verdict,
+)
 
 from src.agents.zumi.checks.approval_choices import (
     get_approval_mode,
@@ -34,7 +41,7 @@ from src.shared.time_stamp import time_stamp
 
 class CheckedCall(TypedDict):
     verdict: dict[str, JsonValue]
-    """The guardrail's verdict without its message"""
+    """The approval check's verdict without its message"""
 
     shown: str
     """What the user is shown with the call, from dump_shown"""
@@ -78,9 +85,9 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         store: BaseStore,
         user_id: UUID,
         check_model: Callable[[], BaseChatModel],
-        guardrail: GuardrailSettings,
+        guardrail: ApprovalCheckSettings,
     ) -> None:
-        """Has the guardrail decide on user_id's calls of the tools not marked
+        """Has the approval check decide on user_id's calls of the tools not marked
         read-only, and asks the user about those that need approval"""
         config = InterruptOnConfig(
             allowed_decisions=["approve", "edit", "reject"],
@@ -97,7 +104,7 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
             {tool.name: config for tool in tools if not read_only(tool)},
             interrupt_mode="per_call",
         )
-        self._guardrail = Guardrail(
+        self._approval_check = ApprovalCheck(
             POLICY, check_model, self.interrupt_on, guardrail, PRIVATE
         )
         self._store = store
@@ -111,9 +118,9 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         mode: Mode,
         always_allowed: Sequence[str],
     ) -> CheckedCall:
-        """What the guardrail decides on the call of the last message, and what the user
-        is shown with it"""
-        verdict = await self._guardrail.evaluate(
+        """What the approval check decides on the call of the last message, and what
+        the user is shown with it"""
+        verdict = await self._approval_check.evaluate(
             call, messages, now, None, mode, always_allowed
         )
         return CheckedCall(

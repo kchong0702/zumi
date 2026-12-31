@@ -25,7 +25,7 @@ from pydantic_settings import (
     SettingsConfigDict,
     TomlConfigSettingsSource,
 )
-from z0_guardrail import GuardrailSettings
+from z0_guardrail import ApprovalCheckSettings
 
 _APP_NAME = "harness"
 
@@ -1051,7 +1051,7 @@ class ApprovalSettings(BaseModel):
     check_max_tokens: int = Field(default=2_000, gt=0)
     """Most tokens that model may write for one action"""
 
-    guardrail: GuardrailSettings = Field(default_factory=GuardrailSettings)
+    guardrail: ApprovalCheckSettings = Field(default_factory=ApprovalCheckSettings)
     """How much of the chat the checker reads"""
 
 
