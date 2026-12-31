@@ -1,8 +1,8 @@
 ---
 version: "1.0"
-description: "Tells Zumi that the turn's message is a job the user scheduled, which is due now"
+description: "The message of a run a job the user scheduled starts, around the job's text"
 author: "kchong0702"
-date: "2026-12-23"
+date: "2026-12-31"
 status: "active"
 ---
 

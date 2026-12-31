@@ -13,3 +13,7 @@ HARNESS_CLIENT = "harness"
 WAKE_CLIENT = "harness-wake"
 """The client of a run the harness starts on a thread to tell it a task's news, which
 a user's new run on the thread goes ahead of"""
+
+SCHEDULE = "schedule"
+"""The source of a run the Zumi API starts for a due job, and of its message's
+notification metadata"""
