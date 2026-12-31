@@ -203,7 +203,10 @@ def _graph(
         subagents=[
             researcher_subagent(
                 researchers,
-                research_tools,
+                [
+                    *research_tools,
+                    *(tool for tool in skill_tools if tool.name == "web_search"),
+                ],
                 [SnippetsMiddleware(reader)],
                 deep,
                 3,

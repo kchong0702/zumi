@@ -504,7 +504,10 @@ async def open_sothoth(
                     },
                     researcher_subagent(
                         model(),
-                        research_tools,
+                        [
+                            *research_tools,
+                            *(tool for tool in mcp_tools if tool.name == "web_search"),
+                        ],
                         [
                             middleware
                             for middleware in tool_calls
