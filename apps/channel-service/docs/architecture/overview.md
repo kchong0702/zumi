@@ -184,7 +184,7 @@ sequenceDiagram
   participant Z as Zumi API
   participant H as harness
   A->>C: decide_approval {id, threadId, interruptId, decision always_allow, tool}
-  C->>K: client credentials as zumi-channel
+  C->>K: client credentials as zumi-channel, unless its token is kept
   C->>Z: GET /api/users/{userId}/settings
   C->>H: POST /runs, resume payload {type approve, always true}, forwardedProps the settings
   alt the harness refuses
@@ -193,7 +193,7 @@ sequenceDiagram
   else the harness accepts
     H-->>C: SSE events
     C-->>A: events
-    C->>K: client credentials as zumi-channel
+    C->>K: client credentials as zumi-channel, unless its token is kept
     C->>Z: PUT /api/users/{userId}/always-allowed/{tool}
     Note over C,Z: a failure is logged, the answer stands
   end

@@ -519,12 +519,12 @@ async fn tries_again_when_the_users_settings_cannot_be_read_for_now(
 
     let failures: [fn(&Env); 2] = [
         |env: &Env| {
-            *env.zumi_api.settings_status.lock().unwrap() = Some(StatusCode::SERVICE_UNAVAILABLE);
-        },
-        |env: &Env| {
             env.keycloak
                 .refuses_client_grants
                 .store(true, Ordering::SeqCst);
+        },
+        |env: &Env| {
+            *env.zumi_api.settings_status.lock().unwrap() = Some(StatusCode::SERVICE_UNAVAILABLE);
         },
     ];
 
