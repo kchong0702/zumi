@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from mcp.types import ToolAnnotations
 from sqlalchemy import Engine, text
 
-from src.app.container.zumi import MARKETPLACE_ITEM
+from src.clients.mcp import MARKETPLACE_ITEM
 from src.core.config import BrowserServer
 from src.features.runs.usage import SPEND_REACHED
 from tests.agents.zumi import test_approvals, test_async_tasks, test_zumi
@@ -185,6 +185,47 @@ def test_an_action_allowed_after_its_item_was_switched_off_does_not_run(
     assert marketplace.ran == ran
     assert events[-1]["type"] == "RUN_FINISHED"
     assert _text(events) == "Done."
+
+
+@pytest.mark.parametrize(
+    ("off", "offered"),
+    [([], {"hindsight_recall"}), (["memory"], set())],
+    ids=["on", "off"],
+)
+def test_the_research_agent_goes_without_an_items_tools_while_it_is_off(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    monkeypatch: pytest.MonkeyPatch,
+    off: list[str],
+    offered: set[str],
+):
+    found = McpServer()
+    server = FastMCP("mcp")
+
+    @server.tool(
+        annotations=ToolAnnotations(readOnlyHint=True),
+        meta={MARKETPLACE_ITEM: "memory"},
+    )
+    def hindsight_recall(query: str) -> str:
+        """Recalls what the user's memories say about query"""
+        return "Nothing."
+
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("ask_research_agent", task="Who wrote the first program?"),
+            AIMessage("I don't know."),
+        ]
+    )
+    research = ScriptedChatModel(replies=[AIMessage("I can't say.")])
+
+    for url in _serve(_RunTokenCheck(server.http_app(), api, found)):
+        _use_mcp(url, monkeypatch)
+        with _app(zumi, research, browser) as client:
+            _run(client, realm, "Hi", capabilitiesOff=off)
+
+    assert research.offered_tools[0] & {"hindsight_recall"} == offered
 
 
 def test_with_research_off_zumi_has_no_research_tools_and_its_prompt_claims_none(
