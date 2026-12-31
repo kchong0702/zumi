@@ -482,6 +482,77 @@ async fn always_allows_nothing_when_the_harness_refuses_the_answer(
 }
 
 #[sqlx::test(migrations = false)]
+async fn starts_no_run_when_the_zumi_api_refuses_the_users_settings(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+    *env.zumi_api.settings_status.lock().unwrap() = Some(StatusCode::NOT_FOUND);
+    let run_id = Uuid::new_v4();
+
+    client.send(user_message(run_id, "Hi")).await;
+
+    let error = client.expect("error").await;
+
+    assert_eq!(
+        (&error["code"], &error["runId"]),
+        (&json!("harness_error"), &json!(run_id))
+    );
+    assert!(env.harness.requests("POST", "/runs").is_empty());
+
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs")
+        .fetch_one(&env.db)
+        .await
+        .unwrap();
+
+    assert_eq!(recorded, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn tries_again_when_the_users_settings_cannot_be_read_for_now(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    let failures: [fn(&Env); 2] = [
+        |env: &Env| {
+            *env.zumi_api.settings_status.lock().unwrap() = Some(StatusCode::SERVICE_UNAVAILABLE);
+        },
+        |env: &Env| {
+            env.keycloak
+                .refuses_client_grants
+                .store(true, Ordering::SeqCst);
+        },
+    ];
+
+    for fail in failures {
+        fail(&env);
+        let run_id = Uuid::new_v4();
+
+        client.send(user_message(run_id, "Hi")).await;
+
+        assert_eq!(client.expect("status").await["state"], "reconnecting");
+
+        *env.zumi_api.settings_status.lock().unwrap() = None;
+        env.keycloak
+            .refuses_client_grants
+            .store(false, Ordering::SeqCst);
+
+        let mut message = client.expect("status").await;
+
+        while message["state"] == "reconnecting" {
+            message = client.expect("status").await;
+        }
+
+        assert_eq!(message["state"], "reconnected");
+        client.expect_events(run_id, 101..=102).await;
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn shows_the_harness_reason_for_a_run_it_refused_to_start(
     _: PgPoolOptions,
     options: PgConnectOptions,
@@ -520,50 +591,6 @@ async fn shows_the_harness_reason_for_a_run_it_refused_to_start(
             (&json!(code), &json!(run_id), &json!(message))
         );
     }
-}
-
-#[sqlx::test(migrations = false)]
-async fn starts_no_run_when_the_users_settings_cannot_be_read(
-    _: PgPoolOptions,
-    options: PgConnectOptions,
-) {
-    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
-    let mut client = env.connect(Uuid::new_v4()).await;
-
-    let failures: [fn(&Env); 2] = [
-        |env: &Env| {
-            *env.zumi_api.settings_status.lock().unwrap() = Some(StatusCode::SERVICE_UNAVAILABLE);
-        },
-        |env: &Env| {
-            env.keycloak
-                .refuses_client_grants
-                .store(true, Ordering::SeqCst);
-        },
-    ];
-
-    for fail in failures {
-        *env.zumi_api.settings_status.lock().unwrap() = None;
-        fail(&env);
-        let run_id = Uuid::new_v4();
-
-        client.send(user_message(run_id, "Hi")).await;
-
-        let error = client.expect("error").await;
-
-        assert_eq!(
-            (&error["code"], &error["runId"]),
-            (&json!("harness_error"), &json!(run_id))
-        );
-    }
-
-    assert!(env.harness.requests("POST", "/runs").is_empty());
-
-    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs")
-        .fetch_one(&env.db)
-        .await
-        .unwrap();
-
-    assert_eq!(recorded, 0);
 }
 
 #[sqlx::test(migrations = false)]
