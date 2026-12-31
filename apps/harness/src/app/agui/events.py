@@ -1,7 +1,8 @@
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import aclosing
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 import jsonpatch
@@ -26,7 +27,7 @@ from ag_ui.core import (
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from anthropic import AnthropicError
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, MessageLikeRepresentation
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 from openai import OpenAIError
@@ -108,6 +109,8 @@ async def agent_events(
     registered: bool,
     registry: RunRegistry | None,
     config: RunnableConfig,
+    news: Callable[[Mapping[str, Any]], Awaitable[MessageLikeRepresentation | None]]
+    | None = None,
 ) -> AsyncIterator[BaseEvent]:
     """The turn's AG-UI events after RUN_STARTED, with the agent's shared state, first
     the saved one, as the thread's latest checkpoint holds it, when resumed or the
@@ -117,7 +120,8 @@ async def agent_events(
     write_quiz, which hold the quiz's answers, run_resumed first when resumed, ending
     in RUN_FINISHED or RUN_ERROR, or raising a brief database error; keeps the saved
     shared state, as the run's state events update it, and the last sent one in
-    shared"""
+    shared; with news, a wake's, the agent runs on the notification news finds in its
+    state, and the run finishes at once without one"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
@@ -129,6 +133,20 @@ async def agent_events(
             else registry.run_tokens(UUID(turn.run_id), user_id, registered),
             user_id,
         ) as graph:
+            if news is not None:
+                notification = await news((await graph.aget_state(config)).values)
+                if notification is None:
+                    finished = True
+                    yield RunFinishedEvent(thread_id=turn.thread_id, run_id=turn.run_id)
+                    return
+                turn = turn.model_copy(
+                    update={
+                        "forwarded_props": {
+                            **(turn.forwarded_props or {}),
+                            "task_notification": notification,
+                        }
+                    }
+                )
             thread = await graph.aget_state(config) if served.shared_state else None
             shared.saved = {
                 key: thread.values[saved]

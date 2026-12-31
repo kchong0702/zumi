@@ -353,8 +353,9 @@ class Runner:
             await self._registry.end_run(run.run_id)
 
     async def wake(self, message: OutboxMessageRead) -> bool:
-        """Starts a run on the wake's thread, behind its other runs, with the user's
-        settings of its latest run, unless the thread is gone or waits for the user"""
+        """Starts a run on the wake's thread, behind its other runs, naming the task
+        that woke it, with the user's settings of its latest run, unless the thread is
+        gone or waits for the user"""
         wake = ThreadWakePayload.model_validate_json(message.message)
         thread = await get_thread_by_id(self._sessions, wake.thread_id)
         if thread is None:
@@ -391,6 +392,7 @@ class Runner:
                         context=[],
                         forwarded_props={
                             "mode": Mode.normal,
+                            "woken_task": str(woken.thread_id),
                             **(await self.user_settings(latest.run_id)).model_dump(
                                 mode="json"
                             ),

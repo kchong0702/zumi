@@ -72,6 +72,9 @@ class AppSettings(BaseModel):
     port: int = 8300
     """Port to listen on"""
 
+    url: HttpUrl = HttpUrl("http://127.0.0.1:8300")
+    """Where the harness is reached, which Zumi's deep research tasks call"""
+
     workers: int = 1
     """Number of uvicorn worker processes"""
 
@@ -229,9 +232,6 @@ class RunSettings(BaseModel):
 
     max_workers: int = Field(default=4, ge=1)
     """Most runs one process works on at once"""
-
-    cancel_wait_s: float = Field(default=20, gt=0)
-    """Longest cancel_async_task waits for the task's run it cancels to end"""
 
     wake_retry_s: float = Field(default=30, gt=0)
     """How long after a wake's run could not be created it is tried again"""

@@ -2,7 +2,11 @@ from typing import Annotated
 
 import jwt
 from fastapi import Depends, HTTPException, Request, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import (
+    HTTPAuthorizationCredentials,
+    HTTPBearer,
+    SecurityScopes,
+)
 from pydantic import ValidationError
 
 from src.app.actor import set_actor, user_actor
@@ -47,8 +51,16 @@ def _token_user(
 
 
 async def current_user(
+    scopes: SecurityScopes,
     user: Annotated[User, Depends(_token_user)],
 ) -> User:
-    """The user of the request's token, whom the request writes as"""
+    """The user of the request's token, whom the request writes as; 403 when the token
+    lacks a scope the route needs"""
+    if missing := set(scopes.scopes) - set(user.scope.split()):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"The token lacks the scope {' '.join(sorted(missing))}",
+            headers={"WWW-Authenticate": f'Bearer scope="{scopes.scope_str}"'},
+        )
     set_actor(user_actor(user.id))
     return user

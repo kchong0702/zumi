@@ -64,9 +64,7 @@ def test_a_run_lease_shorter_than_two_heartbeats_is_refused():
         RunSettings(heartbeat_s=10, dead_after_s=15)
 
 
-@pytest.mark.parametrize(
-    "field", ["poll_s", "max_workers", "cancel_wait_s", "wake_retry_s"]
-)
+@pytest.mark.parametrize("field", ["poll_s", "max_workers", "wake_retry_s"])
 def test_run_settings_below_their_least_are_refused(field: str):
     with pytest.raises(ValidationError, match=field):
         RunSettings.model_validate({field: 0})

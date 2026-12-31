@@ -2,6 +2,7 @@ import asyncio
 from contextlib import aclosing
 from datetime import UTC, datetime
 from functools import partial
+from uuid import UUID
 
 from ag_ui.core import (
     RunErrorEvent,
@@ -30,6 +31,7 @@ from src.features.runs.constants import (
 from src.features.runs.enums import RunErrorCode
 from src.features.runs.repository import update_run_answer
 from src.features.runs.schemas import RunInputWrite
+from src.features.tasks.service import TaskService
 
 TOOLS_UNAVAILABLE = (
     "Zumi can't reach its tools right now, so it couldn't answer this message. "
@@ -57,13 +59,15 @@ def _answered(terminal: RunFinishedEvent | RunErrorEvent | None) -> bool:
 async def _terminal(
     served: Executable,
     registry: RunRegistry | None,
+    tasks: TaskService,
     run: RunInputWrite,
     usage: RunUsage,
     tally: RunTally,
     ctx: RunContext,
 ) -> RunFinishedEvent | RunErrorEvent:
     """Sends the run's AG-UI events, stamped, and returns its terminal event, after the
-    saved shared state again when it failed or was cancelled after sending other state"""
+    saved shared state again when it failed or was cancelled after sending other state;
+    a wake runs only on news of its task"""
     if (
         run.client_id not in (HARNESS_CLIENT, WAKE_CLIENT)
         and registry is not None
@@ -86,6 +90,14 @@ async def _terminal(
                 run.registered,
                 registry,
                 graph_config(ctx),
+                partial(
+                    tasks.news,
+                    run.user_id,
+                    UUID((run.turn.forwarded_props or {})["woken_task"]),
+                    UUID(run.turn.run_id),
+                )
+                if run.client_id == WAKE_CLIENT
+                else None,
             )
         ) as events:
             async for event in events:
@@ -121,6 +133,7 @@ async def _run(
     sessions: async_sessionmaker[AsyncSession],
     registry: RunRegistry | None,
     spend: SpendSettings,
+    tasks: TaskService,
     ctx: RunContext,
 ) -> bytes:
     """Runs the leased run's turn on the served agent and returns its stamped terminal
@@ -171,10 +184,11 @@ def graph_handler(
     sessions: async_sessionmaker[AsyncSession],
     registry: RunRegistry | None,
     spend: SpendSettings,
+    tasks: TaskService,
 ) -> RunHandler:
     """The handler that runs the served agent's runs and puts a run back in the queue
     after a brief database error"""
     return RunHandler(
-        partial(_run, served, runner, sessions, registry, spend),
+        partial(_run, served, runner, sessions, registry, spend, tasks),
         retry_on=BRIEF_DATABASE_ERRORS,
     )
