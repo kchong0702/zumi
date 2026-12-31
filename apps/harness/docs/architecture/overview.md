@@ -378,7 +378,7 @@ sequenceDiagram
     C->>Z: POST /runs
     Z->>R: cancel the wake run, then start the user's run, which hears the news
   end
-  C->>S: GET /deep-research, then POST /runs resume: approve, edit, respond or reject
+  C->>S: GET /deep-research, then POST /runs resume: approve, edit or reject
   S->>S: the plan's sub-questions become the todos
   loop until Sothoth ticks off every todo, at most tasks_per_sub_question x max_subagents task calls
     par one researcher per sub-question
