@@ -5,7 +5,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from agent_runtime.enums import CancelReason, MultitaskStrategy, RunStatus, ThreadStatus
-from agent_runtime.generated import event_pb2, run_pb2, run_service_pb2, thread_pb2
+from agent_runtime.generated.run.v1 import event_pb2, run_pb2, run_service_pb2
+from agent_runtime.generated.thread.v1 import thread_pb2
 
 
 def _run_status(status: run_pb2.RunStatus) -> RunStatus:

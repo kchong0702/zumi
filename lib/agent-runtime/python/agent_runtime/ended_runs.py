@@ -8,7 +8,7 @@ from uuid import UUID
 import grpc
 from google.protobuf.duration_pb2 import Duration
 
-from agent_runtime.generated import run_service_pb2, run_service_pb2_grpc
+from agent_runtime.generated.run.v1 import run_service_pb2, run_service_pb2_grpc
 from agent_runtime.schemas import RunRead
 from agent_runtime.worker import GraphHandler
 

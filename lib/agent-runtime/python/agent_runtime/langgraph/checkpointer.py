@@ -20,7 +20,7 @@ from langgraph.checkpoint.base import (
 from langgraph.checkpoint.serde.base import SerializerProtocol
 
 from agent_runtime.errors import LeaseLost
-from agent_runtime.generated import (
+from agent_runtime.generated.checkpoint.v1 import (
     checkpoint_pb2,
     checkpoint_service_pb2,
     checkpoint_service_pb2_grpc,

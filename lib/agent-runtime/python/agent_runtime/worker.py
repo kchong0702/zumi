@@ -17,13 +17,11 @@ from agent_runtime.errors import (
     RunFailed,
     RunInterrupted,
 )
-from agent_runtime.generated import (
-    checkpoint_pb2,
-    event_pb2,
-    run_pb2,
+from agent_runtime.generated.checkpoint.v1 import checkpoint_pb2, write_pb2
+from agent_runtime.generated.run.v1 import event_pb2, run_pb2
+from agent_runtime.generated.worker.v1 import (
     worker_service_pb2,
     worker_service_pb2_grpc,
-    write_pb2,
 )
 from agent_runtime.schemas import RunRead, TakenRunRead
 
