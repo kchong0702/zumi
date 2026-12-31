@@ -334,7 +334,7 @@ class Worker:
                             self._stub,
                             self._on_end,
                             run,
-                            response.retry_after.ToTimedelta(),
+                            response.ack_deadline.ToTimedelta(),
                         )
                     )
                     running.add(task)
