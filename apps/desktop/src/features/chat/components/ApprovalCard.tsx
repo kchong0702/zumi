@@ -58,7 +58,16 @@ export default function ApprovalCard({ approval }: { approval: Approval }) {
       </p>
       <p className={styles.title}>{title}</p>
       {(waiting || done) && details && <p className={styles.body}>{details}</p>}
-      {!waiting && !done ? null : waiting && draft ? (
+      {requests ? (
+        (waiting || done) && (
+          <ProviderRequests
+            requests={requests}
+            answers={waiting ? null : args}
+            onAnswer={onEdit}
+            onDeny={onDeny}
+          />
+        )
+      ) : !waiting && !done ? null : waiting && draft ? (
         <form onSubmit={save}>
           {editable.map(({ name, long }) => (
             <label key={name} className={styles.edit}>

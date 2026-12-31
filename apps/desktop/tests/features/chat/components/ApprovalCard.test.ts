@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import type { Approval } from "@/features/chat/api/approvals";
+import type { Approval, ProviderRequest } from "@/features/chat/api/approvals";
 import ApprovalCard from "@/features/chat/components/ApprovalCard";
 import { queryClient } from "@/shared/api/queryClient";
 import "@/i18n";
