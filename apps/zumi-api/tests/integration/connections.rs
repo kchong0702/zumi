@@ -1474,6 +1474,7 @@ async fn every_run_gets_the_memory_tools_of_its_own_users_bank(
     assert_eq!(api.names(ME, "openid search").await, ["web_search"]);
 
     let recalled = api.search("hindsight_search").await;
+    let again = api.search("hindsight_search").await;
 
     let theirs = api
         .mcp(
@@ -1504,7 +1505,21 @@ async fn every_run_gets_the_memory_tools_of_its_own_users_bank(
                     && token == HINDSIGHT_KEY
             )
     );
+    assert_eq!(said(&again), said(&recalled));
     assert_eq!(api.stored().await, 0);
+
+    let mission = include_str!("../../src/mcp/connected/retain_mission.md");
+
+    assert_eq!(
+        api.accounts.state.lock().unwrap().banks,
+        [
+            (ME.to_string(), json!({ "retain_mission": mission })),
+            (
+                SOMEONE_ELSE.to_string(),
+                json!({ "retain_mission": mission })
+            ),
+        ]
+    );
 }
 
 #[sqlx::test(migrations = false)]

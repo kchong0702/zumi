@@ -55,6 +55,7 @@ pub(crate) struct ConnectedTools {
     connections: Connections,
     limits: Arc<config::Connections>,
     hindsight: Arc<config::HindsightServer>,
+    http: reqwest::Client,
     calls: ToolCallRepository,
     listed: Arc<Mutex<HashMap<String, (Instant, Listed)>>>,
     failed: Arc<Mutex<HashMap<(Uuid, String), Instant>>>,
@@ -99,6 +100,7 @@ impl ConnectedTools {
         connections: Connections,
         limits: config::Connections,
         hindsight: config::HindsightServer,
+        http: reqwest::Client,
         pool: PgPool,
     ) -> Self {
         tls::install_provider();
@@ -108,6 +110,7 @@ impl ConnectedTools {
             connections,
             limits: Arc::new(limits),
             hindsight: Arc::new(hindsight),
+            http,
             calls: ToolCallRepository::new(pool),
             listed: Arc::default(),
             failed: Arc::default(),
@@ -446,6 +449,22 @@ impl ConnectedTools {
         Ok(result)
     }
 
+    async fn open_bank(&self, user: Uuid) -> Result<(), reqwest::Error> {
+        self.http
+            .put(format!(
+                "{}/v1/default/banks/{user}",
+                self.hindsight.url.as_str().trim_end_matches('/')
+            ))
+            .bearer_auth(self.hindsight.api_key.expose_secret())
+            .timeout(self.hindsight.timeout)
+            .json(&json!({ "retain_mission": RETAIN_MISSION }))
+            .send()
+            .await?
+            .error_for_status()?;
+
+        Ok(())
+    }
+
     async fn remember(
         &self,
         user: Uuid,
@@ -455,6 +474,24 @@ impl ConnectedTools {
         let Some(server) = self.memory(user) else {
             return problem("Memory didn't answer. Try again later.".to_owned());
         };
+
+        let opened = self
+            .banks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&user);
+
+        if !opened {
+            match self.open_bank(user).await {
+                Ok(()) => {
+                    self.banks
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(user);
+                }
+                Err(error) => tracing::warn!(%error, "the user's memory bank got no mission"),
+            }
+        }
 
         request.name = tool.into();
 

@@ -41,6 +41,7 @@ pub struct Accounts {
     pub question: Option<&'static str>,
     pub answers: Vec<Value>,
     pub posted: Vec<Value>,
+    pub banks: Vec<(String, Value)>,
 }
 
 impl Accounts {
@@ -264,6 +265,29 @@ fn listed(server: &str) -> Value {
                 "annotations": { "readOnlyHint": false },
             },
 ] })
+}
+
+async fn bank(
+    State(fake): State<Arc<FakeAccounts>>,
+    Path(bank): Path<String>,
+    headers: HeaderMap,
+    Json(config): Json<Value>,
+) -> StatusCode {
+    let mut state = fake.state.lock().unwrap();
+
+    let allowed = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .is_some_and(|token| state.access_tokens.contains(token));
+
+    if !allowed {
+        return StatusCode::UNAUTHORIZED;
+    }
+
+    state.banks.push((bank, config));
+
+    StatusCode::OK
 }
 
 async fn mcp(

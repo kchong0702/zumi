@@ -136,6 +136,7 @@ impl AppState {
             connections,
             connected,
             hindsight,
+            http.clone(),
             pool.clone(),
         );
 
