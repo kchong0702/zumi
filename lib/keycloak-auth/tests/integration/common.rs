@@ -22,6 +22,7 @@ pub struct FakeKeycloak {
     pub url: String,
     pub exchanges: Mutex<Vec<BTreeMap<String, String>>>,
     pub refusal: Option<Value>,
+    pub expires_in: u64,
 }
 
 async fn discovery(State(fake): State<Arc<FakeKeycloak>>) -> Json<Value> {
@@ -47,22 +48,32 @@ async fn token(
     State(fake): State<Arc<FakeKeycloak>>,
     Form(form): Form<BTreeMap<String, String>>,
 ) -> (StatusCode, Json<Value>) {
+    let access_token = if form["grant_type"] == "client_credentials" {
+        format!("client-token-{}", fake.exchanges.lock().unwrap().len())
+    } else {
+        "exchanged-token".to_owned()
+    };
     fake.exchanges.lock().unwrap().push(form);
     if let Some(refusal) = &fake.refusal {
         return (StatusCode::BAD_REQUEST, Json(refusal.clone()));
     }
     (
         StatusCode::OK,
-        Json(json!({ "access_token": "exchanged-token", "token_type": "Bearer" })),
+        Json(json!({
+            "access_token": access_token,
+            "token_type": "Bearer",
+            "expires_in": fake.expires_in,
+        })),
     )
 }
 
-pub async fn start_fake(refusal: Option<Value>) -> Arc<FakeKeycloak> {
+async fn start(refusal: Option<Value>, expires_in: u64) -> Arc<FakeKeycloak> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let fake = Arc::new(FakeKeycloak {
         url: format!("http://{}", listener.local_addr().unwrap()),
         exchanges: Mutex::default(),
         refusal,
+        expires_in,
     });
     let app = Router::new()
         .route(
@@ -74,6 +85,14 @@ pub async fn start_fake(refusal: Option<Value>) -> Arc<FakeKeycloak> {
         .with_state(fake.clone());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     fake
+}
+
+pub async fn start_fake(refusal: Option<Value>) -> Arc<FakeKeycloak> {
+    start(refusal, 300).await
+}
+
+pub async fn start_fake_expiring_in(expires_in: u64) -> Arc<FakeKeycloak> {
+    start(None, expires_in).await
 }
 
 pub fn keycloak(fake: &Arc<FakeKeycloak>) -> Keycloak {

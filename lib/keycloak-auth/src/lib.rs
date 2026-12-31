@@ -6,7 +6,7 @@ mod verify;
 pub use config::Config;
 pub use keycloak::{
     Keycloak,
-    error::{ConfigError, ExchangeError},
+    error::{ClientTokenError, ConfigError, ExchangeError},
     token::AccessToken,
 };
 pub use user::User;

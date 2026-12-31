@@ -34,6 +34,7 @@ let app = Router::new().route("/me", get(me)).with_state(keycloak);
 - **Service accounts.** `keycloak.verify_client(token).await` checks a token the same way but accepts only a service account's, and returns its `client_id` claim. A user's token fails with `VerifyError::NotAClient`.
 - **Socket messages.** Call `keycloak.verify(token).await` on a token that arrived in a message instead of a header.
 - **Exchange.** `keycloak.exchange(&user, "zumi-harness").await` posts a token-exchange request as the service's client, with its credentials in the form body, and returns an `AccessToken` for that audience. Send it with `as_str()`. `AccessToken` holds the token as a `secrecy::SecretString`, so it prints as `[REDACTED]` and logs never hold a token. When Keycloak no longer accepts the user's token, for example after they signed out, it answers `Invalid token` and `exchange` returns `ExchangeError::InvalidToken`. Any other refusal is `ExchangeError::Refused` with Keycloak's status and body.
+- **Client token.** `keycloak.client_token().await` returns the service's own `AccessToken` from a client-credentials grant, for calls to other services as itself. It keeps the token, shared by every clone and `with_audience` copy, and fetches a new one 30 seconds before Keycloak's `expires_in` runs out. A refusal is `ClientTokenError::Refused` with Keycloak's status and body, and nothing is kept.
 
 `Config` deserializes from the service's settings: `url` (Keycloak as the service reaches it), `public_url`, `realm`, `client_id` and `client_secret`. Realm, clients and audiences are in [The realm](../../README.md#the-realm).
 
@@ -51,13 +52,13 @@ pnpm exec nx run keycloak-auth:lint
 
 The code follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
 
-| Path                               | What it holds                                                                                                                                           |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/config.rs`                    | `Config`, the crate's settings                                                                                                                          |
-| `src/user.rs`                      | `User`, the verified user both `verify` and the exchange use                                                                                            |
-| `src/keycloak.rs`, `src/keycloak/` | Talking to Keycloak: the `Keycloak` client, the token exchange, `AccessToken`, `ConfigError` and `ExchangeError`                                        |
-| `src/verify.rs`, `src/verify/`     | Checking incoming tokens: `verify`, `verify_client`, the `User` extractor and `VerifyError`                                                             |
-| `tests/integration/`               | One test program, one file per feature (`verify.rs`, `extractor.rs`, `audience.rs`, `exchange.rs`); `common.rs` starts a fake Keycloak and signs tokens |
-| `tests/fixtures/keys/`             | The signing key the tests use, as a PEM private key and its public JWK; the apps' tests share it                                                        |
+| Path                               | What it holds                                                                                                                                                              |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/config.rs`                    | `Config`, the crate's settings                                                                                                                                             |
+| `src/user.rs`                      | `User`, the verified user both `verify` and the exchange use                                                                                                               |
+| `src/keycloak.rs`, `src/keycloak/` | Talking to Keycloak: the `Keycloak` client, the token exchange, the client token, `AccessToken` and the errors                                                             |
+| `src/verify.rs`, `src/verify/`     | Checking incoming tokens: `verify`, `verify_client`, the `User` extractor and `VerifyError`                                                                                |
+| `tests/integration/`               | One test program, one file per feature (`verify.rs`, `extractor.rs`, `audience.rs`, `exchange.rs`, `client_token.rs`); `common.rs` starts a fake Keycloak and signs tokens |
+| `tests/fixtures/keys/`             | The signing key the tests use, as a PEM private key and its public JWK; the apps' tests share it                                                                           |
 
 Modules are files named after the module, never `mod.rs`; the workspace lints enforce it.
