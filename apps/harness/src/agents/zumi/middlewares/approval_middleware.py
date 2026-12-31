@@ -87,9 +87,8 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         guardrail: ApprovalCheckSettings,
         read_tool: ReadTool,
     ) -> None:
-        """Has the approval check decide on calls of the tools not marked read-only,
-        and asks the user about those that need approval; read_tool reads what a call
-        acts on"""
+        """Has the approval check decide on calls of tools not marked read-only, asking
+        the user about those that need approval; read_tool reads what a call acts on"""
         config = InterruptOnConfig(
             allowed_decisions=["approve", "edit", "reject"],
             description=lambda call, state, runtime: state["checked_calls"][call["id"]][
