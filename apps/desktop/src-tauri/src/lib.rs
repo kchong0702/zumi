@@ -1,6 +1,10 @@
 pub mod auth;
+pub mod authorization;
+pub mod marketplace;
 
 use auth::Auth;
+use authorization::Loopback;
+use marketplace::Connecting;
 use tauri::{Manager, ipc::CapabilityBuilder};
 
 const API_URL: &str = env!("VITE_ZUMI_API_URL");
@@ -12,6 +16,8 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
         .manage(Auth::default())
+        .manage(Loopback::default())
+        .manage(Connecting::default())
         .setup(|app| {
             app.add_capability(
                 CapabilityBuilder::new("zumi-api")
@@ -30,6 +36,9 @@ pub fn run() -> tauri::Result<()> {
             auth::cancel_sign_in,
             auth::access_token,
             auth::sign_out,
+            marketplace::start_connection,
+            marketplace::finish_connection,
+            marketplace::cancel_connection,
         ])
         .run(tauri::generate_context!())
 }

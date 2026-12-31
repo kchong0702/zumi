@@ -20,7 +20,7 @@ Before you build a mechanism, check whether Tauri, one of its plugins, TanStack 
 - Keep what comes from a server in TanStack Query and what lives in the app in Zustand. Write query and mutation options in `queries/`, and the hooks that use them in `hooks/`.
 - Default-export a component from a file of its name. Define a helper above the code that uses it.
 - Don't use `any` or the non-null `!`. Handle the missing case.
-- Put every text the user reads in `src/i18n/locales/en.json`. Never show an internal name, such as a service or an agent's code name, or an error's raw text.
+- Put every text the user reads in `src/i18n/locales/en.json`. Never show an internal name, such as a service or an agent's code name, or an error's raw text. Pick an error's message by its `code`, from `HttpError` or a command.
 - Style with a CSS module beside the component, and take every colour and font from `tokens.css`.
 - Call a Tauri command only from an `api/` folder.
 
@@ -32,6 +32,7 @@ Before you build a mechanism, check whether Tauri, one of its plugins, TanStack 
 - Follow [the Rust rules of the services](../../../zumi-api/docs/development/coding-guidelines.md). Only `src/lib.rs` differs, because Tauri starts the app there.
 - Never `unwrap` or `expect` outside tests.
 - Never send the session token to the webview, and never log a token.
+- Take the user through a page in the system browser with `authorization::Loopback`, which holds the PKCE, state and time limit. Never open an address from a server unless it is `https`.
 
 ## Tests
 

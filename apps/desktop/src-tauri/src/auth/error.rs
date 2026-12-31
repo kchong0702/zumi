@@ -1,23 +1,13 @@
 use serde::{Serialize, Serializer};
 
+use crate::authorization::AuthorizationError;
+
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
-    #[error("the sign-in was cancelled")]
-    Cancelled,
-    #[error("the browser did not come back in time")]
-    TimedOut,
-    #[error("the callback's state is not this sign-in's")]
-    WrongState,
-    #[error("the callback has no code")]
-    NoCode,
-    #[error("Keycloak refused the sign-in: {0}")]
-    Refused(String),
+    #[error("{0}")]
+    Authorization(#[from] AuthorizationError),
     #[error("a sign-in address is invalid: {0}")]
     Url(#[from] url::ParseError),
-    #[error("could not listen for the callback: {0}")]
-    Listen(#[from] std::io::Error),
-    #[error("could not open the browser: {0}")]
-    Browser(#[from] tauri_plugin_opener::Error),
     #[error("the Zumi API did not answer: {0}")]
     Api(#[from] reqwest::Error),
     #[error("could not use the keychain: {0}")]
@@ -29,12 +19,10 @@ impl Serialize for AuthError {
         tracing::warn!(error = %self, "could not sign in, renew or sign out");
 
         serializer.serialize_str(match self {
-            Self::Cancelled => "cancelled",
-            Self::TimedOut => "timed_out",
-            Self::WrongState | Self::NoCode | Self::Refused(_) | Self::Url(_) | Self::Listen(_) => {
-                "refused"
-            }
-            Self::Browser(_) => "browser",
+            Self::Authorization(AuthorizationError::Cancelled) => "cancelled",
+            Self::Authorization(AuthorizationError::TimedOut) => "timed_out",
+            Self::Authorization(AuthorizationError::Browser(_)) => "browser",
+            Self::Authorization(_) | Self::Url(_) => "refused",
             Self::Api(_) => "unavailable",
             Self::Keychain(_) => "keychain",
         })

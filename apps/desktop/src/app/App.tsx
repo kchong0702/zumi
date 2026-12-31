@@ -3,6 +3,7 @@ import { RequireAuth, SignInPage } from "@/features/auth";
 import { ChatPage } from "@/features/chat";
 import { ExperimentPage } from "@/features/experiments";
 import { HomePage } from "@/features/home";
+import { MarketplacePage } from "@/features/marketplace";
 import { NotePage } from "@/features/notes";
 import { ResearchPage } from "@/features/research";
 import { SchedulePage } from "@/features/schedule";
@@ -22,6 +23,7 @@ const router = createBrowserRouter([
       { path: "/chat", element: <ChatPage /> },
       { path: "/schedule", element: <SchedulePage /> },
       { path: "/research", element: <ResearchPage /> },
+      { path: "/marketplace", element: <MarketplacePage /> },
       { path: "/notes/*", element: <NotePage /> },
       { path: "/experiments/:name", element: <ExperimentPage /> },
       { path: "*", element: <Navigate to="/" replace /> },
