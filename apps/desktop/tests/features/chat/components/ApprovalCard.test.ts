@@ -132,6 +132,10 @@ test("the provider's own question replaces the buttons with its choices", () => 
 test("an answered question no longer shows", () => {
   const html = show({ question, canAlwaysAllow: false, status: "allowed" });
 
-  expect(html).not.toContain("Google asks too");
+  expect(html).toMatch(/Why<\/dt><dd>Client/);
+  expect(html).toMatch(/Copies<\/dt><dd>2/);
+  expect(html).toMatch(/Tell them<\/dt><dd>Empty/);
+  expect(html).toMatch(/Scope<\/dt><dd>Every time/);
+  expect(html).not.toContain("accounts.google.com");
   expect(buttons(html)).toEqual([]);
 });

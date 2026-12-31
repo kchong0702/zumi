@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { describeWhen } from "@/features/schedule";
-import Markdown from "@/shared/components/Markdown";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
 import type { Approval, ApprovalDecision } from "../api/approvals";
