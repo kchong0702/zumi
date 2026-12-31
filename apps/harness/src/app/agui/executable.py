@@ -34,8 +34,8 @@ class Executable(BaseModel):
     agent saves no answers"""
 
     forced_tools: dict[Mode, str] = {}
-    """The tool the agent's first model call of a run must call, by the message's mode;
-    a mode not listed leaves the model free"""
+    """The tool the agent's first model call of a run must call, by the message's mode,
+    deep_research on a research thread; a mode not listed leaves the model free"""
 
     open_graph: Callable[
         [UUID, RunTokenAuth | None, UUID, Collection[str]],
