@@ -22,7 +22,7 @@ impl ErrorCode {
     fn message(self) -> &'static str {
         match self {
             Self::InvalidRequest => "The request is not valid.",
-            Self::NotFound => "There is no such tool.",
+            Self::NotFound => "There is no such tool or user.",
             Self::SettingsNotLoaded => "Unable to load your settings right now. Try again.",
             Self::SettingsNotApplied => "Unable to apply your settings right now. Try again.",
             Self::ApprovalsNotLoaded => "Unable to load what needs your OK right now. Try again.",
@@ -35,7 +35,7 @@ impl ErrorCode {
 pub(crate) enum Error {
     #[error("the request is invalid")]
     Invalid,
-    #[error("there is no such tool")]
+    #[error("there is no such tool or user")]
     NotFound,
     #[error("the database failed: {error}")]
     Database { error: sqlx::Error, code: ErrorCode },
