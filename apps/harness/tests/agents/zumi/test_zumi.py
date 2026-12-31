@@ -1727,12 +1727,11 @@ def test_a_message_steered_into_a_run_is_ended_at_the_zumi_api(
     )
 
     with _app(zumi, zumi, browser) as client, ThreadPoolExecutor() as pool:
-        client.put(
-            "/preferences", headers=realm.headers(), json={"followUp": "steer"}
-        ).raise_for_status()
         running = pool.submit(_run, client, realm, "What's on today?", RUN_1)
         assert zumi.called.wait(5)
-        steering = pool.submit(_run, client, realm, "Then say bye", RUN_2)
+        steering = pool.submit(
+            _run, client, realm, "Then say bye", RUN_2, followUp="steer"
+        )
         _queued(client, realm, RUN_2)
         zumi.answers.set()
         events = running.result(10)
@@ -1778,12 +1777,11 @@ def test_a_message_steered_into_a_run_cancelled_after_it_joined_is_ended_at_the_
     )
 
     with _app(zumi, zumi, browser) as client, ThreadPoolExecutor() as pool:
-        client.put(
-            "/preferences", headers=realm.headers(), json={"followUp": "steer"}
-        ).raise_for_status()
         running = pool.submit(_run, client, realm, "What's on today?", RUN_1)
         assert zumi.called.wait(5)
-        steering = pool.submit(_run, client, realm, "Then say bye", RUN_2)
+        steering = pool.submit(
+            _run, client, realm, "Then say bye", RUN_2, followUp="steer"
+        )
         _queued(client, realm, RUN_2)
         zumi.answers.set()
         assert zumi.stalled.wait(5)

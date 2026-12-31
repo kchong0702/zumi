@@ -1189,14 +1189,18 @@ def _send_in_background(
     pool: ThreadPoolExecutor,
     run_id: str,
     text: str,
+    **props: object,
 ) -> Future[httpx.Response]:
-    """Posts text as run_id on the caller's general thread from another thread,
-    returning once the run is recorded"""
+    """Posts text as run_id with forwardedProps props on the caller's general thread
+    from another thread, returning once the run is recorded"""
     sent = pool.submit(
         client.post,
         "/runs",
         headers=realm.headers(),
-        json=_body(_thread(client, realm), run_id, text),
+        json={
+            **_body(_thread(client, realm), run_id, text),
+            "forwardedProps": props,
+        },
     )
     _status(client, realm, run_id)
     return sent
@@ -1384,11 +1388,10 @@ def test_a_message_sent_to_steer_joins_the_running_run_before_its_next_model_cal
     )
 
     with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
-        client.put(
-            "/preferences", headers=realm.headers(), json={"followUp": "steer"}
-        ).raise_for_status()
         running = _start_in_background(client, realm, pool)
-        steering = _send_in_background(client, realm, pool, RUN_2, "Also say bye")
+        steering = _send_in_background(
+            client, realm, pool, RUN_2, "Also say bye", followUp="steer"
+        )
         waiting = _status(client, realm, RUN_2)
         REGISTRY_ANSWERS.set()
         steered = _streamed(running)
@@ -1414,9 +1417,6 @@ def test_a_message_sent_to_steer_after_the_runs_last_model_call_runs_next_on_its
     model = WaitingChatModel(replies=[AIMessage("Hi!"), AIMessage("Bye!")])
 
     with TestClient(_app(model)) as client, ThreadPoolExecutor() as pool:
-        client.put(
-            "/preferences", headers=realm.headers(), json={"followUp": "steer"}
-        ).raise_for_status()
         running = pool.submit(
             client.post,
             "/runs",
@@ -1424,7 +1424,9 @@ def test_a_message_sent_to_steer_after_the_runs_last_model_call_runs_next_on_its
             json=_body(_thread(client, realm), RUN_1),
         )
         assert model.called.wait(5)
-        steering = _send_in_background(client, realm, pool, RUN_2, "Also say bye")
+        steering = _send_in_background(
+            client, realm, pool, RUN_2, "Also say bye", followUp="steer"
+        )
         model.answers.set()
         first = _streamed(running)
         later = _streamed(steering)
@@ -1498,12 +1500,9 @@ def test_a_run_whose_runtime_died_is_resumed_by_another_process_and_answers_once
     dying.__enter__()
     pool = ThreadPoolExecutor()
     thread = _thread(dying, realm)
-    dying.put(
-        "/preferences", headers=realm.headers(), json={"followUp": "steer"}
-    ).raise_for_status()
     pool.submit(dying.post, "/runs", headers=realm.headers(), json=_body(thread, RUN_1))
     assert REGISTRY_CALLED.wait(5)
-    _send_in_background(dying, realm, pool, RUN_2, "Also say bye")
+    _send_in_background(dying, realm, pool, RUN_2, "Also say bye", followUp="steer")
     crash(dying, monkeypatch)
     REGISTRY_ANSWERS.set()
 
