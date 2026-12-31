@@ -6,9 +6,8 @@ import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import ExternalLink from "@/shared/components/ExternalLink";
 import Markdown from "@/shared/components/Markdown";
-import type { Note } from "../api/notes";
 import { useNotes } from "../hooks/useNotes";
-import { NoteContext } from "../lib/noteContext";
+import { NoteContext, type CitedText } from "../lib/noteContext";
 import { noteSyntax } from "../lib/noteSyntax";
 import CitationButton from "./CitationButton";
 import Diagram from "./Diagram";
@@ -41,7 +40,7 @@ const components: Options["components"] = {
     typeof src === "string" ? <VideoPart src={src} /> : null,
 };
 
-export default function NoteBody({ note }: { note: Note }) {
+export default function NoteBody({ note }: { note: CitedText }) {
   const { data: notes } = useNotes();
   const remarkPlugins = useMemo<Options["remarkPlugins"]>(
     () => [remarkMath, [noteSyntax, { notes: notes ?? [] }]],

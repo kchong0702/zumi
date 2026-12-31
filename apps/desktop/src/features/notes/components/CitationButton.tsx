@@ -28,9 +28,11 @@ export default function CitationButton({ marker }: { marker: string }) {
           collisionPadding={16}
           aria-label={t("notes.source", { number })}
         >
-          <p className={styles.quote}>
-            {citation.quote?.trim() || t("notes.quoteMissing")}
-          </p>
+          {citation.quote !== undefined && (
+            <p className={styles.quote}>
+              {citation.quote?.trim() || t("notes.quoteMissing")}
+            </p>
+          )}
           {citation.machineRead && <p>{t("notes.machineRead")}</p>}
           <p>
             {source

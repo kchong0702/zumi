@@ -65,6 +65,28 @@
   bottom: 5px;
 }
 
+.chat.subject .input {
+  padding-right: 52px;
+  background: var(--bg);
+}
+
+.note {
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.note .input {
+  padding: 14px 170px 14px 18px;
+  border: 1px solid rgba(var(--inv), 0.1);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.25);
+}
+
+.note .controls {
+  bottom: 7px;
+}
+
 .ask {
   min-height: 34px;
   padding: 8px 16px;
