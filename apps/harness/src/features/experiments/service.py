@@ -55,6 +55,7 @@ from src.infrastructure.experiments import (
 from src.infrastructure.wiki import (
     Access,
     Checkout,
+    EditsClashed,
     PagesFailedChecks,
     WikiFailed,
     last_author,
@@ -64,7 +65,6 @@ from src.infrastructure.wiki import (
     save_checkout,
     user_lines,
 )
-from src.infrastructure.wiki import Conflict as WikiConflict
 from src.shared.author.enums import Author
 
 
@@ -153,48 +153,47 @@ class ExperimentService:
         message: str,
     ) -> None:
         """Gives each note of the checkout its block of the experiment called name and
-        pushes that, then raises ExperimentBlockEdited for one the user wrote in, left
-        as is"""
-        edited = []
-        for path, block in blocks.items():
-            page = checkout.path / path
-            text = page.read_text(encoding="utf-8")
-            if found := found_note_block(text, name):
-                first = text.count("\n", 0, found.start("block")) + 1
-                last = first + found["block"].rstrip("\n").count("\n")
-                if any(
-                    first <= number <= last
-                    for number, _ in await user_lines(self._wiki, checkout.path, path)
-                ):
-                    edited.append(path)
+        pushes that, giving the notes another edit changed on the same lines their block
+        again, then raises ExperimentBlockEdited for one the user wrote in, left as is"""
+        for _ in range(self._wiki.max_push_attempts):
+            edited = []
+            for path, block in blocks.items():
+                page = checkout.path / path
+                text = page.read_text(encoding="utf-8")
+                if found := found_note_block(text, name):
+                    first = text.count("\n", 0, found.start("block")) + 1
+                    last = first + found["block"].rstrip("\n").count("\n")
+                    if any(
+                        first <= number <= last
+                        for number, _ in await user_lines(
+                            self._wiki, checkout.path, path
+                        )
+                    ):
+                        edited.append(path)
+                        continue
+                page.write_text(
+                    with_note_block(
+                        page.read_text(encoding="utf-8", newline=""), name, block
+                    ),
+                    encoding="utf-8",
+                    newline="",
+                )
+            if len(edited) < len(blocks):
+                try:
+                    await save_checkout(
+                        checkout,
+                        self._wiki,
+                        access,
+                        page_checks(self._maths),
+                        message,
+                        asked_for=True,
+                    )
+                except EditsClashed:
                     continue
-            page.write_text(
-                with_note_block(
-                    page.read_text(encoding="utf-8", newline=""), name, block
-                ),
-                encoding="utf-8",
-                newline="",
-            )
-
-        async def redo(conflict: WikiConflict) -> str:
-            block = found_note_block(conflict.current, name)
-            before = found_note_block(conflict.before, name)
-            if block and before and block["block"] != before["block"]:
-                raise ExperimentBlockEdited(conflict.path)
-            return with_note_block(conflict.current, name, blocks[conflict.path])
-
-        if len(edited) < len(blocks):
-            await save_checkout(
-                checkout,
-                self._wiki,
-                access,
-                redo,
-                page_checks(self._maths),
-                message,
-                asked_for=True,
-            )
-        if edited:
-            raise ExperimentBlockEdited(edited[0])
+            if edited:
+                raise ExperimentBlockEdited(edited[0])
+            return
+        raise WikiFailed("Other edits to the wiki kept landing first")
 
     async def runs(self, user_id: UUID, name: str) -> list[ExperimentRunRead]:
         """Every run of the user's experiment called name, newest first; NotFound when

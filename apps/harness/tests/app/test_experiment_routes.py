@@ -414,6 +414,9 @@ async def test_adding_to_a_note_another_edit_changed_meanwhile_keeps_both_in_cod
     other = _clone(api, tmp_path, "other")
 
     async def after_another_edit(*args: Any, **asked: Any) -> None:
+        if (other / "k8s/pods.md").read_text() == PODS + "Ada's line.\n":
+            await save_checkout(*args, **asked)
+            return
         (other / "k8s/pods.md").write_text(PODS + "Ada's line.\n")
         _git(
             other,
