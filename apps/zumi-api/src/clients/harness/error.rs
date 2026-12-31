@@ -16,7 +16,6 @@ pub(crate) enum ErrorCode {
     InvalidRequest,
     HarnessUnavailable,
     ResearchNotLoaded,
-
     TopicsNotLoaded,
     AlreadyAnswered,
     AnswersNotRecorded,
@@ -31,7 +30,6 @@ impl ErrorCode {
             Self::InvalidRequest => "The request is not valid.",
             Self::HarnessUnavailable => "Chat history is unavailable right now. Try again.",
             Self::ResearchNotLoaded => "Unable to load your research right now. Try again.",
-
             Self::TopicsNotLoaded => "Unable to load what you know right now. Try again.",
             Self::AlreadyAnswered => "You already answered this question.",
             Self::AnswersNotRecorded => "Unable to record your answer right now. Try again.",
