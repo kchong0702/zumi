@@ -88,7 +88,7 @@ impl ConnectedTools {
     ) -> Result<T, Failure> {
         if server.provider == HINDSIGHT {
             return time::timeout(
-                self.hindsight.timeout,
+                self.limits.timeout,
                 attempt(server, self.hindsight.api_key.expose_secret(), &ask),
             )
             .await?;
