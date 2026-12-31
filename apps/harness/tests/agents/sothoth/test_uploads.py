@@ -17,7 +17,7 @@ from sqlalchemy import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
-from src.agents.enums import Mode
+from src.agents.middlewares import ForceToolCallMiddleware, ForceToolContext
 from src.agents.sothoth.checks.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.middlewares.sources_middleware import (
     CitedReadsMiddleware,
@@ -25,8 +25,7 @@ from src.agents.sothoth.middlewares.sources_middleware import (
 )
 from src.agents.sothoth.tools import fetch_source_tool
 from src.agents.zumi.middlewares.async_tasks import AsyncTasksMiddleware
-from src.agents.zumi.middlewares.research_mode_middleware import ResearchModeMiddleware
-from src.agents.zumi.tools import research_agent_tool
+from src.agents.zumi.tools import ResearchCallState, research_agent_tool
 from src.core.config import (
     CompletionGateSettings,
     DeepResearchSettings,
@@ -43,7 +42,7 @@ from src.infrastructure.sources.lines import source_id, text_sha256
 from tests.agents.sothoth.test_completion_gate import Support
 from tests.agents.sothoth.test_sources import _call, _ledger
 from tests.agents.sothoth.test_unverified_notice import _no_record, _no_results
-from tests.agents.zumi.test_research_mode_middleware import _zumi
+from tests.agents.zumi.test_research_agent import zumi_graph
 from tests.agents.zumi.test_zumi import HandingOverChatModel
 from tests.conftest import DATABASE_URL, ScriptedChatModel
 from tests.infrastructure.sources.conftest import FakeSandbox, started
@@ -200,11 +199,12 @@ async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumi
     async def open_research_agent() -> AsyncIterator[CompiledStateGraph]:
         yield _sothoth(sessions, run_id, tmp_path, model, uploads, Support())
 
-    zumi = _zumi(open_research_agent)
+    zumi = zumi_graph(open_research_agent, HandingOverChatModel(replies=[]))
     for prompt in [f"What do my slides say? {ASSET}", "What does slide 5 say?"]:
         state = await zumi.ainvoke(
-            {"messages": [HumanMessage(prompt)], "mode": Mode.research},
+            {"messages": [HumanMessage(prompt)]},
             {"configurable": {"thread_id": "zumi"}},
+            context=ForceToolContext(force_tool="ask_research_agent"),
         )
 
     assert state["messages"][-1].text == later
@@ -238,22 +238,22 @@ async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumi
     zumi = create_agent(
         HandingOverChatModel(replies=[]),
         [research_agent_tool(open_research_agent)],
-        middleware=[
-            ResearchModeMiddleware(open_research_agent, sessions, runner),
-            tasks,
-        ],
+        middleware=[ForceToolCallMiddleware(), tasks],
+        state_schema=ResearchCallState,
+        context_schema=ForceToolContext,
         checkpointer=InMemorySaver(),
     )
-    for prompt, mode in [
-        (f"What do my slides say? {ASSET}", Mode.research),
-        ("What does slide 5 say?", Mode.deep_research),
+    for prompt, tool in [
+        (f"What do my slides say? {ASSET}", "ask_research_agent"),
+        ("What does slide 5 say?", "start_async_task"),
     ]:
         await zumi.ainvoke(
-            {"messages": [HumanMessage(prompt)], "mode": mode},
+            {"messages": [HumanMessage(prompt)]},
             {
                 "configurable": {"thread_id": str(parent.id)},
                 "metadata": {"run_id": str(uuid4())},
             },
+            context=ForceToolContext(force_tool=tool),
         )
     [run] = (await runner.runtime.runs.list(graph_ids=["sothoth"])).runs
     task = RunInputWrite.model_validate_json(
