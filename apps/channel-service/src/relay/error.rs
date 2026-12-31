@@ -59,6 +59,12 @@ impl Error {
                 if status.is_client_error()
                     && *status != StatusCode::REQUEST_TIMEOUT
                     && *status != StatusCode::TOO_MANY_REQUESTS
-        ) || matches!(self, Self::Settings(_))
+        ) || matches!(
+            self,
+            Self::Settings(zumi_api::Error::Refused(status))
+                if status.is_client_error()
+                    && *status != StatusCode::REQUEST_TIMEOUT
+                    && *status != StatusCode::TOO_MANY_REQUESTS
+        )
     }
 }
