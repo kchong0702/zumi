@@ -294,7 +294,7 @@ impl Relays {
         }
 
         let cancelled = timeout(
-            self.cancel_timeout,
+            self.harness.cancel_timeout(),
             self.act(&relay.run, &RunAction::Cancel),
         );
 
