@@ -9,11 +9,6 @@ from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from z0_guardrail import Mode
 
-from src.agents.zumi.checks.approval_choices import (
-    get_approval_mode,
-    list_always_allowed,
-    stop_always_allowing,
-)
 from src.agents.zumi.checks.approval_policy import POLICY
 from src.app.approvals.card import CATALOG_ID, approval_card
 from src.auth.dependencies import current_user
@@ -100,7 +95,11 @@ async def thread_approvals(
     thread = await get_thread(request.app.state.sessions, user.id, thread_id)
     if thread is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No thread {thread_id}")
-    asks_all = await get_approval_mode(request.app.state.store, user.id) == Mode.ASK
+    approvals = await service.list(thread_id, before, limit)
+    modes = {
+        run_id: (await request.app.state.runner.user_settings(run_id)).approvals
+        for run_id in {approval.run_id for approval in approvals}
+    }
     return [
         ShownApproval(
             id=approval.id,
@@ -109,7 +108,7 @@ async def thread_approvals(
             status=approval.status,
             card=approval_card(
                 approval,
-                not asks_all
+                modes[approval.run_id] != Mode.ASK
                 and thread.kind == ThreadKind.general
                 and approval.requests is None
                 and POLICY.can_always_allow(approval.tool),
@@ -117,23 +116,5 @@ async def thread_approvals(
             if cards
             else None,
         )
-        for approval in await service.list(thread_id, before, limit)
+        for approval in approvals
     ]
-
-
-@router.get("/always-allowed")
-async def always_allowed(
-    request: Request, user: Annotated[User, Depends(current_user)]
-) -> list[str]:
-    """The tools the caller always allows"""
-    return await list_always_allowed(request.app.state.store, user.id)
-
-
-@router.delete("/always-allowed/{tool}")
-async def ask_again(
-    tool: str, request: Request, user: Annotated[User, Depends(current_user)]
-) -> list[str]:
-    """Asks the caller about the tool again, and returns those they still allow"""
-    store = request.app.state.store
-    await stop_always_allowing(store, user.id, tool)
-    return await list_always_allowed(store, user.id)
