@@ -282,15 +282,15 @@ sequenceDiagram
 
 The learner model (#55) records, per user and topic, how well the user knows it from their marked quizzes. It lives in `src/features/quizzes/` and keeps one row per user and topic in `topic_expertise` (`src/features/quizzes/models.py`), keyed by `user_id` and the topic's label, trimmed and lowercased. The row holds a [py-fsrs](https://github.com/open-spaced-repetition/py-fsrs) `Card` in typed columns, `state`, `step`, `stability`, `difficulty`, `due` and `last_review`, with no foreign key to `quizzes`, which it matches by user and topic, and no review log, since `quiz_responses` keeps every answer. A row is made the first time a quiz on the label is marked.
 
-Its module API is `record_quiz` and `get_levels`. `record_quiz` reviews the card with FSRS's `Good` on a pass and `Again` on a fail, with a scheduler whose desired retention is `[learner] known_retrievability`, 0.9, holding the row while it reviews, so two quizzes on one topic marked at once each count. `get_levels` works out each level by a fixed rule:
+Its module API is `record_quiz` and `get_levels`. `record_quiz` reviews the card with FSRS's `Good` on a pass and `Again` on a fail, with a scheduler whose desired retention is `[learner] known_retrievability`, 0.9, and whose only learning step is the last of py-fsrs's defaults, 10 minutes, so a pass puts a new topic in review and a fail in learning. It makes a topic's first row with `INSERT … ON CONFLICT DO NOTHING` and then holds the row while it reviews, so two quizzes on one topic marked at once each count, the first ones included. `get_levels` works out each level by a fixed rule:
 
-| Level    | When                                                                |
-| -------- | ------------------------------------------------------------------- |
-| `new`    | The user has no row for the topic                                   |
-| `known`  | FSRS's retrievability now is above `[learner] known_retrievability` |
-| `fading` | It is at or below it                                                |
+| Level    | When                                                                                                |
+| -------- | --------------------------------------------------------------------------------------------------- |
+| `new`    | The user has no row for the topic                                                                   |
+| `known`  | The card is in review and FSRS's retrievability now is above `[learner] known_retrievability`       |
+| `fading` | The card is in learning or relearning, after a failed quiz, or its retrievability is at or below it |
 
-Right after a quiz is marked its retrievability is 1, so a topic reads `known` just after a failed quiz too, and `fading` once its short `Again` stability passes, within hours.
+Right after a quiz is marked its retrievability is 1, so the card's state, not its retrievability, keeps a topic the user just failed from reading `known`.
 
 What the user said they know and what they asked before come from Hindsight's recall, not from this table. Only `mark_quiz` and the quiz endpoint write it, once every question of a quiz is marked, and `mark_quiz` also keeps a one-line fact of the result in Hindsight with the MCP server's `hindsight_retain`, such as "The user got 2 of 2 right in a quiz on kubernetes pods.", with `quiz-<id>` as its document, when the run retains.
 
@@ -301,7 +301,7 @@ What the user said they know and what they asked before come from Hindsight's re
 
 `GET /learner/topics` (`src/app/learner/router.py`) returns each topic the caller has a row for, with its level, as `[{"topic","level"}]`, for the app (#76). It takes the same bearer token as the agents' routes.
 
-`tests/features/quizzes/test_learner.py` checks, on the real database, that a topic goes from `new` to `known` after a passed quiz and to `fading` sixty days later, that a failed quiz is `fading` the next day until a pass, and that only the user's own topics are listed.
+`tests/features/quizzes/test_learner.py` checks, on the real database, that a topic goes from `new` to `known` after a passed quiz and to `fading` sixty days later, that a failed quiz is `fading` the next day until a pass, that a known topic failed is `fading` at once, and that only the user's own topics are listed.
 
 ### Quizzes
 
