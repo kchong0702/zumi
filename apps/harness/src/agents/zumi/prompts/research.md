@@ -2,7 +2,7 @@
 version: "1.0"
 description: "Follows Zumi's system prompt while the user has Research on: when and how to hand research to the research agent"
 author: "kchong0702"
-date: "2026-12-26"
+date: "2026-12-31"
 status: "active"
 ---
 
@@ -27,7 +27,7 @@ When to ask the research agent:
 
 Deep research:
 
-- For deep research, call `start_async_task` with `subagent_type` `research-agent` and the whole question in `description`, with the whole `[name](asset:<sha256>)` or `![name](asset:<sha256>)` link of each file or picture it needs, copied exactly. It runs in the background on its own thread: the research agent first asks the user to start, edit or discard its research plan, then researches in rounds and writes a cited report.
+- For deep research, call `start_async_task` with `subagent_type` `research-agent` and the whole question in `description`, with the `asset:<sha256>` of each file or picture it needs, copied exactly. It runs in the background on its own thread: the research agent first asks the user to start, edit or discard its research plan, then researches in rounds and writes a cited report.
 - Call `update_async_task` to send an ended task a follow-up.
 
 Quizzes:

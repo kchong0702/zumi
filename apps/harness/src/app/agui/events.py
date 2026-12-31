@@ -10,8 +10,12 @@ import structlog
 from ag_ui.core import (
     BaseEvent,
     CustomEvent,
+    DocumentPart,
     EventType,
+    FileSource,
+    ImagePart,
     Interrupt,
+    Message,
     RunAgentInput,
     RunErrorEvent,
     RunFinishedEvent,
@@ -19,11 +23,13 @@ from ag_ui.core import (
     StateDeltaEvent,
     StateSnapshotEvent,
     SubagentStartedEvent,
+    TextInputContent,
     TextMessageContentEvent,
     TextMessageEndEvent,
     TextMessageStartEvent,
     ToolCallArgsEvent,
     ToolCallStartEvent,
+    UserMessage,
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
 from ag_ui_langgraph.agent import PreparedStream
@@ -33,6 +39,7 @@ from anthropic import AnthropicError
 from langchain_core.messages import (
     AIMessage,
     BaseMessage,
+    HumanMessage,
     MessageLikeRepresentation,
     ToolMessage,
 )
@@ -56,11 +63,62 @@ NOT_FINISHED = (
 """What Zumi hears of an action it asked for once the chat goes on without it"""
 
 
+def _user_content(message: UserMessage) -> str | list[str | dict]:
+    """A user message's content as LangChain's: its text, a picture as a line naming
+    it and an image block, and a file as a line naming it"""
+    if isinstance(message.content, str):
+        return message.content
+    content: list[str | dict] = []
+    for part in message.content:
+        if isinstance(part, TextInputContent):
+            content.append({"type": "text", "text": part.text})
+        elif isinstance(part, ImagePart) and isinstance(part.source, FileSource):
+            content += [
+                {
+                    "type": "text",
+                    "text": f"\n\nThe user attached the picture "
+                    f"{part.metadata['filename']} as asset:{part.source.value}.",
+                },
+                {
+                    "type": "image",
+                    "file_id": part.source.value,
+                    "mime_type": part.source.mime_type,
+                    "extras": {"filename": part.metadata["filename"]},
+                },
+            ]
+        elif isinstance(part, DocumentPart) and isinstance(part.source, FileSource):
+            content.append(
+                {
+                    "type": "text",
+                    "text": f"\n\nThe user attached the file "
+                    f"{part.metadata['filename']}; read it with "
+                    f'fetch_source("asset:{part.source.value}").',
+                }
+            )
+    return content
+
+
+def _with_user_content(
+    messages: list[BaseMessage], sent: list[Message]
+) -> list[BaseMessage]:
+    """messages, converted from sent, with each user message's pictures and files"""
+    contents = {
+        message.id: _user_content(message)
+        for message in sent
+        if isinstance(message, UserMessage)
+    }
+    return [
+        message.model_copy(update={"content": contents[message.id]})
+        if isinstance(message, HumanMessage) and message.id in contents
+        else message
+        for message in messages
+    ]
+
+
 def steered_messages(input: bytes) -> list[BaseMessage]:
     """The messages of a steer run, read from its stored input"""
-    return agui_messages_to_langchain(
-        RunInputWrite.model_validate_json(input).turn.messages
-    )
+    sent = RunInputWrite.model_validate_json(input).turn.messages
+    return _with_user_content(agui_messages_to_langchain(sent), sent)
 
 
 def _innermost(error: BaseException) -> BaseException:
