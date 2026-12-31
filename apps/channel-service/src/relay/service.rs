@@ -64,16 +64,23 @@ pub struct Relays {
     runs: AgentRunRepository,
     users: Arc<Users>,
     config: config::Relay,
+    audience: String,
+    cancel_timeout: Duration,
     owner: Uuid,
 }
 
 impl Relays {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the relays share every client and setting the server builds"
+    )]
     pub(crate) fn new(
-        harness: Harness,
+        http: reqwest::Client,
         zumi_api: ZumiApi,
         keycloak: Arc<Keycloak>,
         runs: AgentRunRepository,
         users: Arc<Users>,
+        harness: &config::HarnessServer,
         config: config::Relay,
         shutdown: CancellationToken,
     ) -> Self {
@@ -83,12 +90,14 @@ impl Relays {
             tasks: TaskTracker::new(),
             shutdown,
             abort: CancellationToken::new(),
-            harness,
+            harness: Harness::new(http, harness),
             zumi_api: Arc::new(zumi_api),
             keycloak,
             runs,
             users,
             config,
+            audience: harness.audience.clone(),
+            cancel_timeout: harness.cancel_timeout,
             owner: Uuid::new_v4(),
         }
     }
@@ -121,10 +130,7 @@ impl Relays {
     async fn token(&self, user_id: Uuid) -> Result<AccessToken, Error> {
         let user = self.users.freshest(user_id).ok_or(Error::NoSocket)?;
 
-        Ok(self
-            .keycloak
-            .exchange(&user, self.harness.audience())
-            .await?)
+        Ok(self.keycloak.exchange(&user, &self.audience).await?)
     }
 
     async fn connect(&self, relay: &Relay) -> Result<Events, Error> {
