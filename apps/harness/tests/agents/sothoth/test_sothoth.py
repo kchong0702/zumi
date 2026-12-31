@@ -123,7 +123,14 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
         included |= listed
 
     assert set(re.findall(r"`(\w+)`", agent.system_prompt.read_text())) <= (
-        BROWSER_TOOLS | {"fetch_source", "reuse_source", "search_source"}
+        BROWSER_TOOLS
+        | {
+            "fetch_source",
+            "reuse_source",
+            "search_source",
+            "hindsight_recall",
+            "hindsight_reflect",
+        }
     )
     assert included == {
         "web_search",
