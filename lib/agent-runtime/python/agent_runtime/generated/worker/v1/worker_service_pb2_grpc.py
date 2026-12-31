@@ -39,12 +39,34 @@ class WorkerServiceStub:
                 request_serializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.LeaseRequest.SerializeToString,
                 response_deserializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.LeaseResponse.FromString,
                 _registered_method=True)
+        self.PullRunEnds = channel.unary_unary(
+                '/agent_runtime.worker.v1.WorkerService/PullRunEnds',
+                request_serializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.PullRunEndsRequest.SerializeToString,
+                response_deserializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.PullRunEndsResponse.FromString,
+                _registered_method=True)
+        self.AcknowledgeRunEnds = channel.unary_unary(
+                '/agent_runtime.worker.v1.WorkerService/AcknowledgeRunEnds',
+                request_serializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.AcknowledgeRunEndsRequest.SerializeToString,
+                response_deserializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.AcknowledgeRunEndsResponse.FromString,
+                _registered_method=True)
 
 
 class WorkerServiceServicer:
     """Missing associated documentation comment in .proto file."""
 
     def Lease(self, request_iterator, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PullRunEnds(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AcknowledgeRunEnds(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -57,6 +79,16 @@ def add_WorkerServiceServicer_to_server(servicer, server):
                     servicer.Lease,
                     request_deserializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.LeaseRequest.FromString,
                     response_serializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.LeaseResponse.SerializeToString,
+            ),
+            'PullRunEnds': grpc.unary_unary_rpc_method_handler(
+                    servicer.PullRunEnds,
+                    request_deserializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.PullRunEndsRequest.FromString,
+                    response_serializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.PullRunEndsResponse.SerializeToString,
+            ),
+            'AcknowledgeRunEnds': grpc.unary_unary_rpc_method_handler(
+                    servicer.AcknowledgeRunEnds,
+                    request_deserializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.AcknowledgeRunEndsRequest.FromString,
+                    response_serializer=agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.AcknowledgeRunEndsResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -86,6 +118,60 @@ class WorkerService:
             '/agent_runtime.worker.v1.WorkerService/Lease',
             agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.LeaseRequest.SerializeToString,
             agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.LeaseResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PullRunEnds(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/agent_runtime.worker.v1.WorkerService/PullRunEnds',
+            agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.PullRunEndsRequest.SerializeToString,
+            agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.PullRunEndsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AcknowledgeRunEnds(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/agent_runtime.worker.v1.WorkerService/AcknowledgeRunEnds',
+            agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.AcknowledgeRunEndsRequest.SerializeToString,
+            agent__runtime_dot_worker_dot_v1_dot_worker__service__pb2.AcknowledgeRunEndsResponse.FromString,
             options,
             channel_credentials,
             insecure,

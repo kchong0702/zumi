@@ -19,8 +19,10 @@ async def test_an_end_hook_runs_until_it_succeeds(runtime: AgentRuntime) -> None
             raise RuntimeError("not yet")
         acknowledged.set()
 
-    async with runtime.worker({"ended": GraphHandler(finish, on_end=on_end)}):
-        created = await runtime.runs.create(uuid7(), "ended", run_id=uuid7(), input=b"")
+    async with runtime.worker({"hooked": GraphHandler(finish)}, on_end=on_end):
+        created = await runtime.runs.create(
+            uuid7(), "hooked", run_id=uuid7(), input=b""
+        )
         await asyncio.wait_for(acknowledged.wait(), timeout=10)
         await asyncio.sleep(1.5)
 

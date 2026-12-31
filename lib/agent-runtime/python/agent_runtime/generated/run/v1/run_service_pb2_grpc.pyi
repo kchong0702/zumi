@@ -38,8 +38,6 @@ class RunServiceStub:
     SendRunNow: _grpc.UnaryUnaryMultiCallable[_run_service_pb2.SendRunNowRequest, _run_service_pb2.SendRunNowResponse]
     CancelRun: _grpc.UnaryUnaryMultiCallable[_run_service_pb2.CancelRunRequest, _run_service_pb2.CancelRunResponse]
     StreamRun: _grpc.UnaryStreamMultiCallable[_run_service_pb2.StreamRunRequest, _run_service_pb2.StreamRunResponse]
-    PullEndedRuns: _grpc.UnaryUnaryMultiCallable[_run_service_pb2.PullEndedRunsRequest, _run_service_pb2.PullEndedRunsResponse]
-    AcknowledgeEndedRuns: _grpc.UnaryUnaryMultiCallable[_run_service_pb2.AcknowledgeEndedRunsRequest, _run_service_pb2.AcknowledgeEndedRunsResponse]
 
 @_typing.type_check_only
 class RunServiceAsyncStub(RunServiceStub):
@@ -51,8 +49,6 @@ class RunServiceAsyncStub(RunServiceStub):
     SendRunNow: _aio.UnaryUnaryMultiCallable[_run_service_pb2.SendRunNowRequest, _run_service_pb2.SendRunNowResponse]  # type: ignore[assignment]
     CancelRun: _aio.UnaryUnaryMultiCallable[_run_service_pb2.CancelRunRequest, _run_service_pb2.CancelRunResponse]  # type: ignore[assignment]
     StreamRun: _aio.UnaryStreamMultiCallable[_run_service_pb2.StreamRunRequest, _run_service_pb2.StreamRunResponse]  # type: ignore[assignment]
-    PullEndedRuns: _aio.UnaryUnaryMultiCallable[_run_service_pb2.PullEndedRunsRequest, _run_service_pb2.PullEndedRunsResponse]  # type: ignore[assignment]
-    AcknowledgeEndedRuns: _aio.UnaryUnaryMultiCallable[_run_service_pb2.AcknowledgeEndedRunsRequest, _run_service_pb2.AcknowledgeEndedRunsResponse]  # type: ignore[assignment]
 
 class RunServiceServicer(metaclass=_abc_1.ABCMeta):
     @_abc_1.abstractmethod
@@ -103,19 +99,5 @@ class RunServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _run_service_pb2.StreamRunRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_abc.Iterator[_run_service_pb2.StreamRunResponse], _abc.AsyncIterator[_run_service_pb2.StreamRunResponse]]: ...
-
-    @_abc_1.abstractmethod
-    def PullEndedRuns(
-        self,
-        request: _run_service_pb2.PullEndedRunsRequest,
-        context: _ServicerContext,
-    ) -> _typing.Union[_run_service_pb2.PullEndedRunsResponse, _abc.Awaitable[_run_service_pb2.PullEndedRunsResponse]]: ...
-
-    @_abc_1.abstractmethod
-    def AcknowledgeEndedRuns(
-        self,
-        request: _run_service_pb2.AcknowledgeEndedRunsRequest,
-        context: _ServicerContext,
-    ) -> _typing.Union[_run_service_pb2.AcknowledgeEndedRunsResponse, _abc.Awaitable[_run_service_pb2.AcknowledgeEndedRunsResponse]]: ...
 
 def add_RunServiceServicer_to_server(servicer: RunServiceServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...

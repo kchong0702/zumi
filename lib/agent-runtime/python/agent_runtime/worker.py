@@ -1,13 +1,14 @@
 import asyncio
 import logging
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import KW_ONLY, dataclass
 from datetime import timedelta
 from uuid import UUID
 
 import grpc
+from google.protobuf.duration_pb2 import Duration
 
 from agent_runtime.enums import CancelReason
 from agent_runtime.errors import (
@@ -118,9 +119,6 @@ class GraphHandler:
     """Runs a leased run and returns its result"""
 
     _: KW_ONLY
-
-    on_end: Callable[[RunRead], Awaitable[None]] | None = None
-    """Runs after each run of the graph ends, and again until it succeeds"""
 
     timeout: timedelta = timedelta(hours=1)
     """How long one attempt may run before it ends as an error with code timeout"""
@@ -236,38 +234,116 @@ async def _end(
     return _finish(run_pb2.RUN_STATUS_ERROR, error_code="unhandled")
 
 
+async def _acknowledge(
+    stub: "worker_service_pb2_grpc.WorkerServiceAsyncStub", run_ids: Sequence[UUID]
+) -> None:
+    """Tell the runtime the runs' ends are handled"""
+    await stub.AcknowledgeRunEnds(
+        worker_service_pb2.AcknowledgeRunEndsRequest(
+            run_ids=[str(run_id) for run_id in run_ids]
+        )
+    )
+
+
+async def _deliver_end(
+    stub: "worker_service_pb2_grpc.WorkerServiceAsyncStub",
+    on_end: Callable[[RunRead], Awaitable[None]],
+    run: RunRead,
+    ack_deadline: timedelta,
+) -> None:
+    """Run the end hook for the run and acknowledge it, leaving a failure to the runtime's retry"""
+    try:
+        async with asyncio.timeout(0.8 * ack_deadline.total_seconds()):
+            await on_end(run)
+        await _acknowledge(stub, [run.run_id])
+    except Exception:
+        logger.exception("the end of run %s failed; the runtime retries it", run.run_id)
+
+
 class Worker:
     def __init__(
         self,
         channel: grpc.aio.Channel,
         handlers: Mapping[str, GraphHandler],
         *,
+        on_end: Callable[[RunRead], Awaitable[None]] | None,
         concurrency: int,
+        end_concurrency: int,
         shutdown_grace: timedelta,
         max_message_size: int,
     ) -> None:
-        """Run the handlers' graphs, at most concurrency runs at a time"""
+        """Run the handlers' graphs, at most concurrency runs at a time, and on_end
+        after each of their runs ends, at most end_concurrency at a time"""
         self._stub = worker_service_pb2_grpc.WorkerServiceStub(channel)
         self._handlers = handlers
+        self._on_end = on_end
         self._concurrency = concurrency
+        self._end_concurrency = end_concurrency
         self._shutdown_grace = shutdown_grace
         self._max_message_size = max_message_size
         self._draining = asyncio.Event()
 
     @asynccontextmanager
     async def serve(self) -> AsyncIterator[None]:
-        """Lease and run runs while the block runs, then drain"""
-        slots = [asyncio.create_task(self._slot()) for _ in range(self._concurrency)]
+        """Lease and run runs and deliver their ends while the block runs, then drain"""
+        ends = asyncio.create_task(self._pull_run_ends())
         try:
-            yield
+            slots = [
+                asyncio.create_task(self._slot()) for _ in range(self._concurrency)
+            ]
+            try:
+                yield
+            finally:
+                self._draining.set()
+                _, unfinished = await asyncio.wait(
+                    slots, timeout=self._shutdown_grace.total_seconds()
+                )
+                for slot in unfinished:
+                    slot.cancel()
+                await asyncio.wait(slots)
         finally:
-            self._draining.set()
-            _, unfinished = await asyncio.wait(
-                slots, timeout=self._shutdown_grace.total_seconds()
-            )
-            for slot in unfinished:
-                slot.cancel()
-            await asyncio.wait(slots)
+            ends.cancel()
+            await asyncio.wait([ends])
+
+    async def _pull_run_ends(self) -> None:
+        """Pull the ends of the handlers' runs and run on_end for each"""
+        running: set[asyncio.Task[None]] = set()
+        try:
+            while True:
+                if len(running) == self._end_concurrency:
+                    await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+                    continue
+                try:
+                    response = await self._stub.PullRunEnds(
+                        worker_service_pb2.PullRunEndsRequest(
+                            graph_ids=list(self._handlers),
+                            limit=self._end_concurrency - len(running),
+                            wait=Duration(seconds=30),
+                        )
+                    )
+                    runs = [RunRead.from_proto(run) for run in response.runs]
+                    if runs and self._on_end is None:
+                        await _acknowledge(self._stub, [run.run_id for run in runs])
+                except grpc.aio.AioRpcError as error:
+                    logger.warning("pulling run ends failed: %s", error.details())
+                    await asyncio.sleep(1)
+                    continue
+                if self._on_end is None:
+                    continue
+                for run in runs:
+                    task = asyncio.create_task(
+                        _deliver_end(
+                            self._stub,
+                            self._on_end,
+                            run,
+                            response.retry_after.ToTimedelta(),
+                        )
+                    )
+                    running.add(task)
+                    task.add_done_callback(running.discard)
+        finally:
+            for task in running:
+                task.cancel()
 
     async def _slot(self) -> None:
         """Hold one lease at a time until the worker drains"""

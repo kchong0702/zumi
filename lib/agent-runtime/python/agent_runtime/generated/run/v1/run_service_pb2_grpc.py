@@ -69,16 +69,6 @@ class RunServiceStub:
                 request_serializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.StreamRunRequest.SerializeToString,
                 response_deserializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.StreamRunResponse.FromString,
                 _registered_method=True)
-        self.PullEndedRuns = channel.unary_unary(
-                '/agent_runtime.run.v1.RunService/PullEndedRuns',
-                request_serializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.PullEndedRunsRequest.SerializeToString,
-                response_deserializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.PullEndedRunsResponse.FromString,
-                _registered_method=True)
-        self.AcknowledgeEndedRuns = channel.unary_unary(
-                '/agent_runtime.run.v1.RunService/AcknowledgeEndedRuns',
-                request_serializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.AcknowledgeEndedRunsRequest.SerializeToString,
-                response_deserializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.AcknowledgeEndedRunsResponse.FromString,
-                _registered_method=True)
 
 
 class RunServiceServicer:
@@ -126,18 +116,6 @@ class RunServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def PullEndedRuns(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def AcknowledgeEndedRuns(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
 
 def add_RunServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -175,16 +153,6 @@ def add_RunServiceServicer_to_server(servicer, server):
                     servicer.StreamRun,
                     request_deserializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.StreamRunRequest.FromString,
                     response_serializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.StreamRunResponse.SerializeToString,
-            ),
-            'PullEndedRuns': grpc.unary_unary_rpc_method_handler(
-                    servicer.PullEndedRuns,
-                    request_deserializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.PullEndedRunsRequest.FromString,
-                    response_serializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.PullEndedRunsResponse.SerializeToString,
-            ),
-            'AcknowledgeEndedRuns': grpc.unary_unary_rpc_method_handler(
-                    servicer.AcknowledgeEndedRuns,
-                    request_deserializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.AcknowledgeEndedRunsRequest.FromString,
-                    response_serializer=agent__runtime_dot_run_dot_v1_dot_run__service__pb2.AcknowledgeEndedRunsResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -376,60 +344,6 @@ class RunService:
             '/agent_runtime.run.v1.RunService/StreamRun',
             agent__runtime_dot_run_dot_v1_dot_run__service__pb2.StreamRunRequest.SerializeToString,
             agent__runtime_dot_run_dot_v1_dot_run__service__pb2.StreamRunResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def PullEndedRuns(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/agent_runtime.run.v1.RunService/PullEndedRuns',
-            agent__runtime_dot_run_dot_v1_dot_run__service__pb2.PullEndedRunsRequest.SerializeToString,
-            agent__runtime_dot_run_dot_v1_dot_run__service__pb2.PullEndedRunsResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def AcknowledgeEndedRuns(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/agent_runtime.run.v1.RunService/AcknowledgeEndedRuns',
-            agent__runtime_dot_run_dot_v1_dot_run__service__pb2.AcknowledgeEndedRunsRequest.SerializeToString,
-            agent__runtime_dot_run_dot_v1_dot_run__service__pb2.AcknowledgeEndedRunsResponse.FromString,
             options,
             channel_credentials,
             insecure,

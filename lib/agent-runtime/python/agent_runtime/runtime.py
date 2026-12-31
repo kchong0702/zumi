@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Self
@@ -7,10 +7,10 @@ from typing import Self
 import grpc
 
 from agent_runtime.config import RuntimeSettings
-from agent_runtime.ended_runs import serve_ended_runs
 from agent_runtime.errors import RuntimeExited
 from agent_runtime.process import open_channel, spawn
 from agent_runtime.runs import RunsClient
+from agent_runtime.schemas import RunRead
 from agent_runtime.threads import ThreadsClient
 from agent_runtime.worker import GraphHandler, Worker
 
@@ -57,23 +57,24 @@ class AgentRuntime:
         self,
         handlers: Mapping[str, GraphHandler],
         *,
+        on_end: Callable[[RunRead], Awaitable[None]] | None = None,
         concurrency: int = 10,
         shutdown_grace: timedelta = timedelta(seconds=25),
         end_concurrency: int = 4,
     ) -> AsyncIterator[None]:
-        """Run the handlers' runs and end hooks while the block runs, then drain"""
+        """Run the handlers' runs, and on_end after each ends until it succeeds, while
+        the block runs, then drain"""
         if not handlers or concurrency < 1 or end_concurrency < 1:
             raise ValueError(
                 "a worker needs a handler, a concurrency and an end_concurrency of 1 or more"
             )
-        async with (
-            serve_ended_runs(self.channel, handlers, concurrency=end_concurrency),
-            Worker(
-                self.channel,
-                handlers,
-                concurrency=concurrency,
-                shutdown_grace=shutdown_grace,
-                max_message_size=self.settings.max_message_size,
-            ).serve(),
-        ):
+        async with Worker(
+            self.channel,
+            handlers,
+            on_end=on_end,
+            concurrency=concurrency,
+            end_concurrency=end_concurrency,
+            shutdown_grace=shutdown_grace,
+            max_message_size=self.settings.max_message_size,
+        ).serve():
             yield

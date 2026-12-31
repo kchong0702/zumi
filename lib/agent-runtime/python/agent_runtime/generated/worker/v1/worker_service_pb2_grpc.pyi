@@ -32,11 +32,15 @@ class WorkerServiceStub:
     @_typing.overload
     def __new__(cls, channel: _aio.Channel) -> WorkerServiceAsyncStub: ...
     Lease: _grpc.StreamStreamMultiCallable[_worker_service_pb2.LeaseRequest, _worker_service_pb2.LeaseResponse]
+    PullRunEnds: _grpc.UnaryUnaryMultiCallable[_worker_service_pb2.PullRunEndsRequest, _worker_service_pb2.PullRunEndsResponse]
+    AcknowledgeRunEnds: _grpc.UnaryUnaryMultiCallable[_worker_service_pb2.AcknowledgeRunEndsRequest, _worker_service_pb2.AcknowledgeRunEndsResponse]
 
 @_typing.type_check_only
 class WorkerServiceAsyncStub(WorkerServiceStub):
     def __init__(self, channel: _aio.Channel) -> None: ...
     Lease: _aio.StreamStreamMultiCallable[_worker_service_pb2.LeaseRequest, _worker_service_pb2.LeaseResponse]  # type: ignore[assignment]
+    PullRunEnds: _aio.UnaryUnaryMultiCallable[_worker_service_pb2.PullRunEndsRequest, _worker_service_pb2.PullRunEndsResponse]  # type: ignore[assignment]
+    AcknowledgeRunEnds: _aio.UnaryUnaryMultiCallable[_worker_service_pb2.AcknowledgeRunEndsRequest, _worker_service_pb2.AcknowledgeRunEndsResponse]  # type: ignore[assignment]
 
 class WorkerServiceServicer(metaclass=_abc_1.ABCMeta):
     @_abc_1.abstractmethod
@@ -45,5 +49,19 @@ class WorkerServiceServicer(metaclass=_abc_1.ABCMeta):
         request_iterator: _MaybeAsyncIterator[_worker_service_pb2.LeaseRequest],
         context: _ServicerContext,
     ) -> _typing.Union[_abc.Iterator[_worker_service_pb2.LeaseResponse], _abc.AsyncIterator[_worker_service_pb2.LeaseResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def PullRunEnds(
+        self,
+        request: _worker_service_pb2.PullRunEndsRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_worker_service_pb2.PullRunEndsResponse, _abc.Awaitable[_worker_service_pb2.PullRunEndsResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def AcknowledgeRunEnds(
+        self,
+        request: _worker_service_pb2.AcknowledgeRunEndsRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_worker_service_pb2.AcknowledgeRunEndsResponse, _abc.Awaitable[_worker_service_pb2.AcknowledgeRunEndsResponse]]: ...
 
 def add_WorkerServiceServicer_to_server(servicer: WorkerServiceServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...
