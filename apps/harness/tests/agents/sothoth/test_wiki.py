@@ -60,6 +60,7 @@ from tests.agents.zumi.test_zumi import _ActingChatModel, _app
 from tests.clients import test_zumi_api
 from tests.clients.test_zumi_api import ZumiApiStandIn, _harness, _serve
 from tests.conftest import (
+    DAILY_LIMIT,
     DATABASE_URL,
     USER,
     Realm,
@@ -1484,7 +1485,8 @@ def test_an_earlier_answer_is_saved_as_a_note_with_the_save_action(
                     json={
                         **_body(thread, str(uuid4()), "Save to wiki"),
                         "forwardedProps": {
-                            "save": {"runId": asked[0]["runId"], "messageId": answer}
+                            "dailyLimit": DAILY_LIMIT,
+                            "save": {"runId": asked[0]["runId"], "messageId": answer},
                         },
                     },
                 )
