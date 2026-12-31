@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, sync::atomic::Ordering, time::Duration};
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -8,7 +8,10 @@ use uuid::Uuid;
 
 use crate::common::{
     Env, WAIT,
-    fakes::{CLIENT_SECRET, Chunk, FakeHarness, Script, event, event_without_id, harness_token},
+    fakes::{
+        CLIENT_SECRET, CLIENT_TOKEN, Chunk, FakeHarness, Script, event, event_without_id,
+        harness_token, settings,
+    },
     user_message,
 };
 

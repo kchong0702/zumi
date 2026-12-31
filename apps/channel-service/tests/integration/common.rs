@@ -14,7 +14,7 @@ use channel_service::{
     relay::Relays,
     server,
 };
-use fakes::{CLIENT_SECRET, FakeHarness, FakeKeycloak};
+use fakes::{CLIENT_SECRET, FakeHarness, FakeKeycloak, FakeZumiApi};
 use futures_util::{SinkExt, StreamExt};
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -39,7 +39,7 @@ pub fn user_message(id: Uuid, text: &str) -> Value {
     json!({ "type": "message", "id": id, "text": text })
 }
 
-pub fn config(keycloak: &FakeKeycloak, harness: &FakeHarness) -> Config {
+pub fn config(keycloak: &FakeKeycloak, harness: &FakeHarness, zumi_api: &FakeZumiApi) -> Config {
     Config {
         app: App {
             env: Environment::Dev,
@@ -75,6 +75,10 @@ pub fn config(keycloak: &FakeKeycloak, harness: &FakeHarness) -> Config {
             idle_timeout: WAIT,
             max_event_bytes: NonZeroUsize::new(1 << 20).unwrap(),
             cancel_timeout: WAIT,
+        },
+        zumi_api: ZumiApiServer {
+            url: zumi_api.url.parse().unwrap(),
+            timeout: WAIT,
         },
         relay: Relay {
             reconnect_initial: Duration::from_millis(10),
@@ -187,6 +191,7 @@ impl Client {
 pub struct Env {
     pub keycloak: Arc<FakeKeycloak>,
     pub harness: Arc<FakeHarness>,
+    pub zumi_api: Arc<FakeZumiApi>,
     pub db: PgPool,
     pub relays: Arc<Relays>,
     pub address: String,
@@ -199,7 +204,8 @@ impl Env {
         adjust: impl FnOnce(&mut Config),
     ) -> Self {
         let keycloak = FakeKeycloak::start().await;
-        let mut config = config(&keycloak, &harness);
+        let zumi_api = FakeZumiApi::start().await;
+        let mut config = config(&keycloak, &harness, &zumi_api);
         adjust(&mut config);
         let pool = db::connect(options.clone(), "channel");
         db::migrate(&pool, "channel").await.unwrap();
@@ -217,6 +223,7 @@ impl Env {
         Self {
             keycloak,
             harness,
+            zumi_api,
             db,
             relays,
             address,

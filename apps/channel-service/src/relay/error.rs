@@ -1,7 +1,10 @@
 use keycloak_auth::ExchangeError;
 use reqwest::StatusCode;
 
-use crate::{clients::harness, socket::ErrorCode};
+use crate::{
+    clients::{harness, zumi_api},
+    socket::ErrorCode,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
@@ -11,6 +14,8 @@ pub(crate) enum Error {
     Exchange(#[from] ExchangeError),
     #[error(transparent)]
     Harness(#[from] harness::Error),
+    #[error("could not get the user's settings: {0}")]
+    Settings(zumi_api::Error),
     #[error("the stream ended before the run did")]
     Ended,
 }
@@ -46,6 +51,6 @@ impl Error {
                 if status.is_client_error()
                     && *status != StatusCode::REQUEST_TIMEOUT
                     && *status != StatusCode::TOO_MANY_REQUESTS
-        )
+        ) || matches!(self, Self::Settings(_))
     }
 }

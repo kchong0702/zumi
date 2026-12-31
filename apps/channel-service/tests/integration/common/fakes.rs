@@ -11,7 +11,7 @@ use std::{
 use axum::{
     Form, Json, Router,
     body::{Body, Bytes},
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode, Uri, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -32,12 +32,15 @@ const ROTATED_KEY: &[u8] = include_bytes!("../../fixtures/keys/rotated-key.pem")
 const ROTATED_JWK: &str = include_str!("../../fixtures/keys/rotated-key.jwk.json");
 
 pub const CLIENT_SECRET: &str = "channel-secret";
+pub const CLIENT_TOKEN: &str = "channel-client-token";
 
 pub struct FakeKeycloak {
     pub url: String,
     rotated: AtomicBool,
     issued: Mutex<HashMap<String, Uuid>>,
     exchanges: Mutex<Vec<BTreeMap<String, String>>>,
+    client_grants: Mutex<Vec<BTreeMap<String, String>>>,
+    pub refuses_client_grants: AtomicBool,
 }
 
 pub fn harness_token(user: Uuid) -> String {
@@ -74,6 +77,24 @@ async fn token(
     State(fake): State<Arc<FakeKeycloak>>,
     Form(form): Form<BTreeMap<String, String>>,
 ) -> (StatusCode, Json<Value>) {
+    if form["grant_type"] == "client_credentials" {
+        fake.client_grants.lock().unwrap().push(form.clone());
+
+        return if form["client_secret"] == CLIENT_SECRET
+            && !fake.refuses_client_grants.load(Ordering::SeqCst)
+        {
+            (
+                StatusCode::OK,
+                Json(json!({ "access_token": CLIENT_TOKEN, "token_type": "Bearer" })),
+            )
+        } else {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "unauthorized_client" })),
+            )
+        };
+    }
+
     fake.exchanges.lock().unwrap().push(form.clone());
 
     let user = fake
@@ -104,6 +125,8 @@ impl FakeKeycloak {
             rotated: AtomicBool::new(false),
             issued: Mutex::default(),
             exchanges: Mutex::default(),
+            client_grants: Mutex::default(),
+            refuses_client_grants: AtomicBool::new(false),
         });
 
         let router = Router::new()
@@ -159,6 +182,10 @@ impl FakeKeycloak {
 
     pub fn exchanges(&self) -> Vec<BTreeMap<String, String>> {
         self.exchanges.lock().unwrap().clone()
+    }
+
+    pub fn client_grants(&self) -> Vec<BTreeMap<String, String>> {
+        self.client_grants.lock().unwrap().clone()
     }
 }
 
@@ -383,6 +410,99 @@ impl FakeHarness {
                 )
             })
             .collect()
+    }
+
+    pub fn requests(&self, method: &str, path: &str) -> Vec<Request> {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.method == method && request.path == path)
+            .cloned()
+            .collect()
+    }
+}
+
+pub fn settings() -> Value {
+    json!({
+        "approvals": "ask",
+        "followUp": "steer",
+        "capabilitiesOff": ["research"],
+        "alwaysAllowedTools": ["gmail_send_message"],
+        "dailyLimit": 2.5,
+    })
+}
+
+#[derive(Default)]
+pub struct FakeZumiApi {
+    pub url: String,
+    pub settings_status: Mutex<Option<StatusCode>>,
+    pub always_allow_status: Mutex<Option<StatusCode>>,
+    requests: Mutex<Vec<Request>>,
+}
+
+fn record_call(api: &FakeZumiApi, method: &str, uri: &Uri, headers: &HeaderMap) {
+    api.requests.lock().unwrap().push(Request {
+        method: method.into(),
+        path: uri.path().to_owned(),
+        authorization: headers
+            .get("authorization")
+            .map_or_else(String::new, |value| value.to_str().unwrap().to_owned()),
+        last_event_id: None,
+        traceparent: None,
+        body: None,
+    });
+}
+
+async fn user_settings(
+    State(api): State<Arc<FakeZumiApi>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    record_call(&api, "GET", &uri, &headers);
+    let status = *api.settings_status.lock().unwrap();
+
+    match status {
+        Some(status) => status.into_response(),
+        None => Json(settings()).into_response(),
+    }
+}
+
+async fn always_allow(
+    State(api): State<Arc<FakeZumiApi>>,
+    Path((_, tool)): Path<(Uuid, String)>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    record_call(&api, "PUT", &uri, &headers);
+    let status = *api.always_allow_status.lock().unwrap();
+
+    match status {
+        Some(status) => status.into_response(),
+        None => Json(json!([tool])).into_response(),
+    }
+}
+
+impl FakeZumiApi {
+    pub async fn start() -> Arc<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+
+        let api = Arc::new(Self {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            ..Self::default()
+        });
+
+        let router = Router::new()
+            .route("/api/users/{user_id}/settings", get(user_settings))
+            .route(
+                "/api/users/{user_id}/always-allowed/{tool}",
+                put(always_allow),
+            )
+            .with_state(Arc::clone(&api));
+
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        api
     }
 
     pub fn requests(&self, method: &str, path: &str) -> Vec<Request> {

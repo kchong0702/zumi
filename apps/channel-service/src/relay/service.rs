@@ -17,7 +17,10 @@ use uuid::Uuid;
 
 use crate::{
     agent_runs::AgentRunRepository,
-    clients::harness::{self, Events, Harness},
+    clients::{
+        harness::{self, Events, Harness},
+        zumi_api::ZumiApi,
+    },
     config,
     domain::{AgentRun, AgentRunId, AgentRunSource, AgentRunStatus, EventId},
     relay::{Begin, Error},
@@ -56,22 +59,21 @@ pub struct Relays {
     shutdown: CancellationToken,
     abort: CancellationToken,
     harness: Harness,
+    zumi_api: Arc<ZumiApi>,
     keycloak: Arc<Keycloak>,
     runs: AgentRunRepository,
     users: Arc<Users>,
     config: config::Relay,
-    audience: String,
-    cancel_timeout: Duration,
     owner: Uuid,
 }
 
 impl Relays {
     pub(crate) fn new(
-        http: reqwest::Client,
+        harness: Harness,
+        zumi_api: ZumiApi,
         keycloak: Arc<Keycloak>,
         runs: AgentRunRepository,
         users: Arc<Users>,
-        harness: &config::HarnessServer,
         config: config::Relay,
         shutdown: CancellationToken,
     ) -> Self {
@@ -81,13 +83,12 @@ impl Relays {
             tasks: TaskTracker::new(),
             shutdown,
             abort: CancellationToken::new(),
-            harness: Harness::new(http, harness),
+            harness,
+            zumi_api: Arc::new(zumi_api),
             keycloak,
             runs,
             users,
             config,
-            audience: harness.audience.clone(),
-            cancel_timeout: harness.cancel_timeout,
             owner: Uuid::new_v4(),
         }
     }
@@ -120,7 +121,10 @@ impl Relays {
     async fn token(&self, user_id: Uuid) -> Result<AccessToken, Error> {
         let user = self.users.freshest(user_id).ok_or(Error::NoSocket)?;
 
-        Ok(self.keycloak.exchange(&user, &self.audience).await?)
+        Ok(self
+            .keycloak
+            .exchange(&user, self.harness.audience())
+            .await?)
     }
 
     async fn connect(&self, relay: &Relay) -> Result<Events, Error> {
@@ -175,6 +179,23 @@ impl Relays {
 
             if let Err(error) = self.runs.insert(&relay.run).await {
                 error!(%error, "could not record a run");
+            }
+
+            if let Input::ApprovalDecision {
+                decision: ApprovalDecision::AlwaysAllow { tool },
+                ..
+            } = input
+            {
+                let zumi_api = Arc::clone(&self.zumi_api);
+                let user_id = relay.run.user_id;
+
+                let adding = async move {
+                    if let Err(error) = zumi_api.always_allow(user_id, &tool).await {
+                        warn!(%error, %tool, "could not always allow the tool");
+                    }
+                };
+
+                tokio::spawn(self.track(adding.in_current_span()));
             }
         }
 
@@ -317,7 +338,7 @@ impl Relays {
             }
 
             if error.refused() {
-                warn!(%error, "the harness refused the run");
+                warn!(%error, "the run was refused");
                 let (code, message) = error.reply();
 
                 let refusal = ServerMessage::Error {
