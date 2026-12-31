@@ -62,7 +62,7 @@ impl AppState {
             runs,
         ));
 
-        let reranker = Reranker::new(http.clone(), rerank);
+        let harness = Arc::new(Harness::new(Arc::clone(&keycloak), http.clone(), harness));
 
         let harness = Arc::new(Harness::new(Arc::clone(&keycloak), http, harness));
 
@@ -72,7 +72,7 @@ impl AppState {
                 .build()
                 .context("failed to build the search client")?,
             search,
-            reranker,
+            Reranker::new(http.clone(), rerank),
         ));
 
         Ok(Self {
