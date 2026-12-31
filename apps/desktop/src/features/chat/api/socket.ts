@@ -45,7 +45,12 @@ export type AgentEvent = EventContext &
 export type RunMessage =
   | { type: "event"; runId: string; eventId?: number; event: AgentEvent }
   | { type: "status"; runId: string; state: "reconnecting" | "reconnected" }
-  | { type: "error"; runId?: string; code: string };
+  | {
+      type: "error";
+      runId?: string;
+      code: "daily_limit_reached" | "research_off" | (string & {});
+      message: string;
+    };
 
 interface SocketHandlers {
   onReady: () => void;

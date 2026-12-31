@@ -117,7 +117,12 @@ test("an edit that came too late is taken back", () => {
   edit("run-1", [{ type: "text", text: "Hello again" }]);
   expect(run()?.content).toEqual([{ type: "text", text: "Hello again" }]);
 
-  receive({ type: "error", runId: "run-1", code: "not_queued" });
+  receive({
+    type: "error",
+    runId: "run-1",
+    code: "not_queued",
+    message: "Not queued",
+  });
 
   expect(run()).toMatchObject({
     content: [{ type: "text", text: "Hello" }],
@@ -130,7 +135,12 @@ test("an edit that went through stays when a later button press comes too late",
   edit("run-1", [{ type: "text", text: "Hello again" }]);
   act("run-1");
 
-  receive({ type: "error", runId: "run-1", code: "not_queued" });
+  receive({
+    type: "error",
+    runId: "run-1",
+    code: "not_queued",
+    message: "Not queued",
+  });
 
   expect(run()?.content).toEqual([{ type: "text", text: "Hello again" }]);
 });
@@ -138,7 +148,12 @@ test("an edit that went through stays when a later button press comes too late",
 test("a button press that fails leaves the reply going", () => {
   relay({ type: "RUN_STARTED" });
 
-  receive({ type: "error", runId: "run-1", code: "harness_error" });
+  receive({
+    type: "error",
+    runId: "run-1",
+    code: "harness_error",
+    message: "Bad Gateway",
+  });
 
   expect(run()).toMatchObject({
     state: { status: "running" },
@@ -147,7 +162,30 @@ test("a button press that fails leaves the reply going", () => {
 });
 
 test("a message the service refuses is shown as not sent", () => {
-  receive({ type: "error", runId: "run-1", code: "harness_error" });
+  receive({
+    type: "error",
+    runId: "run-1",
+    code: "harness_error",
+    message: "Bad Gateway",
+  });
 
   expect(run()?.state).toEqual({ status: "failed", reason: "not_sent" });
+});
+
+test.each([
+  ["daily_limit_reached", "You've reached your daily limit of $5.00."],
+  ["research_off", "Research is switched off, so I can't do this."],
+])("a run refused at its start with %s shows why", (code, message) => {
+  receive({ type: "error", runId: "run-1", code, message });
+
+  expect(run()?.state).toEqual({ status: "refused", message });
+});
+
+test("a refusal in a finished run's result is no longer read", () => {
+  relay(
+    { type: "RUN_STARTED", threadId: "thread-1" },
+    { type: "RUN_FINISHED", result: JSON.parse('{"refused":"daily_limit"}') },
+  );
+
+  expect(run()?.state).toEqual({ status: "answered" });
 });
