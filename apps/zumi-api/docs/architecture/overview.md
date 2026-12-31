@@ -100,6 +100,7 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 | 404    | `not_found`           | A path that isn't valid UTF-8, a thread id that isn't a UUID, or a thread that isn't theirs         |
 | 422    | `invalid_request`     | A query or body the service or the harness can't accept                                             |
 | 502    | `harness_unavailable` | Any other exchange failure, or the harness can't be reached, times out or answers otherwise         |
+| 502    | `research_not_loaded` | The same failures on `GET /api/deep-research`, with a message about the user's research             |
 
 ## Preferences
 
