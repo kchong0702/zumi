@@ -58,6 +58,15 @@ export default function RunReply({
           )
         );
       })}
+      {run.state.status === "refused" && (
+        <Bubble
+          from="assistant"
+          at={run.sentAt}
+          meta={<span>{t("chat.agents.zumi")}</span>}
+        >
+          <Answer>{run.state.message}</Answer>
+        </Bubble>
+      )}
       {asked &&
         (run.state.status === "stopped" || run.state.status === "joined") && (
           <p className={styles.note}>{t(`chat.${run.state.status}`)}</p>

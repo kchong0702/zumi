@@ -79,6 +79,24 @@ const start = () =>
     ({ textContent }) => textContent === "Start",
   );
 
+const press = (name: string) =>
+  act(async () =>
+    [...page.querySelectorAll("button")]
+      .find(({ textContent }) => textContent === name)
+      ?.click(),
+  );
+
+const change = () =>
+  page.querySelector<HTMLInputElement>(
+    'input[aria-label="What should change?"]',
+  );
+
+const list = (research: DeepResearch) =>
+  act(async () => {
+    queryClient.setQueryData(deepResearchQueryOptions.queryKey, [research]);
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+
 const question = () =>
   page.querySelector('textarea[aria-label="Research question"]');
 
@@ -100,4 +118,54 @@ test("with Research off nothing can be started, and what runs stays listed", asy
   );
   expect(page.textContent).toContain("Kamal or Argo CD?");
   expect(page.textContent).toContain("How do sync waves work?");
+});
+
+test("a change the daily limit refuses at its start stays typed, with the reply, on a plan that still waits", async () => {
+  const reply =
+    "You've reached your daily limit of $5.00. You can raise it in Usage, or carry on after it resets.";
+  await show();
+  await list(waiting);
+  await press("View plan");
+  await press("Edit plan");
+  await act(async () => {
+    const input = change();
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set?.call(input, "Also cover backups");
+    input?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  await act(async () =>
+    useChatStore.getState().add([
+      {
+        id: "decision",
+        threadId: "waiting",
+        content: [],
+        mode: null,
+        answer: {
+          interruptId: "plan-1",
+          decision: { type: "edit", change: "Also cover backups" },
+        },
+        sentAt: "2026-12-26T09:00:00Z",
+        state: { status: "sending" },
+      },
+    ]),
+  );
+  await act(async () =>
+    useChatStore.getState().receive({
+      type: "error",
+      runId: "decision",
+      code: "daily_limit_reached",
+      message: reply,
+    }),
+  );
+  await list(waiting);
+
+  expect(page.querySelector('[role="alert"]')?.textContent).toBe(reply);
+  expect(change()?.value).toBe("Also cover backups");
+  expect(start()?.disabled).toBe(false);
+
+  await list({ ...waiting, interruptId: "plan-2" });
+  expect(change()).toBeNull();
 });

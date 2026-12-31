@@ -59,3 +59,31 @@ test("only a reply the user asked for says that it failed", () => {
   );
   expect(show([])).toBe("");
 });
+
+test("a run refused at its start shows Zumi's reason as its answer", () => {
+  const html = renderToStaticMarkup(
+    createElement(RunReply, {
+      run: {
+        id: "run-1",
+        threadId: "thread-1",
+        content: [{ type: "text", text: "Research sync waves" }],
+        mode: "research",
+        sentAt: "2026-12-24T09:00:00Z",
+        parts: [],
+        state: {
+          status: "refused",
+          message: "Research is switched off, so I can't do this.",
+        },
+        lastEventId: 0,
+        reconnecting: false,
+        contentBeforeEdit: null,
+        notice: null,
+      },
+      Answer: ZumiAnswer,
+    }),
+  );
+
+  expect(html).toContain("Research is switched off, so I can&#x27;t do this.");
+  expect(html).toContain("Zumi");
+  expect(html).not.toContain('role="alert"');
+});

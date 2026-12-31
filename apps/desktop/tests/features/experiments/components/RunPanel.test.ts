@@ -68,7 +68,14 @@ test.each([
   [new RunFailedError("result_edited"), "so the note was left as it is"],
   [new RunFailedError("lost"), "The connection was lost"],
   [new HttpError(429), "Other experiments are still running"],
+  [
+    new HttpError(402, "daily_limit_reached"),
+    "You&#x27;ve reached your daily limit. You can raise it in Usage",
+  ],
   [new HttpError(502), "This couldn&#x27;t be run. Try again."],
 ])("a rerun that failed says why in plain words", (error, said) => {
-  expect(show({ error })).toContain(said);
+  const html = show({ error });
+
+  expect(html).toContain(said);
+  expect(html).toContain("Traceback");
 });

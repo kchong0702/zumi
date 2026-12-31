@@ -23,7 +23,8 @@
       "chat": "Chat",
       "schedule": "Schedule",
       "research": "Research",
-      "marketplace": "Skills & MCP"
+      "marketplace": "Skills & MCP",
+      "usage": "Usage"
     }
   },
   "capabilities": {
@@ -142,7 +143,8 @@
     "joined": "Added to the reply Zumi was already working on.",
     "agents": {
       "zumi": "Zumi",
-      "researchAgent": "Research agent"
+      "researchAgent": "Research agent",
+      "memory": "Memory"
     },
     "mode": "How should Zumi answer?",
     "modes": {
@@ -332,6 +334,7 @@
       "answer": "Answer",
       "marking": "Marking your answer…",
       "notSaved": "Your answer couldn't be saved. Try again.",
+      "limitReached": "You've reached your daily limit. You can raise it in Usage, or carry on after it resets.",
       "loadFailed": "Your quizzes couldn't be loaded."
     },
     "scheduled": "From your schedule",
@@ -440,6 +443,7 @@
     "runFailures": {
       "not_started": "This couldn't be run. Try again.",
       "busy": "Other experiments are still running. Try again in a moment.",
+      "limitReached": "You've reached your daily limit. You can raise it in Usage, or carry on after it resets.",
       "not_run": "This code couldn't be run. Try again.",
       "result_edited": "It ran, but you changed its result in the note, so the note was left as it is.",
       "wiki_unavailable": "Your notes couldn't be reached. Look in History to see whether it ran, then try again.",
@@ -712,6 +716,79 @@
         "google_calendar_update_event": "Change events",
         "delete_schedule": "Delete jobs"
       }
+    }
+  },
+  "usage": {
+    "title": "Usage",
+    "subtitle": "What Zumi has spent, and the daily limit that keeps it in check.",
+    "loadFailed": "Your usage couldn't be loaded.",
+    "empty": "Zumi hasn't spent anything in the last 30 days. Its costs show up here once you ask it something.",
+    "spend": "Spend",
+    "today": "Today",
+    "week": "Last 7 days",
+    "month": "Last 30 days",
+    "tokens": "Tokens, last 30 days",
+    "ofLimit": "of {{limit}} limit",
+    "resets": "Resets at {{time}}",
+    "runCount_one": "{{count}} run",
+    "runCount_other": "{{count}} runs",
+    "agentTokens": "{{tokens}} {{agent}}",
+    "cost": "Cost",
+    "noPrice": "—",
+    "daily": {
+      "title": "Daily spend, last 30 days",
+      "limit": "Daily limit {{limit}}"
+    },
+    "models": {
+      "title": "Models, last 30 days",
+      "empty": "No models used yet.",
+      "agent": "Agent",
+      "model": "Model",
+      "unknown": "Unknown",
+      "tokens": "Tokens"
+    },
+    "tools": {
+      "title": "Tools, last 30 days",
+      "empty": "No tools used yet.",
+      "tool": "Tool",
+      "calls": "Calls",
+      "failed": "Failed",
+      "providers": {
+        "exa": "Exa",
+        "tavily": "Tavily",
+        "brave": "Brave",
+        "searxng": "SearXNG",
+        "public_sites": "Public sites"
+      }
+    },
+    "runs": {
+      "title": "Most expensive runs, last 30 days",
+      "empty": "No runs to show.",
+      "noQuestion": "No question",
+      "detail": "{{kind}} · {{tokens}} tokens · {{date}}",
+      "kinds": {
+        "general": "Chat",
+        "note": "Note chat",
+        "research": "Deep research",
+        "background": "Note update"
+      }
+    },
+    "limits": {
+      "title": "Daily limit",
+      "about": "At the daily limit everything waits until {{resetsAt}}: chat, research, schedules and note updates.",
+      "aboutAnyReset": "At the daily limit everything waits until it resets: chat, research, schedules and note updates.",
+      "dailyLimit": "Daily spend",
+      "default": "Default {{limit}}",
+      "reset": "Reset to default",
+      "saved": "Saved",
+      "saveFailed": "Your limit couldn't be saved. Try again."
+    },
+    "banner": {
+      "near": "You've used {{percent}}% of today's {{limit}} limit",
+      "reached": "You've reached today's {{limit}} limit",
+      "view": "View usage",
+      "raise": "Raise limit",
+      "close": "Close usage warning"
     }
   }
 }

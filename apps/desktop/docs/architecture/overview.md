@@ -24,6 +24,7 @@ src/
     notes/        the note page with its subject's chat, the list of notes by subject and the recent ones
     research/     the research page: asking, plans that wait and research that runs
     schedule/     the jobs Zumi runs at set times: pausing, editing and deleting them
+    usage/        the Usage page: what Zumi spent, and the daily spend limit
   i18n/           every text the user reads, in locales/en.json
   shared/
     api/          the query client, the session, requests to the Zumi API and what more than one feature asks it for
@@ -144,6 +145,7 @@ sequenceDiagram
 - A run is `sending` until its first event. When the socket is ready, each `sending` run is sent again under the same id and every other open run is resumed, so nothing is lost or run twice.
 - `run_queued` puts a run in the queue, and its next event takes it out. While it is queued the user can edit it, delete it or send it now. The service doesn't confirm an edit, so the new text shows at once and is taken back when the answer is `not_queued`. `harness_error` on a run that is already going means only that the button's action failed: the run goes on, and its message says so.
 - `run_resumed` drops text that never got its end.
+- An `error` with `daily_limit_reached`, at the user's daily limit, or `research_off`, for research the user turned off in [Capabilities](#capabilities), means the harness refused the run at its start. The run is `refused` with the error's `message`, the harness's own text, which shows as Zumi's answer instead of a failure to send again.
 - A `RUN_STARTED` of a run the app doesn't know adds the run to its `threadId`'s chat. Zumi started it on its own once background research ended, or the user wrote on another device. The history then loads again, for the message it answers, if there is one. Without one, a run that fails or is stopped shows nothing, because the harness tries again.
 
 **History** loads 50 messages at a time, older ones as the user scrolls up. `conversationOf` puts a reply under its own message and shows a live run in place of its history. The app resumes, from its start, the run of every message on the newest page that has no reply, such as after a restart in the middle of one. While Chat is open the history reloads every 30 seconds, for what the app has no live events of, such as a reply that ended while it was closed. A message the history marks `scheduled` came from a [scheduled job](#schedule), so it is shown as "From your schedule" instead of as the user's own. The Zumi API starts its run, not the channel service, so the app can't follow it: the message and the answer each show with the next reload.
@@ -183,7 +185,7 @@ sequenceDiagram
 **Quizzes** come from `GET /api/quizzes?threadId=<id>`, with what the user has answered, so a card is the same after a restart. The app doesn't read them from the live run: when a run's `write_quiz` or `mark_quiz` step ends, it asks for the list again, and for the topics' levels.
 
 - `QuizCard` shows under the reply of the run that wrote the quiz, one question at a time. A check question after an answer is a quiz of one optional question.
-- Picking an option, or sending a typed answer, sends `POST /api/quizzes/{id}/answers`. The API marks it, so the app never holds the right answer of a question the user hasn't answered.
+- Picking an option, or sending a typed answer, sends `POST /api/quizzes/{id}/answers`. The API marks it, so the app never holds the right answer of a question the user hasn't answered. An answer that isn't taken stays typed, and the card says why: `daily_limit_reached` is a typed answer, which a model marks, at the daily limit.
 - A typed answer is marked by a model, which can take some seconds. The card says so meanwhile and takes no second answer.
 - The topic's level moves with the last answer, and the card says what it did to the level.
 - Questions and options come from the agent and show as plain text.
@@ -229,7 +231,7 @@ sequenceDiagram
 
 **In progress** lists what `GET /api/deep-research` answers, so it is right after a restart, and the app keeps no copy. The agent plans in a run the app didn't start, whose events the socket doesn't carry, so the page asks for the list again every 5 seconds.
 
-**A decision** (start, edit or discard) is a run in the run store, sent, sent again after a reconnect and followed like a message's run. It is on the research's own thread, and Chat shows only the runs of the general chat. A discarded plan leaves the list at once, and comes back if the discard fails. When a decision fails and the plan still waits, its row says so. When the research ended with it, such as after a model error, it leaves the list and the page says that it stopped. A decision names the plan it is on, so one made on an outdated list fails instead of starting a plan the user hasn't seen.
+**A decision** (start, edit or discard) is a run in the run store, sent, sent again after a reconnect and followed like a message's run. It is on the research's own thread, and Chat shows only the runs of the general chat. A discarded plan leaves the list at once, and comes back if the discard fails. When a decision fails and the plan still waits, its row says so. At the daily limit starting or changing a plan is refused at its start with `daily_limit_reached`: the row shows the harness's text, and the plan can be started later. The row keeps the change the user typed until they get a new plan. When the research ended with it, such as after a model error, it leaves the list and the page says that it stopped. A decision names the plan it is on, so one made on an outdated list fails instead of starting a plan the user hasn't seen.
 
 **Cancel** shows only once the research has started, because the channel service can stop only a run that came through it.
 
@@ -309,7 +311,7 @@ sequenceDiagram
 - A save names the version it was typed over. When the file has changed since, the API answers 409 and the user picks a version. When the newer version has the same text, it counts as saved. A file deleted since stays in the list with the user's text until they discard it.
 - Saves of one experiment go one at a time.
 
-**A run** lasts as long as the page is open. Leaving aborts the request, which stops the run, and the page says so while it runs. Output shows its last 20,000 characters.
+**A run** lasts as long as the page is open. Leaving aborts the request, which stops the run, and the page says so while it runs. Output shows its last 20,000 characters. At the user's daily limit the API answers 402 before anything starts: the output says so, above what the last run printed, and the code stays as it was.
 
 **Only Python runs.** When the script is in another language, the page says that it can be edited but not run. CUDA files are highlighted as C++ with CUDA's own words marked by `lib/languages.ts`.
 
@@ -401,6 +403,36 @@ sequenceDiagram
 **With Research off** the ask box has no mode menu, doesn't suggest research on Home and sends in `normal` mode, whatever was chosen before. On the Research page and in a note's chat, `ResearchOff` takes the place of the box and opens the dialog, a waiting plan can only be discarded, and **Quiz me** is gone. Notes, results, past chats and research that already runs stay. The backend refuses research too, so the app only has to say it early.
 
 Home shows the first four that are on, Core first. Its Research card opens the Research page, and the others and **All capabilities** open the dialog.
+
+## Usage
+
+The Usage page shows what Zumi spent in the last 30 UTC days and sets the daily limit on it.
+
+| Request                | Gives or does                                                                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/usage`       | The cost and runs of each day, the models, the tools, the five most expensive runs, the default daily limit, the currency of every amount |
+| `GET /api/preferences` | The daily limit, `dailyLimit`                                                                                                             |
+| `PUT /api/preferences` | Saves the daily limit                                                                                                                     |
+
+- **Agents.** The API names every agent that called a model. The app shows Zumi as "Zumi", `memory`, the model that keeps what Zumi remembers, as "Memory", and every other one, such as the helpers of the research agent, as "Research agent", in one row per model.
+- **No price.** A model, run or tool without a price shows "—" as its cost. For models and runs the API answers 0 then.
+- **Days** are UTC days, so today ends at midnight UTC, which the app shows in the user's time.
+- **The chart** is plain CSS. Each day's cost and runs show when it is pointed at, or with the arrow keys once the chart has the focus.
+- **Most expensive runs** open Chat when they were asked there, as deep research always is. A note's chat has no page of its own and note updates have no chat, so those runs open nothing.
+- **The daily limit** shows as soon as the preferences load. While the usage can't be loaded it can still be changed, without the default and the reset time, which come with it.
+- **Reset to default** only fills in the field. **Save** saves it, one after another with the other preferences.
+
+**The banner** `LimitBanner` in `src/shared/components/` sits on top of every box the user asks in: Home, Chat, Research and a note's chat.
+
+| Spent today            | Shows                                                                  |
+| ---------------------- | ---------------------------------------------------------------------- |
+| Below 80% of the limit | Nothing                                                                |
+| From 80%               | How much is used, a link to the Usage page and a button that closes it |
+| The limit or more      | That it is reached and a link to the limit. It can't be closed         |
+
+- Closed, it comes back once at 95%, once the daily limit is changed, and again the next UTC day. What was closed is kept on the device in `localStorage` as `zumi:limit-banner`.
+- The usage loads again when a run of the chat ends, when the window gets the focus and every minute, for what schedules and research spend. The limit comes from the preferences, so a saved one counts at once.
+- When the usage or the limits can't be loaded, there is no banner. The box works in every case; the backend is what holds a message back at the limit.
 
 ## Navigation
 

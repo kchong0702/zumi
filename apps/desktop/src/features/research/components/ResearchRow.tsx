@@ -13,7 +13,7 @@ import { timeAgo } from "@/shared/lib/dates";
 import type { DeepResearch } from "../api/research";
 import { useResearchActions } from "../hooks/useDeepResearch";
 import styles from "./ResearchRow.module.css";
-import WaitingPlan from "./WaitingPlan";
+import WaitingPlan, { type PlanEdit } from "./WaitingPlan";
 
 const RING = 2 * Math.PI * 11;
 
@@ -22,7 +22,8 @@ export default function ResearchRow({ research }: { research: DeepResearch }) {
   const researchOn = useResearchOn();
   const [open, setOpen] = useState(false);
   const [stop, setStop] = useState<"asking" | "stopping" | null>(null);
-  const { connected, deciding, failed, stopFailed } =
+  const [edit, setEdit] = useState<PlanEdit | null>(null);
+  const { connected, deciding, failed, refusal, stopFailed } =
     useResearchActions(research);
   const { threadId, runId, interruptId, steps, round, maxRounds } = research;
   const question = withFileNames(research.question);
@@ -131,11 +132,16 @@ export default function ResearchRow({ research }: { research: DeepResearch }) {
           )}
         </div>
       </div>
-      {open && waiting && (
+      {open && waiting && interruptId && (
         <WaitingPlan
-          key={interruptId}
           research={research}
           busy={busy}
+          edit={
+            edit?.interruptId === interruptId
+              ? edit
+              : { interruptId, editing: false, change: "" }
+          }
+          onEdit={setEdit}
           onDecide={decide}
         />
       )}
@@ -174,6 +180,11 @@ export default function ResearchRow({ research }: { research: DeepResearch }) {
             {t("research.keepGoing")}
           </button>
         </div>
+      )}
+      {waiting && refusal && (
+        <p role="alert" className={styles.error}>
+          {refusal}
+        </p>
       )}
       {((waiting && failed) || (stop === "stopping" && stopFailed)) && (
         <p role="alert" className={styles.error}>

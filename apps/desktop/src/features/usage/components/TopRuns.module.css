@@ -1,0 +1,50 @@
+.runs {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.runs li + li {
+  border-top: 1px solid rgba(var(--inv), 0.06);
+}
+
+.run {
+  padding: 12px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.text {
+  min-width: 0;
+}
+
+.question,
+.detail {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.question {
+  font-size: 14px;
+  color: var(--t2);
+}
+
+a.run:hover .question {
+  color: var(--t1);
+}
+
+.detail {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.cost {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}

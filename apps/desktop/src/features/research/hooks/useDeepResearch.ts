@@ -57,6 +57,7 @@ export function useResearchActions({ threadId, runId }: DeepResearch) {
     connected,
     deciding,
     failed: decided?.state.status === "failed",
+    refusal: decided?.state.status === "refused" && decided.state.message,
     stopFailed:
       followed?.notice === "not_done" || followed?.state.status === "unknown",
   };

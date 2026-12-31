@@ -4,6 +4,7 @@ import { ResearchOff, useResearchOn } from "@/features/navigation";
 import { RecentNotes } from "@/features/notes";
 import Backdrop from "@/shared/components/Backdrop";
 import button from "@/shared/components/button.module.css";
+import LimitBanner from "@/shared/components/LimitBanner";
 import ResearchForm from "../components/ResearchForm";
 import ResearchRow from "../components/ResearchRow";
 import { useDeepResearch } from "../hooks/useDeepResearch";
@@ -19,7 +20,14 @@ export default function ResearchPage() {
         <Backdrop />
         <section className={styles.ask}>
           <h1 className={styles.title}>{t("research.title")}</h1>
-          {researchOn ? <ResearchForm /> : <ResearchOff />}
+          {researchOn ? (
+            <>
+              <LimitBanner />
+              <ResearchForm />
+            </>
+          ) : (
+            <ResearchOff />
+          )}
         </section>
         {isError && (
           <div role="alert" className={styles.error}>
