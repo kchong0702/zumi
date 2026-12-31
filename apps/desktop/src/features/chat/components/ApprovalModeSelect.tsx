@@ -1,11 +1,11 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Hand, ShieldCheck, ShieldOff, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { ApprovalMode } from "../api/approvals";
 import {
   preferencesQueryOptions,
-  saveApprovalModeMutationOptions,
-} from "../queries/approvals";
+  type ApprovalMode,
+} from "@/shared/api/preferences";
+import { saveApprovalModeMutationOptions } from "../queries/approvals";
 import styles from "./ApprovalModeSelect.module.css";
 import MenuSelect from "./MenuSelect";
 

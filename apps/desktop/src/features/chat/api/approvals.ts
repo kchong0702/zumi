@@ -6,13 +6,6 @@ import { pageQuery } from "./chat";
 
 export const CARD_CATALOG_ID = "zumi-cards";
 
-export type ApprovalMode = "ask" | "auto" | "always_approve";
-
-export interface Preferences {
-  followUp: "queue" | "steer";
-  approvals: ApprovalMode;
-}
-
 export type ApprovalStatus =
   | "waiting"
   | "allowed"
@@ -75,9 +68,3 @@ export const fetchApprovals = (
       } satisfies RendererCapabilities),
     },
   );
-
-export const fetchPreferences = (signal: AbortSignal) =>
-  http.get<Preferences>("/api/preferences", signal);
-
-export const savePreferences = (preferences: Partial<Preferences>) =>
-  http.put<Preferences>("/api/preferences", preferences);

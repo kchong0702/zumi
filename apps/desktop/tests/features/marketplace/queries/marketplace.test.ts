@@ -12,8 +12,10 @@ import {
   removeItemMutationOptions,
 } from "@/features/marketplace/queries/marketplace";
 import { useConnectionStore } from "@/features/marketplace/state/connectionStore";
+import { preferencesQueryOptions } from "@/shared/api/preferences";
 import { queryClient } from "@/shared/api/queryClient";
 import "@/i18n";
+import { preferences } from "../../../shared/preferences";
 import { server, skill } from "../items";
 
 vi.mock("@tauri-apps/plugin-http");
@@ -218,18 +220,51 @@ test.each([
   expect(card(server)).toContain(words);
 });
 
+const remove = (item: MarketplaceItem) =>
+  queryClient
+    .getMutationCache()
+    .build(queryClient, removeItemMutationOptions(item.id))
+    .execute()
+    .catch(() => undefined);
+
 test("removing an item asks nothing and reloads the list", async () => {
   answer(200, skill);
+  answer(200, { ...preferences, capabilitiesOff: ["research"] });
 
-  await queryClient
-    .getMutationCache()
-    .build(queryClient, removeItemMutationOptions(skill.id))
-    .execute();
+  await remove(skill);
+  await vi.waitFor(() => expect(queryClient.isMutating()).toBe(0));
 
   expect(sent()).toEqual([
     ["DELETE", "/api/marketplace/weekly-review", undefined],
+    [undefined, "/api/preferences", undefined],
   ]);
   expect(
     queryClient.getQueryState(itemsQueryOptions.queryKey)?.isInvalidated,
   ).toBe(true);
+});
+
+test("an item that was off when it was removed is on when it is installed again", async () => {
+  answer(200, skill);
+  answer(200, { ...preferences, capabilitiesOff: ["research", skill.id] });
+  answer(200, { ...preferences, capabilitiesOff: ["research"] });
+
+  await remove(skill);
+  await vi.waitFor(() => expect(queryClient.isMutating()).toBe(0));
+
+  expect(sent().at(-1)).toEqual([
+    "PUT",
+    "/api/preferences",
+    { capabilitiesOff: ["research"] },
+  ]);
+  expect(
+    queryClient.getQueryData(preferencesQueryOptions.queryKey)?.capabilitiesOff,
+  ).toEqual(["research"]);
+});
+
+test("an item that couldn't be removed stays off", async () => {
+  answer(502, {});
+
+  await remove(skill);
+
+  expect(sent()).toHaveLength(1);
 });

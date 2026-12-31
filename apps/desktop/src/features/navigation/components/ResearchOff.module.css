@@ -1,0 +1,16 @@
+.notice {
+  padding: 10px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+  background: var(--card);
+  font-size: 13px;
+  color: var(--t2);
+}
+
+.text {
+  flex: 1 1 180px;
+}

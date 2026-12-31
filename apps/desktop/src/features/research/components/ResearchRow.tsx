@@ -7,6 +7,7 @@ import {
   withFileNames,
   type PlanDecision,
 } from "@/features/chat";
+import { useResearchOn } from "@/features/navigation";
 import button from "@/shared/components/button.module.css";
 import { timeAgo } from "@/shared/lib/dates";
 import type { DeepResearch } from "../api/research";
@@ -18,6 +19,7 @@ const RING = 2 * Math.PI * 11;
 
 export default function ResearchRow({ research }: { research: DeepResearch }) {
   const { t } = useTranslation();
+  const researchOn = useResearchOn();
   const [open, setOpen] = useState(false);
   const [stop, setStop] = useState<"asking" | "stopping" | null>(null);
   const { connected, deciding, failed, stopFailed } =
@@ -111,7 +113,7 @@ export default function ResearchRow({ research }: { research: DeepResearch }) {
             <button
               type="button"
               className={button.primary}
-              disabled={busy}
+              disabled={busy || !researchOn}
               onClick={() => decide({ type: "start" })}
             >
               {t("research.start")}
