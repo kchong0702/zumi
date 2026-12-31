@@ -16,7 +16,6 @@ x-harness: &harness
     ZUMI_HARNESS_MCP__API_URL: http://zumi-api:8000
     ZUMI_HARNESS_OBSERVABILITY__OTLP_ENDPOINT: ${OTLP_ENDPOINT:-http://otel-collector:4318}
 
-    ZUMI_HARNESS_MEMORY__MODEL: "${HINDSIGHT_LLM_MODEL:-glm-5.3}"
     ZUMI_HARNESS_NATS__URL: nats://nats:4222
     MLFLOW_TRACKING_URI: http://mlflow:5000
 

@@ -55,33 +55,6 @@ class ModelUsage(BaseModel):
     """The currency of the cost, such as USD"""
 
 
-class MemoryCall(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    id: UUID
-    """The call's id in Hindsight, which never changes"""
-
-    model: str | None
-    """The model called, such as glm-5.3"""
-
-    ended_at: datetime
-    """When the call ended"""
-
-    input_tokens: int | None
-    """Every prompt token, cached ones included, none when none were reported"""
-
-    output_tokens: int | None
-    """The generated tokens without reasoning, none when none were reported"""
-
-    cached_tokens: int | None
-    """Input tokens read from the provider's cache, none when none were reported"""
-
-    thoughts_tokens: int | None
-    """Output tokens spent on reasoning, none when none were reported"""
-
-
 class ToolUsage(BaseModel):
     model_config = ConfigDict(
         extra="forbid",

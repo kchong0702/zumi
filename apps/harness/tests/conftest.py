@@ -659,6 +659,7 @@ async def runner(
             ),
             settings.database,
             settings.runs,
+            settings.mcp,
             partial(record_cited_sources, settings.source_refresh.first_check_days),
         )
 

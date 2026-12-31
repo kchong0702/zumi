@@ -1544,18 +1544,14 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:
         """Refuses a model [models] offers that [spend.prices] gives no price, and a
-        paid provider [spend.tool_prices] gives none or 0, and a Hindsight model or an
-        E2B key without a price"""
+        paid provider [spend.tool_prices] gives none or 0, and an E2B key without a
+        price"""
         for name in self.models:
             if name not in self.spend.prices:
                 raise ValueError(f"{name} has no price in [spend.prices]")
         for provider in PAID_PROVIDERS:
             if not self.spend.tool_prices.get(provider):
                 raise ValueError(f"{provider} has no price in [spend.tool_prices]")
-        if self.memory.url is not None and self.memory.model not in self.spend.prices:
-            raise ValueError(
-                f"the memory model {self.memory.model} has no price in [spend.prices]"
-            )
         if self.e2b_api_key is not None and self.spend.sandbox is None:
             raise ValueError("E2B_API_KEY is set but [spend.sandbox] has no price")
         return self

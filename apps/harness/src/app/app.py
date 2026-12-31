@@ -90,8 +90,6 @@ def create_app(container: Container | None = None) -> FastAPI:
                         for task in upkeep:
                             task.cancel()
                         await asyncio.gather(*upkeep, return_exceptions=True)
-                if app.state.memory is not None:
-                    await app.state.memory.finish()
         except RuntimeExited:
             structlog.stdlib.get_logger().exception("the agent runtime stopped")
             signal.raise_signal(signal.SIGTERM)
