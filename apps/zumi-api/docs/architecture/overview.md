@@ -69,7 +69,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `preferences`   | The user's preferences and always-allowed tools in `preferences`, their routes, and the settings each run gets                           |
 | `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `clients::harness`                                             |
 | `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `clients::harness`                         |
-| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_idempotency_keys`                                   |
+| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools, connected and memory tools and the rerun dedupe                                  |
 | `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                                       |
 | `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
 | `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                                                 |
