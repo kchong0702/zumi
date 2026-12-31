@@ -36,7 +36,7 @@ from langchain_core.messages import (
 )
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import Command, StateUpdate
+from langgraph.types import Command, StateSnapshot, StateUpdate
 from openai import OpenAIError
 
 from src.app.agui.executable import Executable
@@ -120,18 +120,39 @@ class SharedState:
         self.sent: dict[str, object] | None = None
 
 
+def _stopped(state: StateSnapshot) -> StateSnapshot:
+    """The innermost state of state's subgraphs that stopped at an action"""
+    return next(
+        (
+            _stopped(task.state)
+            for task in state.tasks
+            if isinstance(task.state, StateSnapshot) and task.state.interrupts
+        ),
+        state,
+    )
+
+
 async def _turn_down(graph: CompiledStateGraph, config: RunnableConfig) -> None:
-    """Closes every unfinished call of a thread that stopped at an action, keeping what
-    the finished ones did, in a checkpoint of no run, so LangGraph takes the turn's input"""
-    state = await graph.aget_state(config)
-    if not state.interrupts:
+    """Closes every unfinished call of a thread stopped at an action, keeping the
+    finished ones, in a checkpoint of no run, so LangGraph takes the turn's input"""
+    outer = await graph.aget_state(config, subgraphs=True)
+    if not outer.interrupts:
         return
+    state = _stopped(outer)
     messages = state.values["messages"]
     asked = next(
         message for message in reversed(messages) if isinstance(message, AIMessage)
     )
+    finished = [
+        message
+        for task in state.tasks
+        if task.result
+        for message in task.result.get("messages", [])
+    ]
     done = {
-        message.tool_call_id for message in messages if isinstance(message, ToolMessage)
+        message.tool_call_id
+        for message in [*messages, *finished]
+        if isinstance(message, ToolMessage)
     }
     closed = [
         ToolMessage(
@@ -141,7 +162,14 @@ async def _turn_down(graph: CompiledStateGraph, config: RunnableConfig) -> None:
         if call["id"] not in done
     ]
     await graph.abulk_update_state(
-        {**config, "metadata": {"run_id": ""}},
+        {
+            **config,
+            "configurable": {
+                **config.get("configurable", {}),
+                "checkpoint_ns": state.config["configurable"]["checkpoint_ns"],
+            },
+            "metadata": {"run_id": ""},
+        },
         [
             [
                 StateUpdate(values, as_node="tools")
@@ -152,6 +180,19 @@ async def _turn_down(graph: CompiledStateGraph, config: RunnableConfig) -> None:
             ]
         ],
     )
+    for task in outer.tasks:
+        if isinstance(task.state, StateSnapshot) and task.state.interrupts:
+            await graph.abulk_update_state(
+                {**config, "metadata": {"run_id": ""}},
+                [
+                    [
+                        StateUpdate(
+                            {"messages": [*messages, *finished, *closed]},
+                            as_node=task.name,
+                        )
+                    ]
+                ],
+            )
 
 
 async def agent_events(
