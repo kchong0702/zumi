@@ -65,7 +65,7 @@ async def _write_quiz(
         failures += [
             f"Question {number}: {failure['reason']}"
             for claim in question_claims
-            for failure in code_failures(claim, snapshots, {}, {}, max_cited_lines, {})
+            for failure in code_failures(claim, snapshots, {}, max_cited_lines, {})
         ]
     if failures:
         raise ToolException(
