@@ -14,7 +14,7 @@ from src.agents.sothoth.tools import declare_experiment_tool, run_experiment_too
 from src.core.config import ExperimentSettings, SandboxSettings, WikiSettings
 from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.wiki import Checkout
-from tests.agents.sothoth.test_completion_gate import (
+from tests.agents.sothoth.test_citation_checks import (
     ONE_REPAIR,
     Support,
     _graph,
