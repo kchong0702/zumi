@@ -1,10 +1,9 @@
 mod error;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
+use keycloak_auth::Keycloak;
 use reqwest::{RequestBuilder, Response};
-use secrecy::{ExposeSecret, SecretString};
-use serde::Deserialize;
 use telemetry::trace_headers;
 use uuid::Uuid;
 
@@ -15,67 +14,32 @@ use crate::{
 
 pub(crate) use error::Error;
 
-#[derive(Deserialize)]
-struct ClientToken {
-    access_token: String,
-}
-
 pub(crate) struct ZumiApi {
     http: reqwest::Client,
     url: String,
-    token_url: String,
-    client_id: String,
-    client_secret: SecretString,
+    keycloak: Arc<Keycloak>,
     timeout: Duration,
 }
 
 impl ZumiApi {
     pub(crate) fn new(
         http: reqwest::Client,
-        auth: &keycloak_auth::Config,
+        keycloak: Arc<Keycloak>,
         config: &config::ZumiApiServer,
     ) -> Self {
         Self {
             http,
             url: config.url.as_str().trim_end_matches('/').to_owned(),
-            token_url: format!(
-                "{}/realms/{}/protocol/openid-connect/token",
-                auth.url.as_str().trim_end_matches('/'),
-                auth.realm
-            ),
-            client_id: auth.client_id.clone(),
-            client_secret: auth.client_secret.clone(),
+            keycloak,
             timeout: config.timeout,
         }
     }
 
-    async fn token(&self) -> Result<String, Error> {
-        let response = self
-            .http
-            .post(&self.token_url)
-            .timeout(self.timeout)
-            .form(&[
-                ("client_id", self.client_id.as_str()),
-                ("client_secret", self.client_secret.expose_secret()),
-                ("grant_type", "client_credentials"),
-            ])
-            .send()
-            .await?;
-
-        let status = response.status();
-
-        if !status.is_success() {
-            return Err(Error::Keycloak(status));
-        }
-
-        Ok(response.json::<ClientToken>().await?.access_token)
-    }
-
     async fn send(&self, request: RequestBuilder) -> Result<Response, Error> {
-        let token = self.token().await?;
+        let token = self.keycloak.client_token().await?;
 
         let response = request
-            .bearer_auth(token)
+            .bearer_auth(token.as_str())
             .headers(trace_headers())
             .timeout(self.timeout)
             .send()

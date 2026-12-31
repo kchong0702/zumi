@@ -85,7 +85,9 @@ async fn token(
         {
             (
                 StatusCode::OK,
-                Json(json!({ "access_token": CLIENT_TOKEN, "token_type": "Bearer" })),
+                Json(
+                    json!({ "access_token": CLIENT_TOKEN, "token_type": "Bearer", "expires_in": 300 }),
+                ),
             )
         } else {
             (
