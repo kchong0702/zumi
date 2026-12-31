@@ -33,5 +33,6 @@ class NotesMiddleware(AgentMiddleware[NotesState]):
             self._wiki["checkout"].path,
             await written(self._wiki),
             self._wiki["settings"].notes_max_chars,
+            state.get("notes", {}),
         )
         return None if notes == state.get("notes") else {"notes": notes}
