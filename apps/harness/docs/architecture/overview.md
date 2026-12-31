@@ -472,6 +472,7 @@ flowchart LR
 sequenceDiagram
   participant C as Client
   participant Z as Zumi
+  participant T as Task endpoints
   participant R as Runner
   participant S as Sothoth (research thread)
   C->>Z: POST /runs, mode deep_research
