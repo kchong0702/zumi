@@ -98,14 +98,14 @@ impl Harness {
         run_id: Uuid,
         message: &str,
         settings: &Settings,
-        forwarded_props: Value,
+        mut forwarded_props: Value,
     ) -> Result<(), Error> {
         let request = self.request(Method::POST, "threads").json(thread);
         let thread: Thread = self.send(user, request).await?;
 
-        let mut props = forwarded_props;
-
-        if let (Some(props), Value::Object(settings)) = (props.as_object_mut(), json!(settings)) {
+        if let (Some(props), Value::Object(settings)) =
+            (forwarded_props.as_object_mut(), json!(settings))
+        {
             props.extend(settings);
         }
 
@@ -116,7 +116,7 @@ impl Harness {
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": props,
+            "forwardedProps": forwarded_props,
         }));
 
         self.response(user, request).await?;
