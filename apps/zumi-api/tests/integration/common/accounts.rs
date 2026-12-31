@@ -181,34 +181,41 @@ async fn revoke(
     StatusCode::OK
 }
 
-fn posted(state: &mut Accounts, params: &Value) -> Value {
+fn question(state: &Accounts, params: &Value) -> Option<Value> {
     let arguments = &params["arguments"];
-    let answer = &params["inputResponses"]["approval_choice"];
+    let question = state.question?;
 
-    if let Some(question) = state.question
-        && params["requestState"] != format!("{question} {arguments}")
-    {
-        return json!({
+    (params["requestState"] != format!("{question} {arguments}")).then(|| {
+        json!({
             "resultType": "input_required",
             "requestState": format!("{question} {arguments}"),
             "inputRequests": { "approval_choice": {
                 "method": "elicitation/create",
                 "params": {
                     "mode": "form",
-                    "message": format!("**Email** to {}", arguments["to"]),
+                    "message": format!("**{}** {arguments}", params["name"].as_str().unwrap()),
                     "requestedSchema": {
                         "type": "object",
                         "required": ["approval_choice"],
                         "properties": { "approval_choice": {
                             "type": "string",
-                            "title": "Allow Zumi to use post for this recipient?",
+                            "title": "Allow Zumi to do this?",
                             "enum": ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
                             "enumNames": ["Allow once", "Always allow this tool", "Don't allow"],
                         } },
                     },
                 },
             } },
-        });
+        })
+    })
+}
+
+fn posted(state: &mut Accounts, params: &Value) -> Value {
+    let arguments = &params["arguments"];
+    let answer = &params["inputResponses"]["approval_choice"];
+
+    if let Some(question) = question(state, params) {
+        return question;
     }
 
     if state.question.is_some() {
@@ -329,11 +336,20 @@ async fn mcp(
         }),
         "tools/list" => listed(&server),
         "tools/call" if asked["params"]["name"] == "post" => posted(&mut state, &asked["params"]),
-        "tools/call" if asked["params"]["name"] != "send" => json!({
-            "resultType": "complete",
-            "content": [{ "type": "text", "text": format!("{server} found {}", asked["params"]["arguments"]["query"].as_str().unwrap()) }],
-            "structuredContent": { "ids": [1] },
-        }),
+        "tools/call" if let Some(question) = question(&state, &asked["params"]) => question,
+        "tools/call" if asked["params"]["name"] != "send" => {
+            if state.question.is_some() {
+                state
+                    .answers
+                    .push(asked["params"]["inputResponses"]["approval_choice"].clone());
+            }
+
+            json!({
+                "resultType": "complete",
+                "content": [{ "type": "text", "text": format!("{server} found {}", asked["params"]["arguments"]["query"].as_str().unwrap()) }],
+                "structuredContent": { "ids": [1] },
+            })
+        }
         _ if asked["id"].is_null() => return StatusCode::ACCEPTED.into_response(),
         _ => {
             return Json(json!({

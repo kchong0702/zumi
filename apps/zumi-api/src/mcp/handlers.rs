@@ -44,8 +44,8 @@ use crate::{
 use super::{
     connected::ConnectedTools,
     domain::{
-        self, CALLS_KEPT_FOR, CHOICE, CONNECTED_SCOPE, ChangeArgs, DeleteArgs, Kept, RUN_ID,
-        TOOL_CALL_ID, ToolCall, WebSearchArgs, grants, may_use,
+        self, CALLS_KEPT_FOR, CONNECTED_SCOPE, ChangeArgs, DeleteArgs, Kept, RUN_ID, TOOL_CALL_ID,
+        ToolCall, WebSearchArgs, grants, may_use,
     },
     error::{Error, Refusal},
     repository::ToolCallRepository,
@@ -333,16 +333,9 @@ impl ServerHandler for Mcp {
 
             return Ok(self
                 .connected
-                .call(
-                    user.id,
-                    &call_id,
-                    &request.name,
-                    request.arguments.unwrap_or_default(),
-                    header(CHOICE).as_deref(),
-                )
+                .call(user.id, &call_id, request)
                 .await?
-                .ok_or(Error::OutOfScope)?
-                .into());
+                .ok_or(Error::OutOfScope)?);
         }
 
         let user = user.id;

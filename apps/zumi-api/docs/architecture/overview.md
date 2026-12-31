@@ -507,20 +507,20 @@ A run with the `connections` scope also gets the tools of the MCP servers its us
 
 For a call the MCP server is an MCP client of the item's server, with `rmcp`, and sends the user's access token for it, never the run token. It opens with `server/discover` at MCP version 2026-07-28, and with `initialize` at 2025-11-25 at a server that doesn't know it. It says that it can show a form, since Google refuses to send an email without that. When the server refuses the token with 401, the MCP server refreshes it once and tries again. A server that refuses the request answers the model "Gmail refused the request.", and one that fails or is too slow "Gmail didn't answer. Try again later." Neither the refusal's body nor a server's error text is logged: the log filter leaves out `rmcp`'s transport worker, which would log it. The answer goes back as text, cut at `[connections] max_result_chars` (50,000) characters, with the provider's id as `structuredContent.provider`. What a read returns is mail and files other people wrote, so it is never kept, and a repeated call asks again. An item that isn't connected or needs a reconnect answers an error that says so and names the Skills & MCP page.
 
-**A server's own question.** Google asks the user itself before an email goes to someone else or an event invites people, and a company account may ask before a read too (Google's [guide](https://developers.google.com/workspace/guides/mcp-elicitation)). It answers the call with MCP's `input_required`: a form with one list of choices, and a `requestState`. The MCP server never picks a choice. It answers the harness with `structuredContent.question`, `{"provider","title","message","choices": [{"value","label","kind"}]}`, where `kind` is `once`, `always` or `deny`, and keeps the `requestState` to itself. The harness asks the user and repeats the call with the picked value in the `Choice` header, which no model writes. The MCP server takes it only when it is one of the question's choices, and sends the same call again with the answer and the `requestState`. Any other kind of question fails the call, and so does a second question after the user answered: an answer is only ever given to the question the user saw.
+**A server's own question.** Google asks the user itself before an email goes to someone else or an event invites people, and a company account may ask before a read too (Google's [guide](https://developers.google.com/workspace/guides/mcp-elicitation)). It answers the call with MCP's `InputRequiredResult`: `{"resultType":"input_required","inputRequests":{...},"requestState":"..."}`, where each input request is an `elicitation/create` form. The MCP server never answers it. It hands the result to the harness as it came, as its own answer to the call, and the harness asks the user and repeats the same call, with the same `Idempotency-Key`, adding MCP's `inputResponses`, an answer per input request such as `{"action":"accept","content":{...}}`, and the `requestState` unchanged. The MCP server sends both on with the call, and each further question the server asks goes back to the harness the same way. `rmcp` hands an `InputRequiredResult` only to a client at MCP 2026-07-28 or later; an older one gets the JSON-RPC error `-32600` instead.
 
-**Writes run once.** The table `tool_idempotency_keys` holds a row for each write, and for each read that waits for an answer, keyed by the user and the `Idempotency-Key`. A call without that header is refused, and so is one whose key already has a row for another tool or other arguments: it is not sent, and the model is told to call the tool again.
+**Writes run once.** The table `tool_idempotency_keys` holds a row for each write, keyed by the user and the `Idempotency-Key`. A call without that header is refused, and so is one whose key already has a row for another tool or other arguments: it is not sent, and the model is told to call the tool again.
 
-| Column         | Holds                                                                                                                                                                 |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `user_id`      | The caller's `sub`                                                                                                                                                    |
-| `tool_call_id` | The `Idempotency-Key` the call came with                                                                                                                              |
-| `tool`         | The tool's name                                                                                                                                                       |
-| `arguments`    | The call's arguments, as JSON                                                                                                                                         |
-| `response`     | `{"asked": ...}`, the server's question and its `requestState`, or `{"finished": ...}`, what a write answered the model; empty while a call was sent and not answered |
-| `created_at`   | When it was first called                                                                                                                                              |
+| Column         | Holds                                                                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user_id`      | The caller's `sub`                                                                                                                                          |
+| `tool_call_id` | The `Idempotency-Key` the call came with                                                                                                                    |
+| `tool`         | The tool's name                                                                                                                                             |
+| `arguments`    | The call's arguments, as JSON                                                                                                                               |
+| `response`     | `{"asked": ...}`, the server's `InputRequiredResult`, or `{"finished": ...}`, what a write answered the model; empty while a call was sent and not answered |
+| `created_at`   | When it was first called                                                                                                                                    |
 
-The row is there before the write is sent. A repeated call gets the question or the result the row holds. With an empty `response`, an earlier call was sent and its answer never came, so the MCP server doesn't send it again and says that the action may or may not have been done and that the user should check. It says the same of an answer that leaves this open: a timeout, a server error or one it can't read. A call the server refused with an HTTP 4xx, or that never reached it, deletes its row, so it can be tried again. The user's next write or question deletes their rows older than 7 days, which is as long as Google keeps a question open.
+The row is there before the write is sent. A repeated call gets the question or the result the row holds. A call that answers the question the row holds, with its `requestState`, empties the row's `response` and is sent once; one with another `requestState` or no answer gets the held question again. A new write is sent without any answer it carries, since no question of its own was asked yet. A read keeps no row, so its answer is sent on as it comes, and only a write's failure deletes a row. With an empty `response`, an earlier call was sent and its answer never came, so the MCP server doesn't send it again and says that the action may or may not have been done and that the user should check. It says the same of an answer that leaves this open: a timeout, a server error or one it can't read. A call the server refused with an HTTP 4xx, or that never reached it, deletes its row, so it can be tried again. The user's next write deletes their rows older than 7 days, which is as long as Google keeps a question open.
 
 ```mermaid
 sequenceDiagram
@@ -533,14 +533,14 @@ sequenceDiagram
   H->>P: tools/call gmail_send_message, Idempotency-Key
   P->>D: new row
   P->>G: tools/call send_message
-  G-->>P: input_required: question, requestState
+  G-->>P: InputRequiredResult: inputRequests, requestState
   P->>D: response: asked
-  P-->>H: structuredContent.question
-  H-->>U: the same card, with Google's question and choices
+  P-->>H: the same InputRequiredResult
+  H-->>U: Google's question and choices
   U->>H: a choice
-  H->>P: the same call, Choice header
-  P->>D: is it one of the choices? response emptied
-  P->>G: the same call, answer, requestState
+  H->>P: the same call, inputResponses, requestState
+  P->>D: the held requestState? response emptied
+  P->>G: the same call, inputResponses, requestState
   G-->>P: sent, or declined
   P->>D: response: finished
   P-->>H: result
@@ -554,14 +554,14 @@ The MCP server also serves the skills the run's user installed (see [Skills & MC
 
 The harness sends each call's LangChain tool call id in the `Idempotency-Key` HTTP header, so a call it repeats with the same id, such as a step of a run it takes over after a crash, gets the result of the first. A run the harness takes over gets run tokens the same way, so its repeated calls reach the MCP server. The MCP server stores each call's result in `tool_idempotency_keys`, keyed by the user and that id:
 
-| Column         | Holds                                                                                                                                                                                                    |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `user_id`      | The caller's `sub`                                                                                                                                                                                       |
-| `tool_call_id` | The `Idempotency-Key` the call came with                                                                                                                                                                 |
-| `tool`         | The tool's name                                                                                                                                                                                          |
-| `arguments`    | The call's arguments, as JSON                                                                                                                                                                            |
-| `response`     | `{"finished": …}` with the whole MCP `CallToolResult`, as JSON. A connected item's call also keeps a row while it runs, with no `response`, or while it waits for the user's answer, with `{"asked": …}` |
-| `created_at`   | When it was stored                                                                                                                                                                                       |
+| Column         | Holds                                                                                                                                                                                                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user_id`      | The caller's `sub`                                                                                                                                                                                   |
+| `tool_call_id` | The `Idempotency-Key` the call came with                                                                                                                                                             |
+| `tool`         | The tool's name                                                                                                                                                                                      |
+| `arguments`    | The call's arguments, as JSON                                                                                                                                                                        |
+| `response`     | `{"finished": …}` with the whole MCP `CallToolResult`, as JSON. A connected item's write keeps a row while it runs, with no `response`, or while it waits for the user's answer, with `{"asked": …}` |
+| `created_at`   | When it was stored                                                                                                                                                                                   |
 
 `call_tool` looks up the user and id first and returns the stored result without running the tool, when the stored call was to the same tool with the same arguments. A call with an id already stored for another tool or other arguments, as from a model that numbers its tool calls per turn, runs and is not stored. Otherwise it runs the tool and stores what it returned, unless the result is an error: a failed call did nothing worth keeping, and a rerun may succeed. Another user's call with the same id runs the tool for them. A call without the header, or with an empty one, always runs and is not stored. For the MCP server's own tools a row exists only once the result does.
 

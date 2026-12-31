@@ -14,7 +14,7 @@ use sqlx::{
 use tempfile::TempDir;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use uuid::Uuid;
-use zumi_api::{CHOICE, RUN_ID, TOOL_CALL_ID, background::Background, db};
+use zumi_api::{RUN_ID, TOOL_CALL_ID, background::Background, db};
 
 use crate::common::{self, Acme, FakeAccounts, FakeKeycloak, HINDSIGHT_KEY};
 
@@ -1054,25 +1054,30 @@ impl Api {
         api
     }
 
-    async fn call(&self, tool: &str, call: &str, arguments: Value, choice: Option<&str>) -> Value {
-        let mut request = reqwest::Client::new()
-            .post(format!("http://{}/api/mcp", self.address))
-            .header("accept", "application/json, text/event-stream")
-            .header(RUN_ID, MY_RUN.to_string())
-            .header(TOOL_CALL_ID, call)
-            .bearer_auth(self.keycloak.run_token(ME, "openid connections"));
+    async fn call(&self, tool: &str, call: &str, arguments: Value, answer: Option<Value>) -> Value {
+        let mut params = json!({
+            "name": tool,
+            "arguments": arguments,
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": { "elicitation": { "form": {} } },
+            },
+        });
 
-        if let Some(choice) = choice {
-            request = request.header(CHOICE, choice);
+        if let Some(Value::Object(answer)) = answer {
+            params.as_object_mut().unwrap().extend(answer);
         }
 
-        request
-            .json(&json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": { "name": tool, "arguments": arguments },
-            }))
+        reqwest::Client::new()
+            .post(format!("http://{}/api/mcp", self.address))
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", "tools/call")
+            .header("mcp-name", tool)
+            .header(RUN_ID, MY_RUN.to_string())
+            .header(TOOL_CALL_ID, call)
+            .bearer_auth(self.keycloak.run_token(ME, "openid connections"))
+            .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params }))
             .send()
             .await
             .unwrap()
@@ -1081,8 +1086,15 @@ impl Api {
             .unwrap()
     }
 
-    async fn post(&self, call: &str, arguments: Value, choice: Option<&str>) -> Value {
-        self.call("mail_post", call, arguments, choice).await
+    async fn post(&self, call: &str, arguments: Value, answer: Option<Value>) -> Value {
+        self.call("mail_post", call, arguments, answer).await
+    }
+
+    async fn kept(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM zumi_api.tool_idempotency_keys")
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
     }
 
     fn posted(&self) -> Vec<Value> {
@@ -1219,8 +1231,18 @@ async fn a_write_the_server_refused_can_be_tried_again(
     assert_eq!(said(&repeated), ("Posted 1", false));
 }
 
+fn answer(asked: &Value, choice: &str) -> Value {
+    json!({
+        "inputResponses": { "approval_choice": {
+            "action": "accept",
+            "content": { "approval_choice": choice },
+        } },
+        "requestState": asked["result"]["requestState"],
+    })
+}
+
 #[sqlx::test(migrations = false)]
-async fn the_servers_question_is_handed_over_and_only_an_offered_choice_answers_it(
+async fn the_servers_question_is_handed_over_unchanged_and_only_its_answer_is_sent_on(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
@@ -1231,34 +1253,57 @@ async fn the_servers_question_is_handed_over_and_only_an_offered_choice_answers_
     let asked = api.post("one", email.clone(), None).await;
     let calls = api.accounts.state.lock().unwrap().calls("tools/call");
     let repeated = api.post("one", email.clone(), None).await;
-    let made_up = api.post("one", email.clone(), Some("ALLOW_ALL")).await;
+
+    let forged = api
+        .post(
+            "one",
+            email.clone(),
+            Some(json!({
+                "inputResponses": answer(&asked, "ALLOW_ONCE")["inputResponses"],
+                "requestState": "made up",
+            })),
+        )
+        .await;
 
     assert_eq!(
-        asked["result"]["structuredContent"],
+        asked["result"],
         json!({
-            "provider": "google",
-            "question": {
-                "provider": "Google",
-                "title": "Allow Zumi to use post for this recipient?",
-                "message": "**Email** to \"ana@example.com\"",
-                "choices": [
-                    { "value": "ALLOW_ONCE", "label": "Allow once", "kind": "once" },
-                    { "value": "ALLOW_TOOL_ALWAYS", "label": "Always allow this tool", "kind": "always" },
-                    { "value": "DENY_ONCE", "label": "Don't allow", "kind": "deny" },
-                ],
-            },
+            "resultType": "input_required",
+            "requestState": "first {\"to\":\"ana@example.com\"}",
+            "inputRequests": { "approval_choice": {
+                "method": "elicitation/create",
+                "params": {
+                    "mode": "form",
+                    "message": "**post** {\"to\":\"ana@example.com\"}",
+                    "requestedSchema": {
+                        "type": "object",
+                        "required": ["approval_choice"],
+                        "properties": { "approval_choice": {
+                            "type": "string",
+                            "title": "Allow Zumi to do this?",
+                            "enum": ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+                            "enumNames": ["Allow once", "Always allow this tool", "Don't allow"],
+                        } },
+                    },
+                },
+            } },
         })
     );
     assert_eq!(asked["result"], repeated["result"]);
-    assert_eq!(asked["result"], made_up["result"]);
+    assert_eq!(asked["result"], forged["result"]);
     assert_eq!(
         api.accounts.state.lock().unwrap().calls("tools/call"),
         calls
     );
     assert_eq!(api.posted(), [] as [Value; 0]);
 
-    let allowed = api.post("one", email.clone(), Some("ALLOW_ONCE")).await;
-    let again = api.post("one", email.clone(), Some("ALLOW_ONCE")).await;
+    let allowed = api
+        .post("one", email.clone(), Some(answer(&asked, "ALLOW_ONCE")))
+        .await;
+
+    let again = api
+        .post("one", email.clone(), Some(answer(&asked, "ALLOW_ONCE")))
+        .await;
 
     assert_eq!(said(&allowed), ("Posted 1", false));
     assert_eq!(allowed["result"], again["result"]);
@@ -1277,9 +1322,12 @@ async fn a_no_to_the_servers_question_stands_when_it_no_longer_asks(
     let api = Api::start_with_writes(options).await;
     let email = json!({ "to": "ana@example.com" });
     api.accounts.state.lock().unwrap().question = Some("first");
-    api.post("one", email.clone(), None).await;
+    let asked = api.post("one", email.clone(), None).await;
 
-    let denied = api.post("one", email.clone(), Some("DENY_ONCE")).await;
+    let denied = api
+        .post("one", email.clone(), Some(answer(&asked, "DENY_ONCE")))
+        .await;
+
     api.accounts.state.lock().unwrap().question = None;
     let repeated = api.post("one", email, None).await;
 
@@ -1289,26 +1337,117 @@ async fn a_no_to_the_servers_question_stands_when_it_no_longer_asks(
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_answer_is_never_given_to_a_second_question(
+async fn a_second_question_is_handed_over_and_takes_only_its_own_answer(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
     let api = Api::start_with_writes(options).await;
     let email = json!({ "to": "ana@example.com" });
     api.accounts.state.lock().unwrap().question = Some("first");
-    api.post("one", email.clone(), None).await;
+    let first = api.post("one", email.clone(), None).await;
     api.accounts.state.lock().unwrap().question = Some("second");
 
-    let answered = api.post("one", email.clone(), Some("ALLOW_ONCE")).await;
-    let repeated = api.post("one", email, Some("ALLOW_ONCE")).await;
+    let second = api
+        .post("one", email.clone(), Some(answer(&first, "ALLOW_ONCE")))
+        .await;
+
+    let calls = api.accounts.state.lock().unwrap().calls("tools/call");
+
+    let repeated = api
+        .post("one", email.clone(), Some(answer(&first, "ALLOW_ONCE")))
+        .await;
 
     assert_eq!(
-        said(&answered),
-        (
-            "Mail asked again after the user answered, so this wasn't done.",
-            true
-        )
+        second["result"]["requestState"],
+        "second {\"to\":\"ana@example.com\"}"
     );
-    assert_eq!(answered["result"], repeated["result"]);
+    assert_eq!(second["result"], repeated["result"]);
+    assert_eq!(
+        api.accounts.state.lock().unwrap().calls("tools/call"),
+        calls
+    );
     assert_eq!(api.posted(), [] as [Value; 0]);
+
+    let allowed = api
+        .post("one", email.clone(), Some(answer(&second, "ALLOW_ONCE")))
+        .await;
+
+    assert_eq!(said(&allowed), ("Posted 1", false));
+    assert_eq!(api.posted(), [email]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_answer_to_a_question_no_row_holds_is_not_sent_with_a_new_write(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    let email = json!({ "to": "ana@example.com" });
+    api.accounts.state.lock().unwrap().question = Some("first");
+    let asked = api.post("one", email.clone(), None).await;
+
+    let other = api
+        .post("two", email, Some(answer(&asked, "ALLOW_ONCE")))
+        .await;
+
+    assert_eq!(other["result"]["resultType"], "input_required");
+    assert_eq!(api.accounts.state.lock().unwrap().answers, [] as [Value; 0]);
+    assert_eq!(api.posted(), [] as [Value; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reads_question_is_handed_over_and_its_answer_sent_on_without_keeping_either(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    let query = json!({ "query": "lunch" });
+    api.accounts.state.lock().unwrap().question = Some("first");
+
+    let asked = api.call("mail_search", "one", query.clone(), None).await;
+    let kept = api.kept().await;
+
+    let found = api
+        .call(
+            "mail_search",
+            "one",
+            query,
+            Some(answer(&asked, "ALLOW_ONCE")),
+        )
+        .await;
+
+    assert_eq!(asked["result"]["resultType"], "input_required");
+    assert_eq!(kept, 0);
+    assert_eq!(said(&found), ("modern found lunch", false));
+    assert_eq!(
+        api.accounts.state.lock().unwrap().answers,
+        [json!({ "action": "accept", "content": { "approval_choice": "ALLOW_ONCE" } })]
+    );
+    assert_eq!(api.kept().await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_older_client_is_refused_the_servers_question(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    api.accounts.state.lock().unwrap().question = Some("first");
+
+    let refused = api
+        .mcp(
+            ME,
+            "openid connections",
+            "tools/call",
+            json!({ "name": "mail_search", "arguments": { "query": "lunch" } }),
+        )
+        .await;
+
+    assert_eq!(
+        refused["error"],
+        json!({
+            "code": -32600,
+            "message": "InputRequiredResult requires negotiated protocol version 2026-07-28 or newer",
+        })
+    );
 }
