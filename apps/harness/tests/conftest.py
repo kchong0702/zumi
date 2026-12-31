@@ -351,11 +351,8 @@ class ScriptedChatModel(BaseChatModel):
 
 
 class KeptUsage(RunUsage):
-    def __init__(
-        self, spend: SpendSettings, spent_before: Decimal = Decimal(0)
-    ) -> None:
-        """Keeps a run's calls here instead of in the database, for a user whose other
-        calls today cost spent_before"""
+    def __init__(self, spend: SpendSettings) -> None:
+        """Keeps a run's calls here instead of in the database"""
         super().__init__(
             "research-agent",
             "openai",
@@ -364,7 +361,6 @@ class KeptUsage(RunUsage):
             UUID(USER),
             uuid7(),
         )
-        self._spent_before = spent_before
 
     @override
     async def _save(self, usage: ModelUsage | ToolUsage) -> None:
@@ -373,9 +369,6 @@ class KeptUsage(RunUsage):
     async def run_spent(self) -> Decimal:
         """What this run's calls cost"""
         return sum((call.cost for call in self._calls), Decimal(0))
-
-    async def spent_today(self) -> Decimal:
-        """What the user's calls today cost, this run's included"""
         return self._spent_before + await self.run_spent()
 
 
