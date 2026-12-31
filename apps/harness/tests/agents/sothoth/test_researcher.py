@@ -289,7 +289,12 @@ async def test_a_researcher_reads_the_file_its_task_names(
     )
 
     await graph.ainvoke(
-        {"messages": [HumanMessage(f"Sum up {link}")], "deep_research": True}, CONFIG
+        {
+            "messages": [HumanMessage(f"Sum up {link}")],
+            "deep_research": True,
+            "pasted_links": [asset],
+        },
+        CONFIG,
     )
     await graph.ainvoke(Command(resume={"type": "approve"}), CONFIG)
 
