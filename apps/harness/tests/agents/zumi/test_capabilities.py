@@ -3,9 +3,10 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from fastmcp import FastMCP
+from fastmcp.skills.extension import SkillsExtension
 from httpx import Response
 from langchain_core.messages import AIMessage, HumanMessage
-from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from sqlalchemy import Engine, text
 
@@ -66,6 +67,7 @@ def marketplace(
     skills = SkillServer()
     skills.skills["meeting-notes"] = SKILL.replace("daily-plan", "meeting-notes")
     server = FastMCP("mcp")
+    server.add_extension(SkillsExtension())
 
     @server.tool(
         annotations=ToolAnnotations(readOnlyHint=True),
@@ -104,7 +106,7 @@ def marketplace(
         return skills.skills[name]
 
     for url in _serve(
-        _RunTokenCheck(_SkillsList(server.streamable_http_app(), skills), api, found)
+        _RunTokenCheck(_SkillsList(server.http_app(), skills), api, found)
     ):
         _use_mcp(url, monkeypatch)
         yield found
