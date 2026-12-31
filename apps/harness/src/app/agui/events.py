@@ -47,7 +47,7 @@ from src.app.agui.usage import RunUsage
 from src.db.engine import BRIEF_DATABASE_ERRORS
 from src.features.quizzes.quizzes import WRITE_QUIZ
 from src.features.runs.enums import RunErrorCode
-from src.features.runs.schemas import RunInputWrite
+from src.features.runs.schemas import RunInputWrite, UserSettings
 
 NOT_FINISHED = (
     "This didn't finish: the user didn't say yes to it, or stopped it while it ran. "
@@ -181,6 +181,7 @@ async def agent_events(
     """The turn's AG-UI events after RUN_STARTED with its shared state, ending in
     RUN_FINISHED or RUN_ERROR; with news, a wake runs on the news it finds"""
     finished = False
+    settings = UserSettings.model_validate(turn.forwarded_props or {})
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
     try:
@@ -190,6 +191,7 @@ async def agent_events(
             if registry is None
             else registry.run_tokens(UUID(turn.run_id), user_id, registered),
             user_id,
+            settings.capabilities_off,
         ) as graph:
             if news is not None:
                 notification = await news((await graph.aget_state(config)).values)
@@ -250,6 +252,7 @@ async def agent_events(
                         **graph.config.get("configurable", {}),
                         **config["configurable"],
                         "force_tool": (turn.forwarded_props or {}).get("force_tool"),
+                        **settings.model_dump(),
                     },
                     "callbacks": [usage],
                     "metadata": {
