@@ -32,7 +32,6 @@ from tests.agents.sothoth.test_wiki import (
     _call,
     _git,
     _landed,
-    _no_redo,
     _open,
     _seed,
     _zumi_api,
@@ -191,7 +190,7 @@ async def test_a_question_the_wiki_covers_is_answered_without_the_web(
         )
         (checkout.path / "k8s").mkdir()
         (checkout.path / "k8s/pods.md").write_text(f"# Pods\n\n{CONTAINERS}\n")
-        await save_checkout(checkout, wiki, access, _no_redo, (), "seed")
+        await save_checkout(checkout, wiki, access, (), "seed")
     later = _run_of(database, USER)
     model = ScriptedChatModel(
         replies=[
