@@ -145,20 +145,6 @@ def _plan(*sub_questions: str) -> AIMessage:
     )
 
 
-def _marked(count: int) -> AIMessage:
-    return AIMessage(
-        "",
-        tool_calls=[
-            {
-                "name": "mark_sub_question",
-                "args": {"number": number, "status": "not_found"},
-                "id": f"mark-{number}",
-            }
-            for number in range(1, count + 1)
-        ],
-    )
-
-
 def _stand_ins(ran: list[tuple[str, str]]) -> list[BaseTool]:
     """Stand-ins for web_search and fetch_source that note each call by its tool and
     the researcher its query names"""
@@ -281,7 +267,6 @@ async def test_a_researcher_reads_the_file_its_task_names(
         replies=[
             _plan("When is the release?"),
             AIMessage("", tool_calls=_research(task)),
-            _marked(1),
             AIMessage("On Friday."),
         ]
     )
@@ -318,7 +303,6 @@ async def test_deep_research_runs_at_most_two_researchers_a_sub_question_it_may_
         replies=[
             _plan(*QUESTIONS),
             AIMessage("", tool_calls=_research(*asked)),
-            _marked(5),
             AIMessage("Nothing answers them."),
         ]
     )
@@ -333,25 +317,6 @@ async def test_deep_research_runs_at_most_two_researchers_a_sub_question_it_may_
     assert "limit" in results["task-10"].text
 
 
-async def test_a_plan_of_more_sub_questions_than_researchers_is_sent_back(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    lead = ScriptedChatModel(
-        replies=[_plan(*QUESTIONS, "Sub-question 6?"), _plan(*QUESTIONS)]
-    )
-    graph, _ = _graph(sessions, run_id, tmp_path, lead, _Researchers(routes={}))
-
-    await graph.ainvoke(
-        {"messages": [HumanMessage("What is a pod?")], "deep_research": True}, CONFIG
-    )
-
-    told = lead.requests[1][-1]
-    assert isinstance(told, ToolMessage)
-    assert told.text == (
-        "Plan at most 5 sub-questions: each goes to its own researcher."
-    )
-
-
 async def test_a_researcher_that_ends_without_findings_returns_none_to_the_lead(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
@@ -359,7 +324,6 @@ async def test_a_researcher_that_ends_without_findings_returns_none_to_the_lead(
         replies=[
             _plan("What does a pod run?"),
             AIMessage("", tool_calls=_research("What does a pod run?")),
-            _marked(1),
             AIMessage("Nothing answers it."),
         ]
     )
@@ -381,7 +345,6 @@ async def test_a_researcher_stops_at_its_own_limits_without_stopping_the_others(
         replies=[
             _plan("Busy?", "Light?"),
             AIMessage("", tool_calls=_research("Busy?", "Light?")),
-            _marked(2),
             AIMessage("Nothing answers them."),
         ]
     )
@@ -428,7 +391,6 @@ async def test_a_researcher_reads_only_the_find_sources_skill_and_its_tool(
         replies=[
             _plan("What does a pod run?"),
             AIMessage("", tool_calls=_research("What does a pod run?")),
-            _marked(1),
             AIMessage("Nothing answers it."),
         ]
     )
@@ -476,13 +438,6 @@ async def test_the_leads_note_rests_only_on_lines_the_researchers_returned(
         replies=[
             _plan("What does a pod run?"),
             AIMessage("", tool_calls=_research("What does a pod run?")),
-            _call(
-                "mark_sub_question",
-                "call-mark",
-                number=1,
-                status="answered",
-                citation=f"[{PODS}:2]",
-            ),
             *(
                 _call(
                     "plan_note",
