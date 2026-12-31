@@ -113,9 +113,7 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 
 The service keeps each user's preferences in its own `preferences` table, one row per user, made on their first save. A user without a row has the defaults.
 
-| Route | `research_not_loaded` | The same failures on `GET /api/deep-research`, with a message about the user's research |
-
-| 502                                             | Caller and credential                                    | Answers                                               |
+| Route                                           | Caller and credential                                    | Answers                                               |
 | ----------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------- |
 | `GET /api/preferences`                          | The app, app token                                       | The user's settings                                   |
 | `PUT /api/preferences`                          | The app, app token, any of the fields below but the list | The user's settings, after saving those given         |
