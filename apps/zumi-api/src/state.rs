@@ -69,7 +69,7 @@ impl AppState {
 
         let harness = Arc::new(Harness::new(Arc::clone(&keycloak), http.clone(), harness));
 
-        let harness = Arc::new(Harness::new(Arc::clone(&keycloak), http.clone(), harness));
+        let preferences = Preferences::new(pool.clone(), preferences);
 
         let search = Arc::new(Search::new(
             client()
