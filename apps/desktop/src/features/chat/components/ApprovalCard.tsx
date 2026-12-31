@@ -10,6 +10,7 @@ import { approvalFields, editedArgs } from "../lib/approvalFields";
 import { decideApproval } from "../state/connection";
 import styles from "./ApprovalCard.module.css";
 import ApprovalFields from "./ApprovalFields";
+import ProviderRequests from "./ProviderRequests";
 
 export default function ApprovalCard({ approval }: { approval: Approval }) {
   const { t, i18n } = useTranslation();

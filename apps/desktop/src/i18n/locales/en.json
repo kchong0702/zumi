@@ -274,6 +274,7 @@
       "loadFailed": "What needs your OK couldn't be loaded.",
       "modeFailed": "That wasn't saved. Try again.",
       "yes": "Yes",
+      "no": "No",
       "was": "Before",
       "nothing": "Empty",
       "forwarded": "The email you're forwarding",
