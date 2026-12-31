@@ -2,7 +2,7 @@
 version: "1.0"
 description: "System prompt for deep research's researcher subagent, which researches one sub-question of a started plan and returns its findings with the snapshot lines each rests on"
 author: "kchong0702"
-date: "2026-12-24"
+date: "2026-12-31"
 status: "active"
 ---
 
