@@ -7,7 +7,7 @@ flowchart LR
   app[Tauri app] -- "POST /api/auth/..., session token" --> auth
   app -- "GET /api/..., POST /api/threads, app token" --> history
   app -- "GET, PUT /api/preferences, app token" --> preferences
-  harness -- "GET /api/users/{userId}/daily-limit" --> preferences
+  channel[channel service] -- "GET /api/users/{userId}/settings, PUT /api/users/{userId}/always-allowed/{tool}, its own client-credentials token" --> preferences
   harness[Zumi harness] -- "PUT, DELETE /api/runs, POST /api/run-tokens" --> auth
   harness -- "MCP at /api/mcp, run token and Run-Id" --> mcp
   subgraph api[Zumi API]

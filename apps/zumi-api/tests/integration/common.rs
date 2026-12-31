@@ -605,6 +605,7 @@ fn rerank() -> Rerank {
 fn preferences() -> Preferences {
     Preferences {
         default_daily_limit: 5.0,
+        channel_client_id: "zumi-channel".into(),
     }
 }
 
