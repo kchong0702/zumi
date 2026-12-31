@@ -69,8 +69,7 @@ async def answer_quiz(
     daily_limit: Annotated[float, Query(alias="dailyLimit", gt=0, allow_inf_nan=False)],
 ) -> list[Mark]:
     """Marks the caller's answers to questions of their quiz, and records its result
-    once every question has an answer; 402 for an open answer at their daily limit,
-    which the Zumi API sends"""
+    once every question has an answer; 402 for an open answer at their daily limit"""
     try:
         quiz = await find_quiz(request.app.state.sessions, user.id, quiz_id)
         ordered = answers_by_question(quiz, answers)
