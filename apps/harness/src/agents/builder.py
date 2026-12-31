@@ -8,6 +8,7 @@ from deepagents.backends import (
     FilesystemBackend,
     StateBackend,
 )
+from deepagents.graph import DeepAgentState
 from deepagents.middleware.skills import SkillsMiddleware
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
@@ -42,6 +43,7 @@ def build_agent(
     routes: Mapping[str, BackendProtocol] = {},
     permissions: Sequence[FilesystemPermission] = (),
     context_schema: type | None = None,
+    state_schema: type[DeepAgentState] | None = None,
     prompt: str = "",
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent that reads its skills and
@@ -86,6 +88,7 @@ def build_agent(
         permissions=rules,
         backend=backend,
         context_schema=context_schema,
+        state_schema=state_schema,
         name=agent.name,
     )
     return built.with_config(recursion_limit=recursion_limit)
