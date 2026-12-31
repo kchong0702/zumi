@@ -908,7 +908,8 @@
         "search",
         "browse",
         "schedule",
-        "connections"
+        "connections",
+        "tasks"
       ]
     },
     {
@@ -1947,6 +1948,31 @@
           "consentRequired": false,
           "config": {
             "included.custom.audience": "zumi-mcp",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "id": "093ee6a4-9042-449e-b5b9-0c2b399502fe",
+      "name": "tasks",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "id": "bf213f3f-9ca7-4525-9a74-504a0d84de54",
+          "name": "zumi-harness audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "zumi-harness",
             "id.token.claim": "false",
             "access.token.claim": "true",
             "introspection.token.claim": "true",
