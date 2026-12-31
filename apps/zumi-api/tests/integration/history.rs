@@ -19,7 +19,7 @@ fn thread(id: Uuid, kind: &str, subject: Option<&str>) -> Value {
     json!({ "id": id, "kind": kind, "subject": subject, "createdAt": "2026-12-10T01:00:00.5Z" })
 }
 
-fn message(role: &str, content: Value) -> Value {
+fn message(role: &str, content: &Value) -> Value {
     json!({
         "id": Uuid::new_v4(),
         "runId": "run-1",
@@ -71,8 +71,8 @@ impl Env {
                 (SOMEONE_ELSE, thread(THEIR_THREAD, "general", None)),
             ],
             vec![
-                message("user", json!("Hi")),
-                message("assistant", json!("Hello")),
+                message("user", &json!("Hi")),
+                message("assistant", &json!("Hello")),
             ],
         )
         .await;
@@ -216,7 +216,7 @@ async fn passes_a_messages_content_parts_on_unchanged() {
 
     let harness = FakeHarness::start(
         vec![(ME, thread(MY_THREAD, "general", None))],
-        vec![message("user", parts.clone())],
+        vec![message("user", &parts)],
     )
     .await;
 
