@@ -23,14 +23,14 @@ export type RunState =
 export interface Run {
   id: string;
   threadId: string;
-  text: string;
+  content: ContentPart[];
   mode: Mode | null;
   sentAt: string;
   state: RunState;
   parts: Part[];
   lastEventId: number;
   reconnecting: boolean;
-  textBeforeEdit: string | null;
+  contentBeforeEdit: ContentPart[] | null;
   notice: "too_late" | "not_done" | null;
 }
 
@@ -145,8 +145,8 @@ function applyMessage(run: Run, message: RunMessage): Run {
       )
         return {
           ...run,
-          text: run.textBeforeEdit ?? run.text,
-          textBeforeEdit: null,
+          content: run.contentBeforeEdit ?? run.content,
+          contentBeforeEdit: null,
           notice: message.code === "not_queued" ? "too_late" : "not_done",
         };
       if (message.code === "run_in_progress" && run.lastEventId > 0) return run;
@@ -175,7 +175,7 @@ interface ChatState {
   add: (
     runs: Pick<Run, "id" | "threadId" | "text" | "mode" | "sentAt" | "state">[],
   ) => void;
-  edit: (runId: string, text: string) => void;
+  edit: (runId: string, content: ContentPart[]) => void;
   act: (runId: string) => void;
   receive: (message: RunMessage) => void;
   reset: () => void;
@@ -206,17 +206,17 @@ export const useChatStore = create<ChatState>()((set) => ({
           parts: [],
           lastEventId: 0,
           reconnecting: false,
-          textBeforeEdit: null,
+          contentBeforeEdit: null,
           notice: null,
         })),
       ],
     })),
-  edit: (runId, text) =>
+  edit: (runId, content) =>
     set(({ runs }) => ({
       runs: withRun(runs, runId, (run) => ({
         ...run,
-        text,
-        textBeforeEdit: run.text,
+        content,
+        contentBeforeEdit: run.content,
         notice: null,
       })),
     })),
@@ -224,7 +224,7 @@ export const useChatStore = create<ChatState>()((set) => ({
     set(({ runs }) => ({
       runs: withRun(runs, runId, (run) => ({
         ...run,
-        textBeforeEdit: null,
+        contentBeforeEdit: null,
         notice: null,
       })),
     })),

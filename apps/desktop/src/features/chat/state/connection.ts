@@ -75,7 +75,7 @@ export function followUnanswered(threadId: string, messages: Message[]) {
     unanswered.map(({ runId, content, createdAt }) => ({
       id: runId,
       threadId,
-      text: content,
+      content: partsOf(content),
       mode: null,
       sentAt: createdAt,
       state: { status: "running" },
@@ -95,7 +95,7 @@ export const deleteQueued = (runId: string) => act("delete", runId);
 
 export const sendNow = (runId: string) => act("send_now", runId);
 
-export function editQueued(runId: string, text: string) {
-  useChatStore.getState().edit(runId, text);
-  send({ type: "edit", runId, text });
+export function editQueued(runId: string, content: ContentPart[]) {
+  useChatStore.getState().edit(runId, content);
+  send({ type: "edit", runId, content });
 }

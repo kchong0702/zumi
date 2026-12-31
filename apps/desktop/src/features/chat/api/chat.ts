@@ -1,4 +1,5 @@
 import { http } from "@/shared/api/http";
+import type { ContentPart } from "../lib/attachments";
 
 export interface Thread {
   id: string;
@@ -8,7 +9,7 @@ export interface Message {
   id: string;
   runId: string;
   role: "user" | "assistant";
-  content: string;
+  content: string | ContentPart[];
   createdAt: string;
 }
 

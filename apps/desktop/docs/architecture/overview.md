@@ -124,7 +124,7 @@ sequenceDiagram
 
 **History** loads 50 messages at a time, older ones as the user scrolls up. `mergeEntries` puts a reply under its own message and shows a live run in place of its history. The app resumes, from its start, the run of every message on the newest page that has no reply, such as after a restart in the middle of one. While Chat is open the history reloads every 30 seconds, because what Zumi writes once background research ends isn't sent over the socket.
 
-History holds only the text of messages, so an answer from an earlier session shows no steps, mode or agent name.
+History holds only the content of messages, so an answer from an earlier session shows no steps, mode or agent name.
 
 The mode menu leaves out deep research, because its plan waits for the user's OK and the app can't ask for it yet.
 

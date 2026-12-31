@@ -31,7 +31,7 @@ beforeEach(() => {
     {
       id: "run-1",
       threadId: "thread-1",
-      text: "Hello",
+      content: [{ type: "text", text: "Hello" }],
       mode: "normal",
       sentAt: "2026-12-23T09:00:00Z",
       state: { status: "sending" },
@@ -114,22 +114,25 @@ test("a cancelled message was deleted if it was queued and stopped if it ran", (
 
 test("an edit that came too late is taken back", () => {
   relay({ type: "CUSTOM", name: "run_queued" });
-  edit("run-1", "Hello again");
-  expect(run()?.text).toBe("Hello again");
+  edit("run-1", [{ type: "text", text: "Hello again" }]);
+  expect(run()?.content).toEqual([{ type: "text", text: "Hello again" }]);
 
   receive({ type: "error", runId: "run-1", code: "not_queued" });
 
-  expect(run()).toMatchObject({ text: "Hello", notice: "too_late" });
+  expect(run()).toMatchObject({
+    content: [{ type: "text", text: "Hello" }],
+    notice: "too_late",
+  });
 });
 
 test("an edit that went through stays when a later button press comes too late", () => {
   relay({ type: "CUSTOM", name: "run_queued" });
-  edit("run-1", "Hello again");
+  edit("run-1", [{ type: "text", text: "Hello again" }]);
   act("run-1");
 
   receive({ type: "error", runId: "run-1", code: "not_queued" });
 
-  expect(run()?.text).toBe("Hello again");
+  expect(run()?.content).toEqual([{ type: "text", text: "Hello again" }]);
 });
 
 test("a button press that fails leaves the reply going", () => {

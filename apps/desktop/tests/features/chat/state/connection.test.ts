@@ -6,6 +6,7 @@ import {
   followUnanswered,
   sendMessage,
 } from "@/features/chat/state/connection";
+import { filePart } from "@/features/chat/lib/attachments";
 import { queryClient } from "@/shared/api/queryClient";
 
 class ServerSocket extends EventTarget {
@@ -93,11 +94,11 @@ test("the socket signs in first and again a minute before its token expires", as
 
 test("a dropped socket comes back and picks up each run where it stopped", async () => {
   const first = await ready(1);
-  sendMessage("thread-1", "Hello", "research");
+  sendMessage("thread-1", [{ type: "text", text: "Hello" }], "research");
   const sent = first.received.at(-1);
   expect(sent).toMatchObject({
     type: "message",
-    text: "Hello",
+    content: [{ type: "text", text: "Hello" }],
     threadId: "thread-1",
     mode: "research",
   });
@@ -119,7 +120,7 @@ test("a dropped socket comes back and picks up each run where it stopped", async
 });
 
 test("a message written while offline is sent once the socket is ready", async () => {
-  sendMessage("thread-1", "Hello", "normal");
+  sendMessage("thread-1", [{ type: "text", text: "Hello" }], "normal");
 
   const socket = await ready(1);
 

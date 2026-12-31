@@ -13,12 +13,12 @@ export type AppMessage =
   | {
       type: "message";
       id: string;
-      text: string;
+      content: ContentPart[];
       threadId: string;
       mode: Mode;
     }
   | { type: "resume"; runId: string; lastEventId: number }
-  | { type: "edit"; runId: string; text: string }
+  | { type: "edit"; runId: string; content: ContentPart[] }
   | { type: "cancel" | "delete" | "send_now"; runId: string };
 
 interface EventContext {
