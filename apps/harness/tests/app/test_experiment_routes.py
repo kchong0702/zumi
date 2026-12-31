@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from agent_runtime import AgentRuntime, GraphHandler, RunContext, RunStatus
+from agent_runtime import AgentRuntime, RunContext, RunHandler, RunStatus
 from e2b import AsyncSandbox, RateLimitException
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -913,7 +913,7 @@ async def _hold(
         while not release.is_set():
             await asyncio.sleep(0.05)
 
-    async with runtime.worker({"held": GraphHandler(run)}, concurrency=1):
+    async with runtime.worker({"held": RunHandler(run)}, concurrency=1):
         await runtime.runs.create(thread_id, "held", run_id=run_id, input=b"")
         while not release.is_set():
             await asyncio.sleep(0.05)
