@@ -154,8 +154,6 @@ def _graph(
                 [SnippetsMiddleware(reader)],
                 DeepResearchSettings(),
                 3,
-                settings.spend,
-                KeptUsage(settings.spend).spent_today,
             )
         ],
         routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
