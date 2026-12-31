@@ -56,6 +56,7 @@ from tests.conftest import (
     Realm,
     ScriptedChatModel,
     crash,
+    unstamped,
 )
 from tests.features.conftest import Event, _events, _rows, _runs, _text, _thread
 
@@ -667,7 +668,7 @@ def test_the_users_message_takes_zumis_thread_from_a_wake_and_hears_its_news(
     )
     told, asked = [m for m in zumi.requests[0] if m.type == "human"][-2:]
     assert get_notification_metadata(told)["data"]["status"] == "waiting"
-    assert asked.text == "Hello"
+    assert unstamped(asked.text) == "Hello"
     assert runs == [
         {"client_id": "zumi-channel", "status": "success"},
         {"client_id": "harness", "status": "interrupted"},

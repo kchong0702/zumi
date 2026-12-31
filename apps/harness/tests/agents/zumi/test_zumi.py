@@ -58,6 +58,7 @@ from tests.conftest import (
     crash,
     support_verdict,
     topic_tags,
+    unstamped,
 )
 from tests.features.conftest import Event, _ended, _events, _rows, _text, _thread
 from tests.infrastructure.sources.test_refresh import OLD, PAGE, Site
@@ -120,7 +121,7 @@ class HandingOverChatModel(ScriptedChatModel):
             return super()._generate(messages, stop, run_manager, **kwargs)
         self.handed_over.append(messages)
         human = next(m for m in reversed(messages) if m.type == "human")
-        text = human.text
+        text = unstamped(human.text)
         args = (
             {"task": text}
             if tool == "ask_research_agent"
@@ -406,7 +407,7 @@ def _run(
 
 
 def _humans(model: ScriptedChatModel, request: int) -> list[str]:
-    return [m.text for m in model.requests[request] if m.type == "human"]
+    return [unstamped(m.text) for m in model.requests[request] if m.type == "human"]
 
 
 def _system(model: ScriptedChatModel, request: int) -> str:
@@ -730,7 +731,9 @@ def test_a_later_normal_turn_sees_a_research_mode_answer(
         _run(client, realm, "Who wrote the first program?", mode="research")
         _run(client, realm, "What did I just ask?")
 
-    assert [(m.type, m.text) for m in zumi.requests[0] if m.type != "system"] == [
+    assert [
+        (m.type, unstamped(m.text)) for m in zumi.requests[0] if m.type != "system"
+    ] == [
         ("human", "Who wrote the first program?"),
         ("ai", ""),
         ("tool", "Ada Lovelace, in 1843."),
