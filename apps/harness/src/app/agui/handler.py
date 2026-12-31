@@ -10,7 +10,7 @@ from ag_ui.core import (
     RunFinishedInterruptOutcome,
     StateSnapshotEvent,
 )
-from agent_runtime import GraphHandler, RunContext, RunFailed, RunInterrupted
+from agent_runtime import RunContext, RunFailed, RunHandler, RunInterrupted
 from agent_runtime.langgraph import graph_config
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -171,10 +171,10 @@ def graph_handler(
     sessions: async_sessionmaker[AsyncSession],
     registry: RunRegistry | None,
     spend: SpendSettings,
-) -> GraphHandler:
+) -> RunHandler:
     """The handler that runs the served agent's runs and puts a run back in the queue
     after a brief database error"""
-    return GraphHandler(
+    return RunHandler(
         partial(_run, served, runner, sessions, registry, spend),
         retry_on=BRIEF_DATABASE_ERRORS,
     )
