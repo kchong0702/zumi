@@ -48,6 +48,7 @@ from tests.clients.test_zumi_api import (
     _zumi_api,
 )
 from tests.conftest import (
+    DAILY_LIMIT,
     DATABASE_URL,
     HINDSIGHT_URL,
     USER,
@@ -400,7 +401,7 @@ def _run(
             "threadId": _thread(client, realm),
             "runId": run_id or str(uuid4()),
             "messages": [{"id": "m", "role": "user", "content": text}],
-            "forwardedProps": props,
+            "forwardedProps": {"dailyLimit": DAILY_LIMIT, **props},
         },
     )
     return [event for _, event in _events(response)]
@@ -508,7 +509,7 @@ def test_the_client_gets_only_the_research_agents_answer_that_passed_its_checks(
                 "threadId": _thread(client, realm, *thread),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": "Who?"}],
-                "forwardedProps": {"mode": "research"},
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT, "mode": "research"},
             },
         )
         events = [event for _, event in _events(response)]
@@ -574,6 +575,7 @@ def test_a_runs_end_marks_cited_the_reads_its_answer_cites(
                 "threadId": _thread(client, realm, "note", "computing"),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": "Pods?"}],
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT},
             },
         )
         events = [event for _, event in _events(response)]
@@ -613,6 +615,7 @@ def test_the_research_agents_reasoning_and_tool_calls_stream_before_its_answer(
                 "threadId": _thread(client, realm, "note", "computing"),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": "Who?"}],
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT},
             },
         )
         events = [event for _, event in _events(response)]
@@ -758,7 +761,7 @@ def test_an_unknown_mode_or_prop_is_refused_before_anything_is_recorded(
                 "threadId": _thread(client, realm),
                 "runId": RUN_ID,
                 "messages": [{"id": "m", "role": "user", "content": "hi"}],
-                "forwardedProps": props,
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT, **props},
             },
         )
 
@@ -1503,6 +1506,7 @@ def _run_subject(client: TestClient, realm: Realm, subject: str, text: str) -> s
             "threadId": _thread(client, realm, "note", subject),
             "runId": run_id,
             "messages": [{"id": "m", "role": "user", "content": text}],
+            "forwardedProps": {"dailyLimit": DAILY_LIMIT},
         },
     )
     assert [event for _, event in _events(response)][-1]["type"] == "RUN_FINISHED"
@@ -1759,7 +1763,8 @@ def test_a_save_naming_no_research_agent_answer_in_the_thread_is_refused(
                 "runId": RUN_ID,
                 "messages": [{"id": "m", "role": "user", "content": "Save to wiki"}],
                 "forwardedProps": {
-                    "save": {"runId": greeted[0]["runId"], "messageId": answer}
+                    "dailyLimit": DAILY_LIMIT,
+                    "save": {"runId": greeted[0]["runId"], "messageId": answer},
                 },
             },
         )

@@ -27,7 +27,7 @@ from tests.agents.zumi.test_zumi import (
     _run,
     _system,
 )
-from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
+from tests.conftest import DAILY_LIMIT, DATABASE_URL, USER, Realm, ScriptedChatModel
 from tests.features.conftest import _events, _rows, _runs, _text, _thread
 
 pytestmark = [
@@ -120,7 +120,7 @@ def _approve(
                     "payload": {"type": "approve"},
                 }
             ],
-            "forwardedProps": props,
+            "forwardedProps": {"dailyLimit": DAILY_LIMIT, **props},
         },
     )
 

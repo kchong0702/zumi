@@ -16,7 +16,7 @@ from z0_guardrail import untrusted
 from src.core.config import get_settings
 from src.features.runs.schemas import RunInputWrite
 from src.infrastructure.sources.urls import links
-from tests.conftest import DATABASE_URL, Realm, ScriptedChatModel
+from tests.conftest import DAILY_LIMIT, DATABASE_URL, Realm, ScriptedChatModel
 from tests.features.conftest import _app, _ended, _run, _thread
 
 pytestmark = [
@@ -154,7 +154,7 @@ def test_the_calls_deepagents_makes_get_the_agent_protocol_shapes(
         "follow_up": "queue",
         "capabilities_off": [],
         "always_allowed_tools": [],
-        "daily_limit": None,
+        "daily_limit": DAILY_LIMIT,
     }
 
 
