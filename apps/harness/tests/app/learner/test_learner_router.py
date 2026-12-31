@@ -104,27 +104,29 @@ def test_a_check_answered_outside_a_run_is_marked_once_and_updates_the_topics_le
             client.portal.call(create_quiz, client.app.state.sessions, quiz)
 
         answered = client.post(
-            f"/learner/quizzes/{check}/answers",
+            f"/learner/quizzes/{check}/answers?dailyLimit=5",
             headers=realm.headers(),
             json=[{"question": 1, "choice": 1}],
         )
         levels = client.get("/learner/topics", headers=realm.headers())
         again = client.post(
-            f"/learner/quizzes/{check}/answers",
+            f"/learner/quizzes/{check}/answers?dailyLimit=5",
             headers=realm.headers(),
             json=[{"question": 1, "choice": 1}],
         )
         missing = client.post(
-            "/learner/quizzes/nope/answers",
+            "/learner/quizzes/nope/answers?dailyLimit=5",
             headers=realm.headers(),
             json=[{"question": 1, "choice": 1}],
         )
         opened = client.post(
-            f"/learner/quizzes/{open_quiz.id}/answers",
+            f"/learner/quizzes/{open_quiz.id}/answers?dailyLimit=5",
             headers=realm.headers(),
             json=[{"question": 1, "text": "To group containers"}],
         )
-        unanswered = client.post(f"/learner/quizzes/{check}/answers", json=[])
+        unanswered = client.post(
+            f"/learner/quizzes/{check}/answers?dailyLimit=5", json=[]
+        )
 
     assert answered.status_code == 200
     assert answered.json() == [{"question": 1, "right": True, "reason": "Right."}]
@@ -152,7 +154,7 @@ def test_two_answers_to_one_quiz_at_once_count_once(database: Engine, realm: Rea
             responses = await asyncio.gather(
                 *(
                     client.post(
-                        f"/learner/quizzes/{check}/answers",
+                        f"/learner/quizzes/{check}/answers?dailyLimit=5",
                         headers=realm.headers(),
                         json=[{"question": 1, "choice": choice}],
                     )
