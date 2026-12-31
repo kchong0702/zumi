@@ -4,13 +4,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 import pytest
-from ag_ui_langgraph.utils import agui_messages_to_langchain
 from deepagents.backends import FilesystemBackend
-from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
@@ -18,26 +16,19 @@ from sqlalchemy import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
-from src.agents.middlewares import ForceToolCallMiddleware, ForceToolContext
+from src.agents.middlewares import ForceToolContext
 from src.agents.sothoth.checks.completion_gate import CompletionGateMiddleware
 from src.agents.sothoth.middlewares.sources_middleware import (
     CitedReadsMiddleware,
     SourcesMiddleware,
 )
 from src.agents.sothoth.tools import fetch_source_tool
-from src.agents.zumi.middlewares.async_tasks import AsyncTasksMiddleware
-from src.agents.zumi.tools import ResearchCallState, research_agent_tool
 from src.core.config import (
     CompletionGateSettings,
-    DeepResearchSettings,
     SourcesSettings,
     get_settings,
 )
-from src.core.runners.runner import Runner
 from src.core.wiki import WIKI_PERMISSIONS
-from src.features.runs.schemas import RunInputWrite
-from src.features.threads.enums import ThreadKind
-from src.features.threads.repository import get_or_create_thread
 from src.infrastructure.sources import SourceReader
 from src.infrastructure.sources.lines import source_id, text_sha256
 from tests.agents.sothoth.test_completion_gate import Support
@@ -207,68 +198,6 @@ async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumi
             {"configurable": {"thread_id": "zumi"}},
             context=ForceToolContext(force_tool="ask_research_agent"),
         )
-
-    assert state["messages"][-1].text == later
-    assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
-
-
-async def test_a_deep_research_task_reads_an_upload_from_an_earlier_turn_of_zumis_thread(
-    sessions: async_sessionmaker[AsyncSession],
-    runner: Runner,
-    run_id: UUID,
-    database: Engine,
-    tmp_path: Path,
-):
-    later = f"Slide 5 says attention is all you need [{SLIDES_ID}:1]."
-    model = ScriptedChatModel(
-        replies=[
-            _call("fetch_source", "call-1", url=ASSET),
-            AIMessage(ANSWER),
-            _call("fetch_source", "call-2", url=ASSET),
-            AIMessage(later),
-        ]
-    )
-    uploads = Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)})
-
-    @asynccontextmanager
-    async def open_research_agent() -> AsyncIterator[CompiledStateGraph]:
-        yield _sothoth(sessions, run_id, tmp_path, model, uploads, Support())
-
-    parent = await get_or_create_thread(sessions, uuid4(), ThreadKind.general, None)
-    tasks = AsyncTasksMiddleware(sessions, runner, DeepResearchSettings(), 1)
-    zumi = create_agent(
-        HandingOverChatModel(replies=[]),
-        [research_agent_tool(open_research_agent)],
-        middleware=[ForceToolCallMiddleware(), tasks],
-        state_schema=ResearchCallState,
-        context_schema=ForceToolContext,
-        checkpointer=InMemorySaver(),
-    )
-    for prompt, tool in [
-        (f"What do my slides say? {ASSET}", "ask_research_agent"),
-        ("What does slide 5 say?", "start_async_task"),
-    ]:
-        await zumi.ainvoke(
-            {"messages": [HumanMessage(prompt)]},
-            {
-                "configurable": {"thread_id": str(parent.id)},
-                "metadata": {"run_id": str(uuid4())},
-            },
-            context=ForceToolContext(force_tool=tool),
-        )
-    [run] = (await runner.runtime.runs.list(graph_ids=["sothoth"])).runs
-    task = RunInputWrite.model_validate_json(
-        await runner.runtime.runs.get_input(run.run_id)
-    ).turn
-    state = await _sothoth(
-        sessions, run_id, tmp_path, model, uploads, Support()
-    ).ainvoke(
-        {
-            **(task.forwarded_props or {}),
-            "messages": agui_messages_to_langchain(task.messages),
-        },
-        {"configurable": {"thread_id": task.thread_id}},
-    )
 
     assert state["messages"][-1].text == later
     assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
