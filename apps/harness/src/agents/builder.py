@@ -41,6 +41,7 @@ def build_agent(
     middleware: Sequence[AgentMiddleware] = (),
     routes: Mapping[str, BackendProtocol] = {},
     permissions: Sequence[FilesystemPermission] = (),
+    context_schema: type | None = None,
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent that reads its skills and
     routes, writes only where permissions allow, and is offered skill_tools by skill"""
@@ -81,6 +82,7 @@ def build_agent(
         ],
         permissions=rules,
         backend=backend,
+        context_schema=context_schema,
         name=agent.name,
     )
     return built.with_config(recursion_limit=recursion_limit)

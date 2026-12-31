@@ -249,6 +249,7 @@ class ScriptedChatModel(BaseChatModel):
     requests: list[list[BaseMessage]] = Field(default_factory=list)
     offered_tools: list[set[str]] = Field(default_factory=list)
     tool_descriptions: dict[str, str] = Field(default_factory=dict)
+    tool_choices: list[object] = Field(default_factory=list)
 
     @property
     @override
@@ -265,6 +266,7 @@ class ScriptedChatModel(BaseChatModel):
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> Runnable:
         functions = [convert_to_openai_tool(tool)["function"] for tool in tools]
         self.offered_tools.append({function["name"] for function in functions})
+        self.tool_choices.append(kwargs.get("tool_choice"))
         self.tool_descriptions.update(
             {
                 function["name"]: function.get("description", "")
