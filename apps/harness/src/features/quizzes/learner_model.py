@@ -36,9 +36,13 @@ def topic_key(topic: str) -> str:
 
 
 def _scheduler(settings: LearnerSettings) -> Scheduler:
-    """FSRS aiming at known_retrievability, without fuzz"""
+    """FSRS aiming at known_retrievability, without fuzz, with only the last of its
+    default learning steps, so a pass puts a new topic in review and a fail in
+    learning"""
     return Scheduler(
-        desired_retention=settings.known_retrievability, enable_fuzzing=False
+        desired_retention=settings.known_retrievability,
+        learning_steps=Scheduler().learning_steps[-1:],
+        enable_fuzzing=False,
     )
 
 
@@ -54,23 +58,26 @@ def _card(card: TopicCardWrite) -> Card:
     )
 
 
-def _reviewed(
-    card: TopicCardWrite | None, passed: bool, at: datetime, settings: LearnerSettings
-) -> TopicCardWrite:
-    """card, a new one for none, reviewed with Good on a pass and Again on a fail"""
-    reviewed, _ = _scheduler(settings).review_card(
-        Card() if card is None else _card(card),
-        Rating.Good if passed else Rating.Again,
-        at,
-    )
+def _saved(card: Card) -> TopicCardWrite:
+    """The saved card of an FSRS card"""
     return TopicCardWrite(
-        state=reviewed.state,
-        step=reviewed.step,
-        stability=reviewed.stability,
-        difficulty=reviewed.difficulty,
-        due=reviewed.due,
-        last_review=reviewed.last_review,
+        state=card.state,
+        step=card.step,
+        stability=card.stability,
+        difficulty=card.difficulty,
+        due=card.due,
+        last_review=card.last_review,
     )
+
+
+def _reviewed(
+    card: TopicCardWrite, passed: bool, at: datetime, settings: LearnerSettings
+) -> TopicCardWrite:
+    """card reviewed with Good on a pass and Again on a fail"""
+    reviewed, _ = _scheduler(settings).review_card(
+        _card(card), Rating.Good if passed else Rating.Again, at
+    )
+    return _saved(reviewed)
 
 
 async def record_quiz(
@@ -86,6 +93,7 @@ async def record_quiz(
         sessions,
         user_id,
         topic_key(topic),
+        _saved(Card(due=at)),
         lambda card: _reviewed(card, passed, at, settings),
     )
 
@@ -98,8 +106,8 @@ async def get_levels(
     settings: LearnerSettings,
 ) -> list[TopicLevel]:
     """Each of topics' level now, or of every topic the user has a card on, up to
-    max_listed_topics, for none: new with no card, known while FSRS's retrievability
-    is above known_retrievability, else fading"""
+    max_listed_topics, for none: new with no card, known while the card is in review
+    and FSRS's retrievability is above known_retrievability, else fading"""
     keys = None if topics is None else [topic_key(topic) for topic in topics]
     cards = {
         card.topic: card
@@ -114,7 +122,8 @@ async def get_levels(
             level=Level.new
             if topic not in cards
             else Level.known
-            if scheduler.get_card_retrievability(_card(cards[topic]), now)
+            if cards[topic].state == State.Review
+            and scheduler.get_card_retrievability(_card(cards[topic]), now)
             > settings.known_retrievability
             else Level.fading,
         )
