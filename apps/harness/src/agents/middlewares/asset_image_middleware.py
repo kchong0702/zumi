@@ -18,7 +18,7 @@ _PICTURE = re.compile(r"!\[[^\]\n]*\]\(asset:([0-9a-f]{64})\)")
 """A picture the user attached, as its link in a message, holding its SHA-256"""
 
 
-class PicturesMiddleware(AgentMiddleware):
+class AssetImageMiddleware(AgentMiddleware):
     def __init__(self, read_upload: ReadUpload, settings: PicturesSettings) -> None:
         """Shows the model the pictures the user's messages attach, fetched once a run
         with read_upload"""

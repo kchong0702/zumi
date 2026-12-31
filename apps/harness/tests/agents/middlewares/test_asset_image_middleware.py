@@ -6,7 +6,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_openai import ChatOpenAI
 
-from src.agents.middlewares import PicturesMiddleware
+from src.agents.middlewares import AssetImageMiddleware
 from src.core.config import PicturesSettings
 from tests.conftest import ScriptedChatModel
 from tests.infrastructure.sources.test_reader import Uploads
@@ -39,7 +39,9 @@ async def _asked(
     model = ScriptedChatModel(replies=[AIMessage("A cat.")])
     agent = create_agent(
         model,
-        middleware=[PicturesMiddleware(uploads, PicturesSettings(max_shown=max_shown))],
+        middleware=[
+            AssetImageMiddleware(uploads, PicturesSettings(max_shown=max_shown))
+        ],
     )
     state = await agent.ainvoke({"messages": messages})
     return model.requests[0], state["messages"]
