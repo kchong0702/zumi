@@ -1,7 +1,5 @@
 mod error;
 
-use std::time::Duration;
-
 use futures_util::StreamExt;
 use keycloak_auth::AccessToken;
 use reqwest::{RequestBuilder, Response};
@@ -96,9 +94,7 @@ fn resume(interrupt_id: &str, payload: &Value) -> Value {
 pub(crate) struct Harness {
     http: reqwest::Client,
     url: String,
-    audience: String,
     max_event_bytes: usize,
-    cancel_timeout: Duration,
 }
 
 impl Harness {
@@ -106,18 +102,8 @@ impl Harness {
         Self {
             http,
             url: config.url.as_str().trim_end_matches('/').to_owned(),
-            audience: config.audience.clone(),
             max_event_bytes: config.max_event_bytes.get(),
-            cancel_timeout: config.cancel_timeout,
         }
-    }
-
-    pub(crate) fn audience(&self) -> &str {
-        &self.audience
-    }
-
-    pub(crate) fn cancel_timeout(&self) -> Duration {
-        self.cancel_timeout
     }
 
     fn events_of(&self, response: Response) -> Events {
