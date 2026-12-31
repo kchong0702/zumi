@@ -2,14 +2,14 @@ from collections.abc import AsyncGenerator
 from decimal import Decimal
 from typing import override
 
-import httpx
+import httpx2
 import pytest
+from fastmcp import FastMCP
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
-from src.agents.untrusted import untrusted_results
+from src.agents.untrusted import UntrustedResultsMiddleware
 from src.clients.mcp import load_tools
 from src.clients.zumi_api import RunTokenAuth
 from src.core.config import McpSettings, get_settings
@@ -25,8 +25,8 @@ class _NoTokens(RunTokenAuth):
 
     @override
     async def async_auth_flow(
-        self, request: httpx.Request
-    ) -> AsyncGenerator[httpx.Request, httpx.Response]:
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
         yield request
 
 
@@ -58,7 +58,7 @@ def _tried(provider: str, failed: bool, results: int = 0) -> dict[str, object]:
         (
             {"tried": [_tried("exa", True), _tried("public_sites", True)]},
             True,
-            [("exa", True, "0.007"), ("public_sites", True, "0")],
+            [(None, True, "0")],
         ),
         (
             {"provider": "brave", "results": []},
@@ -91,15 +91,14 @@ async def test_a_search_costs_each_provider_it_tried(
             update={"tool_prices": {**spend.tool_prices, "cohere": Decimal("0.002")}}
         )
     )
-    for url in _serve(server.streamable_http_app()):
-        tools = await load_tools(
-            McpSettings(url=url), _NoTokens(), (), [untrusted_results]
-        )
+    for url in _serve(server.http_app()):
+        tools = await load_tools(McpSettings(url=url), _NoTokens(), ())
         state = await create_agent(
             ScriptedChatModel(
                 replies=[_call("web_search", "call-1", query="pods"), AIMessage("Ok.")]
             ),
             tools,
+            middleware=[UntrustedResultsMiddleware(["web_search"])],
         ).ainvoke({"messages": [HumanMessage("Find pods.")]}, {"callbacks": [usage]})
 
     [result] = [m for m in state["messages"] if isinstance(m, ToolMessage)]
