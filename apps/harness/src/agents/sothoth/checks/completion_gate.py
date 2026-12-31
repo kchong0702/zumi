@@ -55,8 +55,7 @@ fenced code block"""
 
 NOTICE = "Couldn't verify:"
 """What starts the paragraph the gate puts first in an answer it shows with claims
-that failed it, listing each of them, and each rubric item a deep research report's
-grade still failed when grading stopped"""
+that failed it, listing each of them"""
 
 TOO_LONG = "This answer was too long to check; none of it is verified."
 """The paragraph the gate puts first in an answer it shows with more characters than
@@ -85,7 +84,6 @@ GateCheck = Literal[
     "plan_covered",
     "plan_answered",
     "note_written",
-    "rubric_met",
 ]
 """A check of the gate; answer_unfinished is the answer being empty or cut off, with
 no normalized_finish_reason or one but stop or tool_call, answer_length is it holding
@@ -93,8 +91,7 @@ more claims or characters than the gate checks, support_unchecked is the support
 check failing to run, not_retracted checks that Crossref records no cited DOI
 retracted and retraction_unchecked is Crossref failing to answer, plan_covered checks
 each sub-question of a deep research plan is marked, plan_answered that none is marked
-not_found, note_written that the run wrote the plan's note in the wiki and rubric_met,
-which the grader adds, that the report's last grade found no rubric item missing"""
+not_found and note_written that the run wrote the plan's note in the wiki"""
 
 Retraction = Literal["retracted", "not_retracted", "not_applicable", "unchecked"]
 """What Crossref says of a cited source's DOI: not_applicable for a source with no
@@ -479,36 +476,6 @@ def _notice(failing: Sequence[str], max_chars: int) -> str:
 def _failing(round_: GateRound) -> list[str]:
     """Each claim round_ checked that failed"""
     return [claim["claim"] for claim in round_["claims"] if claim["failures"]]
-
-
-def relisted(
-    answer: str, last: GateRound, missing: Sequence[str], max_chars: int
-) -> tuple[str, GateRound]:
-    """answer, as the gate's round last left it, with each rubric item of missing
-    listed after what last listed in its first paragraph, and last with them failing
-    rubric_met, so the gate's next round removes that paragraph whole"""
-    failing = _failing(last) if last["outcome"] == "unverified" else []
-    return _notice([*failing, *missing], max_chars) + answer.removeprefix(
-        _notice(failing, max_chars)
-    ), {
-        **last,
-        "outcome": "unverified",
-        "claims": [
-            *last["claims"],
-            *(
-                {
-                    "claim": item,
-                    "failures": [
-                        {
-                            "check": "rubric_met",
-                            "reason": "The report's last grade found it missing",
-                        }
-                    ],
-                }
-                for item in missing
-            ),
-        ],
-    }
 
 
 def _unmarked(answer: str, notice: str) -> str:
