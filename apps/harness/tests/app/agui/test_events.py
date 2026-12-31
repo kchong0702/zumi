@@ -84,9 +84,8 @@ async def _run(
     shared: SharedState | None = None,
     props: dict[str, object] | None = None,
 ) -> list[Event]:
-    """The events after RUN_STARTED of a run of text, with props as its forwarded
-    props, on thread, or of yes to the interrupt answer names, keeping its shared state
-    in shared"""
+    """The events after RUN_STARTED of a run of text with props on thread, or of yes to
+    the interrupt answer names, keeping its shared state in shared"""
     turn = RunAgentInput(
         thread_id=thread,
         run_id=run_id or str(uuid4()),

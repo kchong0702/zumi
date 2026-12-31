@@ -66,8 +66,7 @@ async def _terminal(
     ctx: RunContext,
 ) -> RunFinishedEvent | RunErrorEvent:
     """Sends the run's AG-UI events, stamped, and returns its terminal event, after the
-    saved shared state again when it failed or was cancelled after sending other state;
-    a wake runs only on news of its task"""
+    saved shared state again when it failed or was cancelled after sending other state"""
     if (
         run.client_id not in (HARNESS_CLIENT, WAKE_CLIENT)
         and registry is not None

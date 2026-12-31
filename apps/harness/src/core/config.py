@@ -73,7 +73,7 @@ class AppSettings(BaseModel):
     """Port to listen on"""
 
     url: HttpUrl = HttpUrl("http://127.0.0.1:8300")
-    """Where the harness is reached, which Zumi's deep research tasks call"""
+    """Where the harness is reached"""
 
     workers: int = 1
     """Number of uvicorn worker processes"""

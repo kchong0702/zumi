@@ -36,6 +36,5 @@ class Executable(BaseModel):
         [UUID, RunTokenAuth | None, UUID, Collection[str]],
         AbstractAsyncContextManager[CompiledStateGraph],
     ]
-    """Opens the agent's graph for one run with anything the run holds open, such as a
-    browser, given the run's id, its tokens, none without an MCP server, its user and
-    what the user switched off"""
+    """Opens the agent's graph for one run, given the run's id, its tokens, none without
+    an MCP server, its user and what the user switched off"""

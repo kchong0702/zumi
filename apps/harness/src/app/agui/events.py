@@ -120,8 +120,7 @@ async def agent_events(
     write_quiz, which hold the quiz's answers, run_resumed first when resumed, ending
     in RUN_FINISHED or RUN_ERROR, or raising a brief database error; keeps the saved
     shared state, as the run's state events update it, and the last sent one in
-    shared; with news, a wake's, the agent runs on the notification news finds in its
-    state, and the run finishes at once without one"""
+    shared; with news, a wake runs on the notification news finds, or finishes at once"""
     finished = False
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)

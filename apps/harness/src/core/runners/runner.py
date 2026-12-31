@@ -303,9 +303,8 @@ class Runner:
         return text or None
 
     async def handle_end(self, run: RuntimeRunRead) -> None:
-        """Records the run's end once, however often it is called, wakes its thread's
-        parent, checks its sources, has Hindsight keep the user's message of a run the
-        user sent and ends it at the registry"""
+        """Records the run's end once, wakes its thread's parent, checks its sources, has
+        Hindsight keep the user's message and ends the run at the registry"""
         written = RunInputWrite.model_validate_json(
             await self.runtime.runs.get_input(run.run_id)
         )
@@ -353,9 +352,8 @@ class Runner:
             await self._registry.end_run(run.run_id)
 
     async def wake(self, message: OutboxMessageRead) -> bool:
-        """Starts a run on the wake's thread, behind its other runs, naming the task
-        that woke it, with the user's settings of its latest run, unless the thread is
-        gone or waits for the user"""
+        """Starts a run on the wake's thread, behind its other runs, naming the task that
+        woke it, unless the thread is gone or waits for the user"""
         wake = ThreadWakePayload.model_validate_json(message.message)
         thread = await get_thread_by_id(self._sessions, wake.thread_id)
         if thread is None:
