@@ -1909,12 +1909,9 @@ def test_zumi_schedules_jobs_and_the_research_agent_cannot(
     schedule_tools = {"list_schedules", "create_schedule"}
 
     with _app(zumi, research, browser) as client:
-        client.put(
-            "/preferences",
-            headers=realm.headers(),
-            json={"approvals": "always_approve"},
+        events = _run(
+            client, realm, "Send me a brief every day at 8", approvals="always_approve"
         )
-        events = _run(client, realm, "Send me a brief every day at 8")
 
     assert zumi.offered_tools[0] == {
         "ask_research_agent",
@@ -1989,11 +1986,16 @@ def test_a_due_job_waits_for_the_running_answer_even_when_the_user_steers(
     zumi = WaitingChatModel(replies=[AIMessage("Hi!"), AIMessage("Sunny.")])
 
     with _app(zumi, zumi, browser) as client, ThreadPoolExecutor() as pool:
-        client.put("/preferences", headers=realm.headers(), json={"followUp": "steer"})
         running = pool.submit(_run, client, realm, "Hi", RUN_1)
         assert zumi.called.wait(5)
         due = pool.submit(
-            _run, client, realm, "Tell me the weather", RUN_2, source="schedule"
+            _run,
+            client,
+            realm,
+            "Tell me the weather",
+            RUN_2,
+            source="schedule",
+            followUp="steer",
         )
         _queued(client, realm, RUN_2)
         zumi.answers.set()

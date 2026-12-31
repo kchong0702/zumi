@@ -280,9 +280,14 @@ def _send(tool_call_id: str, **args: str) -> AIMessage:
 
 
 def _answer(
-    client: TestClient, realm: Realm, approval_id: str, payload: dict[str, object]
+    client: TestClient,
+    realm: Realm,
+    approval_id: str,
+    payload: dict[str, object],
+    **props: object,
 ) -> httpx.Response:
-    """The response to the user's button on the card approval_id"""
+    """The response to the user's button on the card approval_id, with forwardedProps
+    props"""
     return client.post(
         "/runs",
         headers=realm.headers(),
@@ -293,6 +298,7 @@ def _answer(
             "resume": [
                 {"interruptId": approval_id, "status": "resolved", "payload": payload}
             ],
+            "forwardedProps": props,
         },
     )
 
@@ -325,13 +331,6 @@ def _expire_cards(client: TestClient) -> None:
     app.state.approvals = app.state.approvals.model_copy(
         update={"expires_after": timedelta(microseconds=1)}
     )
-
-
-def _choose(client: TestClient, realm: Realm, mode: str) -> None:
-    """Sets when the user wants to be asked"""
-    client.put(
-        "/preferences", headers=realm.headers(), json={"approvals": mode}
-    ).raise_for_status()
 
 
 def test_an_email_waits_on_a_card_and_is_sent_once_the_user_allows_it(
@@ -523,7 +522,7 @@ def test_a_failed_check_asks_the_user(
     assert (card["status"], card["reason"]) == ("waiting", None)
 
 
-def test_an_always_allowed_email_is_sent_and_shown_until_the_user_turns_it_off(
+def test_an_always_allowed_email_is_sent_and_shown_while_the_user_allows_it(
     database: Engine, realm: Realm, mail_mcp: McpServer
 ):
     zumi = ScriptedChatModel(
@@ -542,17 +541,10 @@ def test_an_always_allowed_email_is_sent_and_shown_until_the_user_turns_it_off(
         _streamed(
             _answer(client, realm, card["id"], {"type": "approve", "always": True})
         )
-        allowed = client.get("/approvals/always-allowed", headers=realm.headers())
-        _run(client, realm, "Again, shorter")
-        off = client.delete(
-            "/approvals/always-allowed/gmail_send_message", headers=realm.headers()
-        )
-        left = client.get("/approvals/always-allowed", headers=realm.headers())
+        _run(client, realm, "Again, shorter", alwaysAllowedTools=["gmail_send_message"])
         _run(client, realm, "Once more")
         statuses = _statuses(client, realm)
 
-    assert allowed.json() == ["gmail_send_message"]
-    assert off.json() == left.json() == []
     assert statuses == ["allowed", "always", "waiting"]
     assert len(mail_mcp.ran) == 2
 
@@ -575,7 +567,9 @@ def test_an_always_allowed_email_that_fails_is_not_shown_as_sent(
         _streamed(
             _answer(client, realm, card["id"], {"type": "approve", "always": True})
         )
-        failed = _run(client, realm, "Email nobody")
+        failed = _run(
+            client, realm, "Email nobody", alwaysAllowedTools=["gmail_send_message"]
+        )
         statuses = _statuses(client, realm)
 
     assert _text(failed) == "It failed."
@@ -601,8 +595,7 @@ def test_the_users_mode_decides_whether_an_email_they_asked_for_waits(
     zumi = ScriptedChatModel(replies=[_send("c1", **EMAIL), AIMessage("Sent.")])
 
     with _app(zumi, ScriptedChatModel(replies=[_verdict("explicit")]))[0] as client:
-        _choose(client, realm, mode)
-        _run(client, realm, "Email Ali I'm late")
+        _run(client, realm, "Email Ali I'm late", approvals=mode)
         [shown] = _cards(client, realm)
 
     assert len(mail_mcp.ran) == ran
@@ -620,10 +613,9 @@ def test_a_job_is_scheduled_after_a_yes_when_the_user_wants_every_action_asked(
     )
 
     with _app(zumi)[0] as client:
-        _choose(client, realm, "ask")
-        _run(client, realm, "Brief me every day")
+        _run(client, realm, "Brief me every day", approvals="ask")
         [card] = _cards(client, realm)
-        _run(client, realm, "yes", approval=card["id"])
+        _run(client, realm, "yes", approval=card["id"], approvals="ask")
 
     assert card["status"] == "waiting"
     assert mail_mcp.ran == ["scheduled Brief me at 08:00"]
@@ -640,8 +632,7 @@ def test_deleting_an_event_asks_whatever_the_user_chose(
     )
 
     with _app(zumi)[0] as client:
-        _choose(client, realm, "always_approve")
-        _run(client, realm, "Delete lunch")
+        _run(client, realm, "Delete lunch", approvals="always_approve")
         [card] = _cards(client, realm)
         always = _answer(client, realm, card["id"], {"type": "approve", "always": True})
         ran_before = list(mail_mcp.ran)
@@ -802,8 +793,7 @@ def test_an_action_on_something_that_cannot_be_read_is_not_done(
     )
 
     with _app(zumi)[0] as client:
-        _choose(client, realm, mode)
-        _run(client, realm, "Delete lunch")
+        _run(client, realm, "Delete lunch", approvals=mode)
         cards = _cards(client, realm)
 
     assert cards == []
@@ -896,12 +886,10 @@ def test_a_page_of_messages_brings_only_the_cards_of_its_runs(
     )
 
     with _app(zumi)[0] as client:
-        _choose(client, realm, "always_approve")
-        _run(client, realm, "Email Ali I'm late")
-        _choose(client, realm, "ask")
-        _run(client, realm, "Again, then shorter")
+        _run(client, realm, "Email Ali I'm late", approvals="always_approve")
+        _run(client, realm, "Again, then shorter", approvals="ask")
         [asked] = _cards(client, realm, limit=1)
-        _answer(client, realm, asked["id"], {"type": "approve"})
+        _answer(client, realm, asked["id"], {"type": "approve"}, approvals="ask")
         [message] = client.get(
             f"/threads/{asked['threadId']}/messages",
             params={"limit": 1},
