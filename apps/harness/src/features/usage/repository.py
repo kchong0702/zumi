@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.features.runs.models import Run, RunModelUsage, RunToolUsage
 from src.features.threads.enums import MessageRole, ThreadKind
 from src.features.threads.models import Message, Thread
+from src.features.threads.selects import message_text
 
 
 def _day(usage: type[RunModelUsage | RunToolUsage]) -> ColumnElement[date]:
@@ -111,7 +112,7 @@ async def list_top_runs(
             Run.id,
             Run.thread_id,
             Thread.kind,
-            select(Message.content)
+            select(message_text(Message.content))
             .where(Message.run_id == Run.id, Message.role == MessageRole.user)
             .order_by(Message.created_at)
             .limit(1)

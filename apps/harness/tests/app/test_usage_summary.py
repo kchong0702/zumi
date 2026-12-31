@@ -63,7 +63,7 @@ def _used(
                         text(
                             "INSERT INTO messages (id, thread_id, run_id, role,"
                             " content) VALUES (gen_random_uuid(), :thread, :run, :role,"
-                            " :content)"
+                            " to_jsonb(CAST(:content AS text)))"
                         ),
                         {
                             "thread": thread,
