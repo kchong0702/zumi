@@ -49,6 +49,7 @@ pub(crate) struct UsageSummary {
     models: Vec<ModelCost>,
     tools: Vec<ToolCost>,
     top_runs: Vec<RunCost>,
-    default_daily_limit: f64,
+    #[serde(default)]
+    pub(crate) default_daily_limit: f64,
     currency: String,
 }

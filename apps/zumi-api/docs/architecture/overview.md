@@ -213,7 +213,7 @@ What the user knows is the harness's learner model. The service checks, exchange
 
 - **Topics.** Every topic the user has a level in: `[{"topic","level"}]`, where `level` is `new`, `claimed`, `known` or `fading`. The wiki doesn't record which topic a note is about, so the app shows the level of the topic named like the note's title or file name, ignoring case, and `new` without one.
 - **Quizzes.** The quizzes and check questions written in one chat, oldest first: `[{"id","runId","topic","check","questions":[{"question","options","answer"}],"level"}]`. `check` is true for one optional question after an answer. `options` is empty for an open question. `answer` is null until the user answers, then `{"choice","text","right","reason"}`, so the right answer of an unanswered question never leaves the harness. `level` is null until every question has an answer, then the level the result gave the topic.
-- **Quiz answers.** Records answers given outside a run, one or more at a time, and answers `[{"question","right","reason"}]`. A choice question takes the option as `choice`, and an open one the user's words as `text`, which a model marks, so the call may take up to `[harness] answer_timeout`, 60 seconds. `question` and `choice` count from 1. At the user's daily limit answers with an open one among them are refused, none recorded. The topic's level changes once the quiz's last question is answered.
+- **Quiz answers.** Records answers given outside a run, one or more at a time, and answers `[{"question","right","reason"}]`. A choice question takes the option as `choice`, and an open one the user's words as `text`, which a model marks, so the call may take up to `[harness] answer_timeout`, 60 seconds. `question` and `choice` count from 1. The service sends the harness the user's daily limit, from their [preferences](#preferences), as the query `dailyLimit`, and at it answers with an open one among them are refused, none recorded. The topic's level changes once the quiz's last question is answered.
 
 Errors are those of [chat history](#chat-history), with these besides:
 
@@ -225,6 +225,7 @@ Errors are those of [chat history](#chat-history), with these besides:
 | 502    | `topics_not_loaded`    | The exchange or the harness failed on the topics  |
 | 502    | `quizzes_not_loaded`   | The exchange or the harness failed on the quizzes |
 | 502    | `answers_not_recorded` | The exchange or the harness failed on the answers |
+| 503    | `answers_not_recorded` | The user's daily limit couldn't be read           |
 
 ## Approvals
 
@@ -243,13 +244,13 @@ Errors are those of [chat history](#chat-history), with 502 `approvals_not_loade
 
 ## Usage
 
-`GET /api/usage` answers what the user's runs used and cost in the last 30 UTC days, today included, for the app's Usage page. It takes no query. The harness adds it up on each request (its `GET /usage`); the service checks, exchanges and sends the request on as for chat history, and keeps no copy: `{"days","models","tools","topRuns","defaultDailyLimit","currency"}`.
+`GET /api/usage` answers what the user's runs used and cost in the last 30 UTC days, today included, for the app's Usage page. It takes no query. The harness adds it up on each request (its `GET /usage`); the service checks, exchanges and sends the request on as for chat history, and keeps no copy: `{"days","models","tools","topRuns","defaultDailyLimit","currency"}`, where the service adds `defaultDailyLimit` itself.
 
 - **Days.** `[{"day","runs","cost"}]`, one for every day, oldest first, `day` such as `2026-12-26`.
 - **Models.** `[{"agent","model","tokens","cost"}]`, most expensive first. `tokens` is input and output together, and `model` is null when the harness doesn't know it.
 - **Tools.** `[{"tool","provider","calls","failures","cost"}]`, most expensive first. `provider` is null for a tool that reports none, and `cost` is null for one without a price.
 - **Top runs.** `[{"runId","threadId","kind","question","finishedAt","tokens","cost"}]`, the 5 most expensive runs that still exist. `question` is the user's text, null for a run without one.
-- **Default limit.** `defaultDailyLimit` is the limit of a user who set none, from the harness's own config. A daily limit the user set is in the [preferences](#preferences), and runs get `[preferences] default_daily_limit` when they set none, so keep the two defaults the same until the harness takes it from each run's settings.
+- **Default limit.** `defaultDailyLimit` is `[preferences] default_daily_limit`, the limit of a user who set none, the one default: a daily limit the user set is in the [preferences](#preferences), and every run, quiz answer and experiment run the service sends the harness carries the user's limit, or this default when they set none.
 - **Currency.** `currency`, such as `USD`, is the one of every amount here and of the limits.
 
 Errors are those of [chat history](#chat-history), with 502 `usage_not_loaded` when the usage can't be loaded.

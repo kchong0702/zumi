@@ -40,7 +40,6 @@ async fn passes_the_users_usage_through() {
                 "cost": 0.0
             }
         ],
-        "defaultDailyLimit": 5.0,
         "currency": "USD"
     }"#;
 
@@ -48,8 +47,11 @@ async fn passes_the_users_usage_through() {
 
     let (status, body) = env.send(Method::GET, "/api/usage", None).await;
 
+    let mut expected = serde_json::from_str::<Value>(summary).unwrap();
+    expected["defaultDailyLimit"] = json!(5.0);
+
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body, serde_json::from_str::<Value>(summary).unwrap());
+    assert_eq!(body, expected);
 
     let requests = env.harness.requests();
 
