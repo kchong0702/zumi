@@ -1,21 +1,25 @@
+import operator
 from collections.abc import Awaitable, Callable
-from typing import Any, override
+from typing import Annotated, Any, NotRequired, override
 
-from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
+from langchain.agents.middleware import AgentMiddleware, AgentState, ToolCallRequest
 from langchain_core.messages import ToolMessage
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 from pydantic import ValidationError
 from z0_guardrail import AGENT_TRUST, Origin
 
+from src.agents.sothoth.checks.evidence import evidence_lines
 from src.agents.sothoth.checks.repairs import repairing
 from src.agents.sothoth.middlewares.deep_research import RESEARCHER
-from src.agents.sothoth.middlewares.note_plan_middleware import (
-    FoundLinesState,
-    evidence_lines,
-)
 from src.agents.sothoth.subagents.researcher.agent import Findings
 from src.infrastructure.sources import SourceReader
+
+
+class FoundLinesState(AgentState):
+    found_lines: Annotated[NotRequired[list[str]], operator.add]
+    """The snapshot lines deep research's researchers returned in their findings,
+    each src_<id>:<start>-<end>"""
 
 
 class TagEvidenceMiddleware(AgentMiddleware[FoundLinesState]):

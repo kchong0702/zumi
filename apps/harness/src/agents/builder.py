@@ -8,6 +8,8 @@ from deepagents.backends import (
     FilesystemBackend,
     StateBackend,
 )
+from deepagents.graph import DeepAgentState
+from deepagents.middleware.filesystem import FilesystemMiddleware, FsToolName
 from deepagents.middleware.skills import SkillsMiddleware
 from deepagents.middleware.subagents import SubAgent
 from deepagents.middleware.summarization import create_summarization_middleware
@@ -49,10 +51,13 @@ def build_agent(
     routes: Mapping[str, BackendProtocol] = {},
     permissions: Sequence[FilesystemPermission] = (),
     context_schema: type | None = None,
+    state_schema: type[DeepAgentState] | None = None,
+    file_tools: Sequence[FsToolName] | None = None,
     prompt: str = "",
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent, its system prompt followed by
-    prompt, offered skill_tools by skill and summarizing on summarization_model"""
+    prompt, offered skill_tools by skill, file_tools or every file tool, and
+    summarizing on summarization_model"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
@@ -63,6 +68,11 @@ def build_agent(
         *permissions,
         FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
     ]
+    files = (
+        []
+        if file_tools is None
+        else [FilesystemMiddleware(backend=backend, tools=list(file_tools))]
+    )
 
     built = create_deep_agent(
         model=model,
@@ -71,6 +81,7 @@ def build_agent(
             filter(None, [read_prompt(agent.system_prompt), prompt])
         ),
         middleware=[
+            *files,
             *(
                 []
                 if summarization_model is None
@@ -96,10 +107,14 @@ def build_agent(
                 else []
             ),
         ],
-        subagents=list(subagents),
+        subagents=[
+            {**subagent, "middleware": [*files, *subagent.get("middleware", [])]}
+            for subagent in subagents
+        ],
         permissions=rules,
         backend=backend,
         context_schema=context_schema,
+        state_schema=state_schema,
         name=agent.name,
     )
     return built.with_config(recursion_limit=recursion_limit)
