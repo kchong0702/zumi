@@ -76,39 +76,39 @@ flowchart LR
 
 The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                                                    |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | The binary: reads `.env`, loads the config, starts telemetry and runs `cli`                                                              |
-| `cli`           | `Cli`: reads a command, `migrate` or `delete-old-wiki-tokens`, and runs it, or serves without one                                        |
-| `lib.rs`        | The module list and the public names                                                                                                     |
-| `server`        | Builds the state and the router, starts the background loops, listens on `[app]`, serves and stops cleanly, letting open requests finish |
-| `background`    | `Background`: the tasks that run outside a request, and the signal that stops the loops among them                                       |
-| `router`        | `router()`, which mounts each feature's routes on `AppState`, under `/health` and `/api`                                                 |
-| `state`         | `AppState`: builds what the features share; a handler takes only the part it needs                                                       |
-| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                                     |
-| `telemetry`     | The workspace crate for logs, traces and metrics                                                                                         |
-| `tls`           | The TLS provider that every `reqwest` 0.13 client needs, set before the first one is built                                               |
-| `db`            | `connect`, the pool on the `zumi_api` schema, and `migrate`, which creates the schema and applies the embedded migrations                |
-| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                            |
-| `clients`       | `clients::harness` calls the harness and answers its `Error`; `clients::storage` is the private S3 bucket of `sources` and `uploads`     |
-| `domain`        | The types several modules share: `ThreadKind`, `Thread`, `NewThread`, `ApprovalMode`, `FollowUp` and a run's `Settings`                  |
-| `history`       | The thread, chat history and deep research routes and their wire types                                                                   |
-| `preferences`   | The user's preferences and always-allowed tools in `preferences`, their routes, and the settings each run gets                           |
-| `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `clients::harness`                                             |
-| `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `clients::harness`                         |
-| `approvals`     | The approval list, sent to the harness through `clients::harness`                                                                        |
-| `usage`         | The usage route, sent to the harness through `clients::harness`, and the always-allowed routes, served from `preferences`                |
-| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools, connected and memory tools and the rerun dedupe                                  |
-| `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                                       |
-| `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
-| `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                                                 |
-| `uploads`       | The files users attach in the chat: keeping, opening and deleting one, and handing it to a run of its user                               |
-| `schedules`     | The user's scheduled jobs: their routes, when each runs next, and the loop that starts the due ones                                      |
-| `refreshes`     | `Refreshes`, which reads `citations.refresh` from NATS and starts a run for each changed source a user cites                             |
-| `marketplace`   | The catalog of skills and MCP servers, what each user installed or connected, and the skills their runs get                              |
-| `connections`   | The accounts users connect: one adapter file per provider, their encrypted tokens and refreshing them                                    |
-| `vault`         | The encryption of offline tokens and connected accounts' tokens                                                                          |
-| `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness                             |
+| Module          | Holds                                                                                                                                           |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`       | The binary: reads `.env`, loads the config, starts telemetry and runs `cli`                                                                     |
+| `cli`           | `Cli`: reads a command, `migrate` or `delete-old-wiki-tokens`, and runs it, or serves without one                                               |
+| `lib.rs`        | The module list and the public names                                                                                                            |
+| `server`        | Builds the state and the router, starts the background loops, listens on `[app]`, serves and stops cleanly, letting open requests finish        |
+| `background`    | `Background`: the tasks that run outside a request, and the signal that stops the loops among them                                              |
+| `router`        | `router()`, which mounts each feature's routes on `AppState`, under `/health` and `/api`                                                        |
+| `state`         | `AppState`: builds what the features share; a handler takes only the part it needs                                                              |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                                            |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                                                                |
+| `tls`           | The TLS provider that every `reqwest` 0.13 client needs, set before the first one is built                                                      |
+| `db`            | `connect`, the pool on the `zumi_api` schema, and `migrate`, which creates the schema and applies the embedded migrations                       |
+| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                                   |
+| `clients`       | `clients::harness` calls the harness and answers its `Error`; `clients::storage` is the private S3 bucket of `sources` and `uploads`            |
+| `domain`        | The types several modules share: `ThreadKind`, `Thread`, `NewThread`, `ApprovalMode`, `FollowUp` and a run's `Settings`                         |
+| `history`       | The thread, chat history and deep research routes and their wire types                                                                          |
+| `preferences`   | The user's preferences and always-allowed tools in `preferences`, their routes, the channel service's two routes and the settings each run gets |
+| `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `clients::harness`                                                    |
+| `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `clients::harness`                                |
+| `approvals`     | The approval list, sent to the harness through `clients::harness`                                                                               |
+| `usage`         | The usage route, sent to the harness through `clients::harness`, and the always-allowed routes, served from `preferences`                       |
+| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools, connected and memory tools and the rerun dedupe                                         |
+| `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                                              |
+| `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                                  |
+| `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                                                        |
+| `uploads`       | The files users attach in the chat: keeping, opening and deleting one, and handing it to a run of its user                                      |
+| `schedules`     | The user's scheduled jobs: their routes, when each runs next, and the loop that starts the due ones                                             |
+| `refreshes`     | `Refreshes`, which reads `citations.refresh` from NATS and starts a run for each changed source a user cites                                    |
+| `marketplace`   | The catalog of skills and MCP servers, what each user installed or connected, and the skills their runs get                                     |
+| `connections`   | The accounts users connect: one adapter file per provider, their encrypted tokens and refreshing them                                           |
+| `vault`         | The encryption of offline tokens and connected accounts' tokens                                                                                 |
+| `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness                                    |
 
 ## Libraries
 
@@ -237,7 +237,7 @@ The harness keeps each action Zumi asked the user about. The app answers one thr
 | `DELETE /api/approvals/always-allowed/{tool}` | none                          | none, from `preferences` |
 
 - **Approvals.** The actions that belong to one page of a chat's messages, oldest first. `before` and `limit` name the page as for the [messages](#chat-history), so each page of messages brings its own, and one that waits is on the newest: `[{"id","runId","threadId","status","card"}]`. `card` is the A2UI message that shows the action, passed on as the harness made it, and null when the app can't draw it. The app's `A2UI-Renderer-Capabilities` header, which says what it can draw, goes to the harness too (see its [approvals](../../../harness/docs/architecture/overview.md#approvals)). `status` is `waiting` while it needs the user, `allowed`, `denied`, `replaced` or `expired` once settled, and `auto` or `always` for one that ran without asking: `always` since the user always allows its tool, `auto` by the checker or the user's mode.
-- **Always allowed.** The names of the tools that no longer ask, such as `gmail_send_message`, from the user's `always_allowed_tools`. `DELETE` makes one ask again and answers those left. A name with anything but letters, digits, `_` and `-` is 404 before Postgres is asked. Nothing adds a tool yet: the app's `always_allow` answer goes to the harness through the channel service, not through this service.
+- **Always allowed.** The names of the tools that no longer ask, such as `gmail_send_message`, from the user's `always_allowed_tools`. `DELETE` makes one ask again and answers those left. A name with anything but letters, digits, `_` and `-` is 404 before Postgres is asked. The app's `always_allow` answer goes to the harness through the channel service, which then adds the tool with [`PUT /api/users/{userId}/always-allowed/{tool}`](#preferences).
 
 Errors are those of [chat history](#chat-history), with 502 `approvals_not_loaded` when the approvals can't be loaded, and 503 `approvals_not_loaded` when the always-allowed tools can't be read and 503 `always_allowed_not_changed` when one can't be turned off, while Postgres can't be reached.
 
@@ -249,7 +249,7 @@ Errors are those of [chat history](#chat-history), with 502 `approvals_not_loade
 - **Models.** `[{"agent","model","tokens","cost"}]`, most expensive first. `tokens` is input and output together, and `model` is null when the harness doesn't know it.
 - **Tools.** `[{"tool","provider","calls","failures","cost"}]`, most expensive first. `provider` is null for a tool that reports none, and `cost` is null for one without a price.
 - **Top runs.** `[{"runId","threadId","kind","question","finishedAt","tokens","cost"}]`, the 5 most expensive runs that still exist. `question` is the user's text, null for a run without one.
-- **Default limits.** `defaultRunLimit` and `defaultDailyLimit` are the limits of a user who set none, from the harness's own config. A daily limit the user set is in the [preferences](#preferences), and runs get `[preferences] default_daily_limit` when they set none, so keep the two defaults the same until the harness reads it from this service.
+- **Default limits.** `defaultRunLimit` and `defaultDailyLimit` are the limits of a user who set none, from the harness's own config. A daily limit the user set is in the [preferences](#preferences), and runs get `[preferences] default_daily_limit` when they set none, so keep the two defaults the same until the harness takes it from each run's settings.
 - **Currency.** `currency`, such as `USD`, is the one of every amount here and of the limits.
 
 Errors are those of [chat history](#chat-history), with 502 `usage_not_loaded` when the usage can't be loaded.
