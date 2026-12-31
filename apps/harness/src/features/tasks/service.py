@@ -3,11 +3,12 @@ from functools import cache
 from pathlib import Path
 from string import Template
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from ag_ui.core import ImagePart, RunAgentInput, TextInputContent, UserMessage
 from agent_runtime import (
     MultitaskStrategy,
+    RunOnOtherThread,
     RunStatus,
     ThreadNotFound,
     ThreadNotIdle,
@@ -178,10 +179,10 @@ class TaskService:
         return await self._thread_read(await self._owned(user_id, thread_id))
 
     async def create_run(
-        self, user_id: UUID, thread_id: UUID, run: RunCreate
+        self, user_id: UUID, thread_id: UUID, zumi_run_id: UUID, run: RunCreate
     ) -> TaskRunRead:
-        """Queues Sothoth on the message with the parent thread's pictures it names
-        and user settings; 404 for another graph, 409 with Research off or busy"""
+        """Queues Sothoth on the message once per message of zumi_run_id, else returns
+        that run; 404 for another graph, 409 with Research off or busy"""
         if run.assistant_id != RESEARCH_GRAPH:
             raise NotFound(f"No assistant {run.assistant_id}")
         parent = (await self._owned(user_id, thread_id)).parent_thread_id
@@ -205,7 +206,7 @@ class TaskService:
                 if isinstance(part, ImagePart) and f"asset:{part.source.value}" in text
             }.values(),
         ]
-        run_id = str(uuid7())
+        run_id = str(uuid5(parent, f"{zumi_run_id}/{text}"))
         try:
             created = await self._runner.start_run(
                 RESEARCH_GRAPH,
@@ -242,6 +243,10 @@ class TaskService:
             )
         except ThreadNotIdle as error:
             raise Conflict(f"Thread {thread_id} has a run") from error
+        except RunOnOtherThread:
+            existing = await self._runner.runtime.runs.get(UUID(run_id))
+            [kept] = await list_runs(self._sessions, [existing], user_id)
+            return _task_run(kept, existing)
         [kept] = await list_runs(self._sessions, [created.run], user_id)
         return _task_run(kept, created.run)
 

@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Security, status
+from fastapi import APIRouter, Depends, Header, Query, Request, Security, status
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.auth.dependencies import current_user
@@ -64,11 +64,13 @@ async def get_thread(
 async def create_run(
     thread_id: UUID,
     run: RunCreate,
+    zumi_run_id: Annotated[UUID, Header(alias="Run-Id")],
     user: Annotated[User, Security(current_user, scopes=["tasks"])],
     service: Annotated[TaskService, Depends(get_task_service)],
 ) -> TaskRunRead:
-    """Queues the research agent on the message on the caller's task thread"""
-    return await service.create_run(user.id, thread_id, run)
+    """Queues the research agent on the message on the caller's task thread, once
+    per message of the caller's Zumi run Run-Id"""
+    return await service.create_run(user.id, thread_id, zumi_run_id, run)
 
 
 @router.get("/threads/{thread_id}/runs")

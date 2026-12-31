@@ -113,7 +113,11 @@ def test_the_calls_deepagents_makes_get_the_agent_protocol_shapes(
                 "after": await sdk.runs.get(thread["thread_id"], run["run_id"]),
             }
 
-        made = _sdk(client, realm.headers(scope="openid tasks"), calls)
+        made = _sdk(
+            client,
+            {**realm.headers(scope="openid tasks"), "Run-Id": str(uuid4())},
+            calls,
+        )
         runtime = cast(FastAPI, client.app).state.runner.runtime
         written = RunInputWrite.model_validate_json(
             client.portal.call(runtime.runs.get_input, UUID(made["run"]["run_id"]))
@@ -156,6 +160,49 @@ def test_the_calls_deepagents_makes_get_the_agent_protocol_shapes(
         "always_allowed_tools": [],
         "daily_limit": DAILY_LIMIT,
     }
+
+
+def test_a_zumi_run_that_starts_its_task_again_gets_the_run_it_started(
+    database: Engine, realm: Realm
+):
+    with TestClient(_app(ScriptedChatModel(replies=[AIMessage("Done.")]))) as client:
+        parent = _thread(client, realm)
+        first_task, retried_task, later_task = (
+            _task(client, realm, parent) for _ in "abc"
+        )
+        zumi_run = str(uuid4())
+
+        def start(task: str, run_id: str) -> httpx.Response:
+            return client.post(
+                f"/tasks/threads/{task}/runs",
+                headers={**realm.headers(scope="tasks"), "Run-Id": run_id},
+                json={
+                    "assistant_id": "sothoth",
+                    "input": {"messages": [{"role": "user", "content": TASK}]},
+                },
+            )
+
+        first = start(first_task, zumi_run).json()
+        again = start(first_task, zumi_run).json()
+        retried = start(retried_task, zumi_run).json()
+        later = start(later_task, str(uuid4())).json()
+        unnamed = client.post(
+            f"/tasks/threads/{later_task}/runs",
+            headers=realm.headers(scope="tasks"),
+            json={
+                "assistant_id": "sothoth",
+                "input": {"messages": [{"role": "user", "content": TASK}]},
+            },
+        )
+
+    assert again == first
+    assert (retried["run_id"], retried["thread_id"]) == (
+        first["run_id"],
+        first_task,
+    )
+    assert later["run_id"] != first["run_id"]
+    assert later["thread_id"] == later_task
+    assert unnamed.status_code == 422
 
 
 @pytest.mark.parametrize(
