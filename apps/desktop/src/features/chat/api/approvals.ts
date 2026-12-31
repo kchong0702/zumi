@@ -1,7 +1,7 @@
 import { http } from "@/shared/api/http";
 import { pageQuery } from "./chat";
 
-export type ApprovalMode = "auto" | "manual";
+export type ApprovalMode = "ask" | "auto" | "always_approve";
 
 export interface Preferences {
   followUp: "queue" | "steer";
@@ -22,6 +22,7 @@ export interface Approval {
   tool: string;
   args: Record<string, unknown>;
   target: Record<string, unknown> | null;
+  reason: string | null;
   question: ApprovalQuestion | null;
   canAlwaysAllow: boolean;
   status:

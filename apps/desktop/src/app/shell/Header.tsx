@@ -1,7 +1,7 @@
 import { PanelLeftOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useMatch } from "react-router";
-import { CommandsButton, capabilityAt } from "@/features/navigation";
+import { capabilityAt } from "@/features/navigation";
 import { NoteName, useNotesPanelStore } from "@/features/notes";
 import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
@@ -44,7 +44,6 @@ export default function Header() {
           )}
         </span>
       </div>
-      <CommandsButton className={button.outline} />
     </header>
   );
 }
