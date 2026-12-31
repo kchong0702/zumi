@@ -87,13 +87,15 @@ async def _events(graph: CompiledStateGraph, question: str) -> list[dict[str, An
     ]
 
 
-async def test_an_experiment_runs_shows_a_card_and_its_cited_result_is_rendered(
+async def test_an_experiment_runs_shows_a_card_and_its_cited_result_passes(
     sessions: async_sessionmaker[AsyncSession],
     run_id: UUID,
     tmp_path: Path,
     tools: list[BaseTool],
 ):
-    answer = "Nine in ten numbers aren't multiples of ten, a share of [run_1:accuracy]."
+    answer = (
+        "Nine in ten numbers aren't multiples of ten, a share of 0.9 [run_1:accuracy]."
+    )
     model = ScriptedChatModel(
         replies=[
             DECLARE,
@@ -125,16 +127,13 @@ async def test_an_experiment_runs_shows_a_card_and_its_cited_result_is_rendered(
             "agent",
         )
     ]
-    assert final["messages"][-1].text == (
-        "Nine in ten numbers aren't multiples of ten, a share of \u20660.9\u2069 "
-        "[run_1:accuracy]."
-    )
+    assert final["messages"][-1].text == answer
     assert _outcomes(final) == ["passed"]
     assert support.asked == [(answer, ["[run_1:accuracy] accuracy = 0.9"])]
     assert "[run_1:accuracy]" in model.requests[2][-1].text
 
 
-async def test_a_result_the_model_types_instead_of_citing_fails_experiment_honesty(
+async def test_a_result_written_without_its_number_is_sent_back_to_write_it(
     sessions: async_sessionmaker[AsyncSession],
     run_id: UUID,
     tmp_path: Path,
@@ -144,8 +143,10 @@ async def test_a_result_the_model_types_instead_of_citing_fails_experiment_hones
         replies=[
             DECLARE,
             _call("run_experiment", "call-run", experiment_id=1),
-            AIMessage("Accuracy was 0.90 over 200 trials."),
-            AIMessage("Accuracy was [run_1:accuracy] over [run_1:trials] trials."),
+            AIMessage("Accuracy was [run_1:accuracy] over 300 [run_1:trials] trials."),
+            AIMessage(
+                "Accuracy was 90% [run_1:accuracy] over 200 [run_1:trials] trials."
+            ),
         ]
     )
 
@@ -156,11 +157,13 @@ async def test_a_result_the_model_types_instead_of_citing_fails_experiment_hones
 
     final = events[-1]["data"]["output"]
     told = _sent_back(model.requests[3])
-    assert "0.90 is the value [run_1:accuracy] logged" in told
-    assert "200 is the value [run_1:trials] logged" in told
+    assert (
+        "write the number [run_1:accuracy] cites right before it, as in 0.9 "
+        "[run_1:accuracy]" in told
+    )
+    assert "300 isn't what run_1 logged, trials = 200" in told
     assert final["messages"][-1].text == (
-        "Accuracy was \u20660.9\u2069 [run_1:accuracy] over \u2066200\u2069 "
-        "[run_1:trials] trials."
+        "Accuracy was 90% [run_1:accuracy] over 200 [run_1:trials] trials."
     )
     assert _outcomes(final) == ["sent_back", "passed"]
 
