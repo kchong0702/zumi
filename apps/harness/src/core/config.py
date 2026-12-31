@@ -970,10 +970,6 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"{agent.name} runs {agent.model}, which [models] does not offer"
                 )
-        if self.wiki.merge_model not in self.models:
-            raise ValueError(
-                f"wiki merges run {self.wiki.merge_model}, which [models] does not offer"
-            )
         gate = self.completion_gate
         if gate.support_model not in self.models:
             raise ValueError(
