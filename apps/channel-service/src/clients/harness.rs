@@ -173,9 +173,6 @@ impl Harness {
                     }
                     ApprovalDecision::Edit { args } => json!({ "type": "edit", "args": args }),
                     ApprovalDecision::Deny => json!({ "type": "reject" }),
-                    ApprovalDecision::Choose { choice } => {
-                        json!({ "type": "choose", "choice": choice })
-                    }
                 };
 
                 body["resume"] = resume(interrupt_id, &payload);

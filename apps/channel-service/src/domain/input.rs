@@ -53,7 +53,6 @@ pub(crate) enum ApprovalDecision {
     AlwaysAllow { tool: ToolName },
     Edit { args: Map<String, Value> },
     Deny,
-    Choose { choice: String },
 }
 
 #[derive(Serialize, Deserialize)]

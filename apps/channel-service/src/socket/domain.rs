@@ -119,7 +119,7 @@ impl ClientMessage {
                     .to_owned(),
                 "decide_approval" => "decide_approval needs a UUID id and threadId, an \
                     interruptId and a decision: allow, always_allow with its tool, edit with args, \
-                    deny, or choose with a choice."
+                    or deny."
                     .to_owned(),
                 "resume" => "resume needs a runId and a lastEventId of 0 or more.".to_owned(),
                 "edit" => "edit needs a runId and content: text parts that aren't empty and \
