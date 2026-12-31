@@ -60,6 +60,15 @@ struct RunToken {
     scope: String,
 }
 
+pub(crate) async fn client_of(parts: &Parts, auth: &Auth) -> Result<String, Error> {
+    let token = bearer(&parts.headers).ok_or(Error::Caller(VerifyError::MissingBearer))?;
+
+    auth.keycloak
+        .verify_client(token)
+        .await
+        .map_err(Error::Caller)
+}
+
 pub(crate) struct Harness;
 
 impl<S: Sync> FromRequestParts<S> for Harness
