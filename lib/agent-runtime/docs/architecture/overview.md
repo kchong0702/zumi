@@ -106,7 +106,9 @@ A run's end is delivered like a message of a [Pub/Sub pull subscription](https:/
 
 ## Checkpoints
 
-`CheckpointService` stores what LangGraph's Postgres checkpointer stores, in the same three tables, with two changes. Every channel value is a row of `checkpoint_blobs`; no value is kept inside the checkpoint. And `seq` orders checkpoints, instead of their ids.
+`CheckpointService` stores LangGraph-style checkpoints: checkpoint tuples, their pending writes and each channel's history. A handler for another framework doesn't need it; it can keep its own state and use only the runs, threads and leases.
+
+It stores what LangGraph's Postgres checkpointer stores, in the same three tables, with two changes. Every channel value is a row of `checkpoint_blobs`; no value is kept inside the checkpoint. And `seq` orders checkpoints, instead of their ids.
 
 A write through `PutCheckpoint` or `PutWrites` is refused with `THREAD_NOT_IDLE` while a run holds the thread. A run writes its checkpoints through its lease.
 
