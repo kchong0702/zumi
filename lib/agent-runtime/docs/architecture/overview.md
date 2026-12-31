@@ -100,7 +100,7 @@ The sweep runs every `leases.sweep_interval` in every process. It hands back run
 
 ## Run ends
 
-A run's end is delivered like a message of a [Pub/Sub pull subscription](https://cloud.google.com/pubsub/docs/pull): a run that ends gets `end_due_at = now()`. `WorkerService.PullRunEnds` hands out up to `limit` such runs of the given graphs, oldest first, and pushes their `end_due_at` back by `worker.ack_deadline`, so a harness that dies before handling one gets it again later. It waits up to `wait` for a `run_ends` notice when none are due. Its response carries the deadline as `retry_after`. `AcknowledgeRunEnds` clears `end_due_at` once the harness handled them.
+A run's end is delivered like a message of a [Pub/Sub pull subscription](https://cloud.google.com/pubsub/docs/pull): a run that ends gets `end_due_at = now()`. `WorkerService.PullRunEnds` hands out up to `limit` such runs of the given graphs, oldest first, and pushes their `end_due_at` back by `worker.ack_deadline`, so a harness that dies before handling one gets it again later. It waits up to `wait` for a `run_ends` notice when none are due. Its response carries the deadline as `ack_deadline`. `AcknowledgeRunEnds` clears `end_due_at` once the harness handled them.
 
 `DeleteThread` cancels the thread's runs, deletes its events and checkpoints, and marks it `deleted`. The row and its runs are removed once none of its runs has an unacknowledged end, at once when that is already true, otherwise by the `AcknowledgeRunEnds` of its last run.
 

@@ -569,12 +569,12 @@ impl worker_service_server::WorkerService for WorkerService {
             .await
             .map_err(StorageError::from)?;
 
-        let retry_after = prost_types::Duration::try_from(self.ack_deadline)
+        let ack_deadline = prost_types::Duration::try_from(self.ack_deadline)
             .map_err(|_| Status::internal("worker.ack_deadline is too long to send"))?;
 
         Ok(Response::new(PullRunEndsResponse {
             runs: runs.into_iter().map(proto::run::v1::Run::from).collect(),
-            retry_after: Some(retry_after),
+            ack_deadline: Some(ack_deadline),
         }))
     }
 
