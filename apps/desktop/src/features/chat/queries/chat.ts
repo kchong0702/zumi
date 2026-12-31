@@ -30,17 +30,22 @@ export const messagesQueryOptions = (threadId: string) =>
 export const sendMessageMutationOptions = mutationOptions({
   mutationFn: async (
     {
-      text,
+      content,
       mode,
       subject,
       openNote,
-    }: { text: string; mode: Mode; subject?: string; openNote?: string },
+    }: {
+      content: ContentPart[];
+      mode: Mode;
+      subject?: string;
+      openNote?: string;
+    },
     { client },
   ) => {
     const thread = await client.ensureQueryData(threadQueryOptions(subject));
     sendMessage(
       thread.id,
-      text,
+      content,
       subject === undefined ? mode : "normal",
       openNote,
     );

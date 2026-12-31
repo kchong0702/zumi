@@ -19,7 +19,7 @@ const said = (content: string): Message => ({
   createdAt: "2026-12-23T09:00:00Z",
 });
 
-const seed = (id: string, content: string, subject?: string) => {
+const seed = (id: string, content: Message["content"], subject?: string) => {
   queryClient.setQueryData(threadQueryOptions(subject).queryKey, { id });
   queryClient.setQueryData(messagesQueryOptions(id).queryKey, {
     pages: [[said(content)]],

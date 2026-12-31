@@ -75,7 +75,7 @@ function start(
 
 export const sendMessage = (
   threadId: string,
-  text: string,
+  content: ContentPart[],
   mode: Mode,
   openNote?: string,
 ) => start({ threadId, text, mode, openNote });

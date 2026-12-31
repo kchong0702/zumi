@@ -44,14 +44,13 @@ test("a reply follows its own message, and a live run replaces its history", () 
 
 test("a chat shows only the live runs of its own thread", () => {
   const run = {
-    text: "",
     mode: null,
     sentAt: "2026-12-23T09:00:00Z",
     state: { status: "running" },
   } as const;
   useChatStore.getState().add([
-    { ...run, id: "pods", threadId: "kubernetes" },
-    { ...run, id: "waves", threadId: "argocd" },
+    { ...run, content: [], id: "pods", threadId: "kubernetes" },
+    { ...run, content: [], id: "waves", threadId: "argocd" },
   ]);
   const { runs } = useChatStore.getState();
 

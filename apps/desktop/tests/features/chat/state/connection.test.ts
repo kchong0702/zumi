@@ -130,8 +130,52 @@ test("a message written while offline is sent once the socket is ready", async (
   expect(socket.received.map(({ type }) => type)).toEqual(["auth", "message"]);
 });
 
+test("a message and its edit carry their text, picture and file as content parts", async () => {
+  const socket = await ready(1);
+  const cat = filePart("cat.png", "a".repeat(64), "image/png");
+  const slides = filePart("slides.pdf", "b".repeat(64), "application/pdf");
+
+  sendMessage(
+    "thread-1",
+    [{ type: "text", text: "What is this?" }, cat, slides],
+    "normal",
+  );
+  const sent = socket.received.at(-1);
+  editQueued(String(sent?.id), [{ type: "text", text: "And this?" }, slides]);
+
+  expect(socket.received.slice(-2)).toMatchObject([
+    {
+      type: "message",
+      content: [
+        { type: "text", text: "What is this?" },
+        {
+          type: "image",
+          source: {
+            type: "file",
+            value: "a".repeat(64),
+            provider: "zumi",
+            mimeType: "image/png",
+          },
+          metadata: { filename: "cat.png" },
+        },
+        slides,
+      ],
+    },
+    {
+      type: "edit",
+      runId: sent?.id,
+      content: [{ type: "text", text: "And this?" }, slides],
+    },
+  ]);
+});
+
 test("a message in a subject's chat is sent again with the open note", async () => {
-  sendMessage("thread-2", "What is a pod?", "normal", "Kubernetes/Pods.md");
+  sendMessage(
+    "thread-2",
+    [{ type: "text", text: "What is a pod?" }],
+    "normal",
+    "Kubernetes/Pods.md",
+  );
   const first = await ready(1);
   const sent = first.received.at(-1);
   expect(sent).toMatchObject({

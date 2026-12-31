@@ -92,7 +92,7 @@ export default function Conversation({
                 {entry.message.role === "user" ? (
                   entry.message.content
                 ) : (
-                  <Answer>{entry.message.content}</Answer>
+                  <Answer>{textOf(entry.message.content)}</Answer>
                 )}
               </Bubble>
             ),

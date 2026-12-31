@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/plugin-http");
 
 const ask = (text: string, subject?: string, openNote?: string) =>
   new MutationObserver(queryClient, sendMessageMutationOptions).mutate({
-    text,
+    content: [{ type: "text", text }],
     mode: "deep_research",
     subject,
     openNote,
@@ -47,23 +47,23 @@ test("each subject has its own chat, apart from the general one and its mode", a
 
   expect(useChatStore.getState().runs).toMatchObject([
     {
-      text: "Plan my day",
+      content: [{ type: "text", text: "Plan my day" }],
       threadId: "general",
       mode: "deep_research",
     },
     {
-      text: "What is a pod?",
+      content: [{ type: "text", text: "What is a pod?" }],
       openNote: "Kubernetes/Pods.md",
       threadId: "note Kubernetes",
       mode: "normal",
     },
     {
-      text: "What is a sync wave?",
+      content: [{ type: "text", text: "What is a sync wave?" }],
       threadId: "note ArgoCD",
       mode: "normal",
     },
     {
-      text: "And a node?",
+      content: [{ type: "text", text: "And a node?" }],
       threadId: "note Kubernetes",
       mode: "normal",
     },
