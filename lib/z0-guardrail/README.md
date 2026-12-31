@@ -1,6 +1,17 @@
 # z0-guardrail
 
-A Python package that decides, for each action an agent wants to take, whether it may run. It takes a policy, what the user chose, the action and the chat, and gives a verdict. It never runs, pauses or shows anything: the client that uses it does, in its own way.
+Checks that keep an agent within what its user wants, as a Python package. Today it has one:
+
+- **Approval** decides, for each action an agent wants to take, whether it may run or needs the user's approval first. It takes a policy, what the user chose, the action and the chat, and gives a verdict.
+
+It also has `untrusted`, which puts text a model should read but not obey, such as an email, a web page or another model's notes, inside a tag marked untrusted, so a prompt can tell the model to treat it as data. A model can still ignore that.
+
+The package never runs, pauses or shows anything: the client that uses it does, in its own way.
+
+## What it doesn't do
+
+- **It doesn't detect prompt injection or jailbreaks.** The approval check limits what injected text can make an agent do, but the checker judges only the actions the client sends it, and not those the user lets run unasked: a tool they always allow, or any in the `always_approve` mode. Text that skews an answer, or that leaks data through a tool the client doesn't check, such as a web search, gets past it too.
+- It doesn't check or moderate what the agent says.
 
 ## The verdict
 
@@ -35,7 +46,7 @@ The first rule that fits wins:
 
 When the checker fails or answers something else, the action needs approval, with `unchecked` as the `reason`.
 
-The checker is a model that answers two questions, and `rules.py` turns its answers into the decision:
+The checker is a model that answers two questions, and `approval/rules.py` turns its answers into the decision:
 
 | Risk   | The user asked for exactly this | It follows from what they asked | They didn't ask |
 | ------ | ------------------------------- | ------------------------------- | --------------- |
@@ -74,16 +85,18 @@ asks_for_user: [schedule]
 `always_check` names tools the user can't always allow. List each tool that writes what later counts as the user's own request, such as one that schedules a job. `asks_for_user` names the `lc_source` of messages the app writes that carry the user's own request. A misspelled key is refused when the policy loads.
 
 ```python
-guardrail = Guardrail(
+approval_check = ApprovalCheck(
     Policy.load(path),
     model,
     guarded={"mail_send", "mail_draft"},
-    settings=GuardrailSettings(max_entries=60),
+    settings=ApprovalCheckSettings(max_entries=60),
 )
-verdict = await guardrail.evaluate(call, messages, now, acts_on, mode, always_allowed)
+verdict = await approval_check.evaluate(
+    call, messages, now, acts_on, mode, always_allowed
+)
 ```
 
-`model` makes a new chat model for each check. `guarded` names the tools that change something, so the checker reads what came of their earlier calls. `settings` sets how much of the chat the checker reads: `max_entries` (40), `max_text_chars` of a user's message (8,000), `max_reply_chars` of an agent's reply (1,500) and the `cut` that stands for what it isn't shown. `mark` marks the tag around what a call acts on, for a client that keeps such text out of its traces.
+`model` makes a new chat model for each check. `guarded` names the tools that change something, so the checker reads what came of their earlier calls. `settings` sets how much of the chat the checker reads: `max_entries` (40), `max_text_chars` of a user's message (8,000), `max_reply_chars` of an agent's reply (1,500) and the `cut` that stands for what it isn't shown. A limit too small to hold anything is refused. `mark` marks the tag around what a call acts on, for a client that keeps such text out of its traces.
 
 | Argument         | What it is                                                                   | Without it               |
 | ---------------- | ---------------------------------------------------------------------------- | ------------------------ |
@@ -110,14 +123,16 @@ pnpm exec nx run z0-guardrail:lint
 
 ```
 src/z0_guardrail/
-  config/
-    settings.py      GuardrailSettings, how much of the chat the checker reads
   core/
-    enums.py         Mode, Risk, Asked, Decision and Reason
-    schemas.py       Policy, Verdict and the checker's Judgement
-    rules.py         The table of risks above
-    chat.py          What the checker reads of the chat and where each address came from
-  guardrail/
-    checker.py       The checker, with its instructions in checker.md
-    guardrail.py     Guardrail, which decides on a call
+    enums.py           Decision
+    schemas.py         Verdict
+    untrusted.py       Marks text a model should read but not obey
+  approval/
+    approval_check.py  ApprovalCheck, which decides on a call
+    checker.py         The checker, with its instructions in checker.md
+    chat.py            What the checker reads of the chat and where each address came from
+    rules.py           The table of risks above
+    schemas.py         Policy and the checker's Judgement
+    enums.py           Mode, Risk, Asked and Reason
+    settings.py        ApprovalCheckSettings, how much of the chat the checker reads
 ```

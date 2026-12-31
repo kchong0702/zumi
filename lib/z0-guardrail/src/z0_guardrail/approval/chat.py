@@ -10,8 +10,8 @@ from langchain_core.messages import (
 )
 from pydantic import JsonValue
 
-from z0_guardrail.config.settings import GuardrailSettings
-from z0_guardrail.core.schemas import Policy
+from z0_guardrail.approval.schemas import Policy
+from z0_guardrail.approval.settings import ApprovalCheckSettings
 
 _ADDRESS = re.compile(r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+")
 """An email address inside a text"""
@@ -21,12 +21,6 @@ _TYPED = re.compile(_ADDRESS.pattern, re.ASCII)
 
 _NAMED = re.compile(rf'([^"<>:,;\n]{{1,80}})"?\s*<({_ADDRESS.pattern})>')
 """An address with the name written before it"""
-
-
-def untrusted(tag: str, text: str, mark: str = "untrusted") -> str:
-    """text inside <tag mark>, with any closing tag in it escaped"""
-    escaped = re.sub(f"</({tag})", r"&lt;/\1", text, flags=re.IGNORECASE)
-    return f"<{tag} {mark}>\n{escaped}\n</{tag}>"
 
 
 def _outcome(answer: ToolMessage | None) -> str:
@@ -50,7 +44,7 @@ def is_from_user(message: AnyMessage, policy: Policy) -> bool:
 
 
 def _user_entry(
-    message: AnyMessage, settings: GuardrailSettings
+    message: AnyMessage, settings: ApprovalCheckSettings
 ) -> dict[str, JsonValue]:
     """The user's message as the checker reads it"""
     text = message.text
@@ -67,7 +61,7 @@ def chat_history(
     call_id: str,
     guarded: Collection[str],
     policy: Policy,
-    settings: GuardrailSettings,
+    settings: ApprovalCheckSettings,
 ) -> list[dict[str, JsonValue]]:
     """What the checker reads of the chat before the call of the last message: what the
     user wrote, the reply each message answered, and the actions taken so far"""

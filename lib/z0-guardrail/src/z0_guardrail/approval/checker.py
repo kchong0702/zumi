@@ -16,9 +16,10 @@ from langchain_core.messages import (
 )
 from pydantic import JsonValue
 
-from z0_guardrail.config.settings import GuardrailSettings
-from z0_guardrail.core.chat import address_origins, chat_history, untrusted
-from z0_guardrail.core.schemas import Judgement, Policy
+from z0_guardrail.approval.chat import address_origins, chat_history
+from z0_guardrail.approval.schemas import Judgement, Policy
+from z0_guardrail.approval.settings import ApprovalCheckSettings
+from z0_guardrail.core.untrusted import untrusted
 
 _PROMPT = Template(Path(__file__).with_suffix(".md").read_text())
 """What the checker is told"""
@@ -38,7 +39,7 @@ async def judge(
     guarded: Collection[str],
     now: str,
     mark: str,
-    settings: GuardrailSettings,
+    settings: ApprovalCheckSettings,
 ) -> Judgement | None:
     """How a new chat model from model judges the call of the last message, which acts
     on acts_on, at the user's time now; none when it can't be judged"""
