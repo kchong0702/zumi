@@ -26,15 +26,16 @@ from src.agents.sothoth.checks.citation_checker import (
     Results,
 )
 from src.agents.sothoth.graph import sothoth_graph
-from src.agents.sothoth.middlewares.note_plan_middleware import NotePlanMiddleware
 from src.agents.sothoth.middlewares.source_refresh_middleware import (
     SourceRefreshMiddleware,
 )
 from src.agents.sothoth.middlewares.sources_middleware import (
     UnreadSearchResultsMiddleware,
 )
+from src.agents.sothoth.state import SothothAgentState
 from src.agents.sothoth.tools import (
     fetch_source_tool,
+    note_tools,
     reuse_source_tool,
     search_source_tool,
     write_quiz_tool,
@@ -154,6 +155,9 @@ def web_search(query: str) -> tuple[str, dict[str, Any]]:
     }
 
 
+FILE_TOOLS = ["ls", "read_file", "edit_file", "delete", "glob", "grep"]
+"""Sothoth's file tools"""
+
 NO_REPAIRS = CompletionGateSettings(max_repairs=0)
 
 
@@ -248,28 +252,26 @@ async def _run(
                     lambda: ScriptedChatModel(replies=[topic_tags()]),
                     LearnerSettings(),
                 ),
-            ],
-            middleware=[
-                snippets,
                 *(
                     []
                     if section is None
-                    else [
-                        NotePlanMiddleware(
-                            reader,
-                            wiki,
-                            lambda: ScriptedChatModel(replies=[AIMessage(section)]),
-                            settings.wiki,
-                            settings.completion_gate.max_cited_lines,
-                        )
-                    ]
+                    else note_tools(
+                        reader,
+                        wiki,
+                        lambda: ScriptedChatModel(replies=[AIMessage(section)]),
+                        settings.wiki,
+                        settings.completion_gate.max_cited_lines,
+                    )
                 ),
             ],
+            middleware=[snippets],
             subagents=[
                 {**GENERAL_PURPOSE_SUBAGENT, "skills": ["/"], "middleware": [snippets]}
             ],
             routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
             permissions=WIKI_PERMISSIONS,
+            state_schema=SothothAgentState,
+            file_tools=FILE_TOOLS,
         ),
         sessions,
         run_id,
@@ -809,6 +811,8 @@ async def test_web_search_leaves_out_the_results_this_research_already_read(
 async def test_the_agent_cannot_write_into_the_wikis_sources(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
+    (tmp_path / "Sources").mkdir()
+    (tmp_path / "Sources/src_000000000000.md").write_text("[1] Read.")
     state, _ = await _run(
         sessions,
         run_id,
@@ -816,10 +820,11 @@ async def test_the_agent_cannot_write_into_the_wikis_sources(
         "Fake a source.",
         [
             _call(
-                "write_file",
+                "edit_file",
                 "call-1",
                 file_path="/wiki/Sources/src_000000000000.md",
-                content="[1] Made up.",
+                old_string="[1] Read.",
+                new_string="[1] Made up.",
             ),
             AIMessage("Tried."),
         ],
@@ -828,7 +833,7 @@ async def test_the_agent_cannot_write_into_the_wikis_sources(
     refused = state["messages"][2]
     assert isinstance(refused, ToolMessage)
     assert "denied" in refused.text.lower()
-    assert not (tmp_path / "Sources").exists()
+    assert (tmp_path / "Sources/src_000000000000.md").read_text() == "[1] Read."
 
 
 async def test_a_source_that_cannot_be_read_reaches_the_model_as_an_error(
