@@ -43,6 +43,7 @@ CitationCheck = Literal[
     "quote_exists",
     "experiment_numbers",
     "older_snapshot",
+    "researcher_lines",
     "supported",
     "support_unchecked",
 ]
