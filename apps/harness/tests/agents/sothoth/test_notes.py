@@ -38,7 +38,7 @@ from tests.agents.sothoth.test_wiki import (
 )
 from tests.agents.zumi.test_zumi import HandingOverChatModel, _app
 from tests.clients.test_zumi_api import ZumiApiStandIn, _harness, _serve, _zumi_api
-from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel
+from tests.conftest import DAILY_LIMIT, DATABASE_URL, USER, Realm, ScriptedChatModel
 from tests.features.conftest import Event, _events, _thread
 
 __all__ = ["browser", "web", "wiki_repo"]
@@ -153,7 +153,7 @@ def test_a_note_with_a_broken_link_is_sent_back_and_its_fix_arrives_as_a_state_d
                 "threadId": _thread(client, api.realm, *thread),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": "Note Kamal."}],
-                "forwardedProps": {"mode": "research"},
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT, "mode": "research"},
             },
         )
     events = [event for _, event in _events(response)]
@@ -237,7 +237,7 @@ def test_a_research_turn_without_the_wiki_leaves_the_client_no_notes(
                     "threadId": thread,
                     "runId": str(uuid4()),
                     "messages": [{"id": "m", "role": "user", "content": "Kamal?"}],
-                    "forwardedProps": {"mode": "research"},
+                    "forwardedProps": {"dailyLimit": DAILY_LIMIT, "mode": "research"},
                 },
             )
             state: dict[str, object] = {}
@@ -288,7 +288,7 @@ def test_a_normal_turn_after_a_research_turn_sends_no_notes(
                     "threadId": thread,
                     "runId": str(uuid4()),
                     "messages": [{"id": "m", "role": "user", "content": "Kamal?"}],
-                    "forwardedProps": {"mode": mode},
+                    "forwardedProps": {"dailyLimit": DAILY_LIMIT, "mode": mode},
                 },
             )
             types.append(
@@ -371,7 +371,7 @@ def test_a_research_turn_that_keeps_no_notes_ends_showing_the_saved_ones(
                 "threadId": _thread(client, api.realm, *thread),
                 "runId": run_id,
                 "messages": [{"id": "m", "role": "user", "content": "Kamal?"}],
-                "forwardedProps": {"mode": "research"},
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT, "mode": "research"},
             },
         )
         if cancelled:
