@@ -22,12 +22,7 @@ from src.features.quizzes.learner_model import Level, get_levels, record_quiz
 from src.features.sources.enums import SourceKind
 from src.features.sources.schemas import SourceRead
 from src.shared.author.enums import Author
-from tests.conftest import (
-    DATABASE_URL,
-    USER,
-    ScriptedChatModel,
-    topic_tags,
-)
+from tests.conftest import DATABASE_URL, USER, ScriptedChatModel, topic_tags
 
 pytestmark = [
     pytest.mark.postgres,
