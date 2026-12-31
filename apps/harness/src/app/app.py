@@ -63,7 +63,9 @@ def create_app(container: Container | None = None) -> FastAPI:
                 app.state.checkpointer = container.checkpointer()
                 app.state.memory = container.clients.memory()
                 async with runtime.worker(
-                    container.graph_handlers(), concurrency=settings.runs.max_workers
+                    container.graph_handlers(),
+                    on_end=runner.handle_end,
+                    concurrency=settings.runs.max_workers,
                 ):
                     upkeep = [
                         asyncio.create_task(wakes.run()),
