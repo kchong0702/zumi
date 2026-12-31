@@ -6,7 +6,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from src.agents.sothoth.tools.mark_answer import mark_answers
 from src.app.agui.usage import RunUsage
-from src.app.preferences import get_preferences
 from src.auth.dependencies import current_user
 from src.auth.schemas import User
 from src.features.quizzes.enums import QuestionFormat
@@ -77,11 +76,8 @@ async def answer_quiz(
             quiz.questions[answer.question - 1].format == QuestionFormat.free_text
             for answer in ordered
         ):
-            preferences = await get_preferences(request.app.state.store, user.id)
             refusal = await daily_limit_answer(
-                request.app.state.sessions,
-                user.id,
-                preferences.limited(request.app.state.spend),
+                request.app.state.sessions, user.id, request.app.state.spend
             )
             if refusal is not None:
                 raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, refusal)
