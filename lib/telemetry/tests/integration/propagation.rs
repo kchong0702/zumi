@@ -100,7 +100,7 @@ async fn a_grpc_call_joins_the_callers_trace() {
         Ok::<_, Infallible>(Response::new(sent_headers().await))
     }));
 
-    let request = Request::post("/agent_runtime.v1.Runs/Create")
+    let request = Request::post("/agent_runtime.run.v1.RunService/CreateRun")
         .header("traceparent", format!("00-{TRACE}-{CALLER}-01"))
         .body(Body::empty())
         .unwrap();
@@ -113,7 +113,7 @@ async fn a_grpc_call_joins_the_callers_trace() {
 
     let [span] = exporter.get_finished_spans().unwrap().try_into().unwrap();
 
-    assert_eq!(span.name, "agent_runtime.v1.Runs/Create");
+    assert_eq!(span.name, "agent_runtime.run.v1.RunService/CreateRun");
     assert_eq!(span.span_context.trace_id().to_string(), TRACE);
     assert_eq!(span.parent_span_id.to_string(), CALLER);
     assert_eq!(
