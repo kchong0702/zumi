@@ -131,6 +131,12 @@ def test_every_tool_the_prompts_name_is_one_sothoth_has_when_it_reads_them():
             "search_source",
             "hindsight_recall",
             "hindsight_reflect",
+            "search_wiki",
+            "read_file",
+            "write_file",
+            "edit_file",
+            "plan_note",
+            "write_section",
         }
     )
     assert included == {

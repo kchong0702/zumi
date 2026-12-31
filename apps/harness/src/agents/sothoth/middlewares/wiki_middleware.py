@@ -1,29 +1,19 @@
 from collections.abc import Awaitable, Callable
-from functools import cache
-from pathlib import Path
 from typing import Any, NotRequired, override
 
 import structlog
-from deepagents.backends.utils import validate_path
 from langchain.agents.middleware import (
     AgentMiddleware,
     AgentState,
-    ModelRequest,
-    ModelResponse,
-    ToolCallRequest,
     hook_config,
 )
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage
 from langgraph.runtime import Runtime
-from langgraph.types import Command
 from z0_guardrail import untrusted
 
-from src.agents.prompt import read_prompt
 from src.clients.errors import WikiAccessUnavailable
 from src.infrastructure import log_check
 from src.infrastructure.wiki import (
-    MediaNotImage,
-    MediaTooLarge,
     PagesFailedChecks,
     WikiFailed,
 )
@@ -31,85 +21,6 @@ from src.infrastructure.wiki import (
 NOTES_UNSAVED = "Your notes from this answer weren't saved:"
 """What heads the line the answer ends with when the run's wiki edits couldn't be
 saved"""
-
-
-@cache
-def _wiki_prompt() -> str:
-    """What the model is told about the user's wiki"""
-    return read_prompt(
-        Path(__file__).parents[1] / "prompts/middlewares/wiki_middleware.md"
-    )
-
-
-def _shows_wiki(tool: str, args: dict[str, Any]) -> bool:
-    """Whether a call of the file tool named tool with args can show the text of the
-    wiki's files"""
-    try:
-        match tool:
-            case "read_file":
-                return validate_path(args["file_path"]).startswith("/wiki/")
-            case "grep":
-                folder = validate_path(args.get("path") or "/").rstrip("/") + "/"
-                return folder.startswith("/wiki/") or "/wiki/".startswith(folder)
-            case _:
-                return False
-    except ValueError:
-        return False
-
-
-class UntrustedWikiMiddleware(AgentMiddleware):
-    def __init__(self, fetch_media: Callable[[str], Awaitable[None]]) -> None:
-        """Marks what the wiki shows untrusted, downloading a Git LFS image with
-        fetch_media before read_file opens it"""
-        super().__init__()
-        self._fetch_media = fetch_media
-        """Downloads a wiki image kept in Git LFS, given by its path from the wiki's
-        root, when the checkout holds only its pointer"""
-
-    @override
-    async def awrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
-    ) -> ToolMessage | Command[Any]:
-        """Calls the tool, putting the wiki text or media read_file or grep shows inside
-        <read_file untrusted> or <grep untrusted>; a wiki file kept in Git LFS that
-        isn't an image or can't be downloaded fails read_file with why"""
-        name = request.tool_call["name"]
-        shows_wiki = _shows_wiki(name, request.tool_call["args"])
-        if name == "read_file" and shows_wiki:
-            try:
-                await self._fetch_media(
-                    validate_path(request.tool_call["args"]["file_path"]).removeprefix(
-                        "/wiki/"
-                    )
-                )
-            except (
-                MediaNotImage,
-                MediaTooLarge,
-                WikiFailed,
-                WikiAccessUnavailable,
-            ) as error:
-                return ToolMessage(
-                    f"Error: {error}",
-                    name=name,
-                    tool_call_id=request.tool_call["id"],
-                    status="error",
-                )
-        result = await handler(request)
-        if not isinstance(result, ToolMessage) or not shows_wiki:
-            return result
-        return result.model_copy(
-            update={
-                "content": untrusted(name, result.content)
-                if isinstance(result.content, str)
-                else [
-                    {"type": "text", "text": f"<{name} untrusted>"},
-                    *result.content,
-                    {"type": "text", "text": f"</{name}>"},
-                ]
-            }
-        )
 
 
 class WikiState(AgentState):
@@ -152,24 +63,6 @@ class WikiMiddleware(AgentMiddleware[WikiState]):
     ) -> dict[str, Any] | None:
         """Starts a research call with no repairs and nothing unsaved"""
         return {"wiki_save_repairs": 0, "wiki_unsaved": False}
-
-    @override
-    async def awrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
-    ) -> ModelResponse:
-        """Adds the wiki's prompt to the system prompt"""
-        return await handler(
-            request.override(
-                system_message=SystemMessage(
-                    content_blocks=[
-                        *request.system_message.content_blocks,
-                        {"type": "text", "text": f"\n\n{_wiki_prompt()}"},
-                    ]
-                )
-            )
-        )
 
     @override
     @hook_config(can_jump_to=["model"])
