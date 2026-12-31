@@ -55,7 +55,7 @@ test("the box warns as soon as the reply that nears the daily limit ends", async
       {
         id: "run-1",
         threadId: "general",
-        text: "Plan my day",
+        content: [{ type: "text", text: "Plan my day" }],
         mode: "normal",
         sentAt: "2026-12-26T08:00:00Z",
         state: { status: "running" },

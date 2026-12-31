@@ -141,7 +141,7 @@ test("a change the daily limit refuses stays typed, with the reply, on a plan th
       {
         id: "decision",
         threadId: "waiting",
-        text: "",
+        content: [],
         mode: null,
         answer: {
           interruptId: "plan-1",
