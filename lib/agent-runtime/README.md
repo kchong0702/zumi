@@ -28,6 +28,8 @@ async with AgentRuntime.start(settings) as runtime:
             ...
 ```
 
+`CheckpointService` stores LangGraph-style checkpoints: checkpoint tuples, pending writes and channel history. A handler for another framework doesn't need it.
+
 A `RunHandler`'s `retry_on` lists the errors worth another attempt, such as a dropped database connection. Such an error puts the run back in the queue, which costs it an attempt, and the run ends as an error with code `attempts_exhausted` after `leases.max_attempts` attempts. Any other error ends the run as an error with code `unhandled`.
 
 - [Architecture](docs/architecture/overview.md): the services, the tables, how a run moves through the queue, dispatch, streams and the checkpoints.
