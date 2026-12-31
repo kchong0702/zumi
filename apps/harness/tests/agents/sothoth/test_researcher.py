@@ -28,10 +28,8 @@ from src.agents.sothoth.middlewares.sources_middleware import (
     SnippetsMiddleware,
     SourcesMiddleware,
 )
-from src.agents.sothoth.subagents.researcher.agent import (
-    FindingsMiddleware,
-    researcher_subagent,
-)
+from src.agents.sothoth.middlewares.tag_evidence_middleware import TagEvidenceMiddleware
+from src.agents.sothoth.subagents import researcher_subagent
 from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
     DeepResearchSettings,
@@ -194,7 +192,7 @@ def _graph(
                 {"write_research_plan": {"allowed_decisions": ["approve"]}},
                 interrupt_mode="per_call",
             ),
-            FindingsMiddleware(reader, 3),
+            TagEvidenceMiddleware(reader, 3),
             NotePlanMiddleware(
                 reader,
                 wiki,
