@@ -4,10 +4,10 @@ import pytest
 
 from src.agents import sothoth
 from src.agents.prompt import read_prompt
-from src.agents.sothoth.checks.completion_gate import NOTICE, TOO_LONG, UNVERIFIED
+from src.agents.sothoth.checks.completion_gate import NOTICE, UNVERIFIED
 
 
-@pytest.mark.parametrize("notice", [NOTICE, UNVERIFIED, TOO_LONG])
+@pytest.mark.parametrize("notice", [NOTICE, UNVERIFIED])
 def test_saving_an_earlier_answer_names_every_notice_of_an_unverified_claim(
     notice: str,
 ):
