@@ -1866,6 +1866,7 @@ def test_a_note_chat_cannot_call_the_schedule_tools(
                 "threadId": _thread(client, realm, "note", "computing"),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": "My jobs?"}],
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT},
             },
         ).raise_for_status()
 
