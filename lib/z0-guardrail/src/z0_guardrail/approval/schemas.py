@@ -1,10 +1,48 @@
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, JsonValue
 
-from z0_guardrail.approval.enums import Asked, Risk
+from z0_guardrail.approval.enums import Asked, Outcome, Risk
+
+
+@dataclass(frozen=True)
+class UserMessage:
+    text: str
+    """What it says"""
+
+    through: str | None = None
+    """What the app sent it for, such as a scheduled job; none when the user typed it"""
+
+
+@dataclass(frozen=True)
+class AgentMessage:
+    text: str
+    """What the agent said, empty when it only acted"""
+
+
+@dataclass(frozen=True)
+class Action:
+    name: str
+    """The tool the agent calls"""
+
+    args: dict[str, JsonValue]
+    """What it calls the tool with"""
+
+
+@dataclass(frozen=True)
+class PastAction(Action):
+    outcome: Outcome
+    """What came of it"""
+
+    answer: str = ""
+    """What the tool answered, empty when it hasn't"""
+
+
+type ChatEntry = UserMessage | AgentMessage | PastAction
+"""One thing in the chat, in the order it happened"""
 
 
 class Policy(BaseModel):
@@ -29,8 +67,8 @@ class Policy(BaseModel):
     """What is low risk, each in a few words"""
 
     asks_for_user: frozenset[str] = frozenset()
-    """The lc_source of messages the app wrote that carry the user's own request, such
-    as a job they scheduled"""
+    """What a message the app sent can be through and still be the user's own request,
+    such as a job they scheduled"""
 
     @classmethod
     def load(cls, path: Path) -> Self:

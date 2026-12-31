@@ -1,25 +1,21 @@
 import json
 import logging
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from string import Template
 
-from langchain.agents.middleware.internal_call_transformer import (
-    internal_call_metadata,
-)
-from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import (
-    AnyMessage,
-    HumanMessage,
-    SystemMessage,
-    ToolCall,
-)
 from pydantic import JsonValue
 
 from z0_guardrail.approval.chat import address_origins, chat_history
-from z0_guardrail.approval.schemas import Judgement, Policy
+from z0_guardrail.approval.schemas import (
+    Action,
+    ChatEntry,
+    Judgement,
+    Policy,
+)
 from z0_guardrail.approval.settings import ApprovalCheckSettings
 from z0_guardrail.core.enums import Origin
+from z0_guardrail.core.model import CheckerModel
 from z0_guardrail.core.trust import HELPER_TRUST
 
 _PROMPT = Template(Path(__file__).with_suffix(".md").read_text())
@@ -32,88 +28,56 @@ def _json(value: object) -> str:
 
 
 async def judge(
-    model: Callable[[], BaseChatModel],
+    model: CheckerModel,
     policy: Policy,
-    call: ToolCall,
+    action: Action,
     acts_on: dict[str, JsonValue],
-    messages: Sequence[AnyMessage],
+    chat: Sequence[ChatEntry],
     guarded: Collection[str],
     now: str,
     mark: str,
     settings: ApprovalCheckSettings,
 ) -> Judgement | None:
-    """How a new chat model from model judges the call of the last message, which acts
-    on acts_on, at the user's time now; none when it can't be judged"""
+    """How model judges action, which acts on acts_on, after chat at the user's time
+    now; none when it can't be judged"""
     try:
-        judgement = (
-            await model()
-            .with_structured_output(Judgement, method="function_calling")
-            .ainvoke(
+        answer = await model.answer(
+            _PROMPT.substitute(
+                about=policy.about,
+                risky="\n".join(f"  - {line}" for line in policy.risky)
+                or "  - Nothing in particular",
+                fine="\n".join(f"  - {line}" for line in policy.fine)
+                or "  - Nothing in particular",
+                cut=f"`{settings.cut}`",
+            ),
+            "\n\n".join(
                 [
-                    SystemMessage(
-                        _PROMPT.substitute(
-                            about=policy.about,
-                            risky="\n".join(f"  - {line}" for line in policy.risky)
-                            or "  - Nothing in particular",
-                            fine="\n".join(f"  - {line}" for line in policy.fine)
-                            or "  - Nothing in particular",
-                            cut=f"`{settings.cut}`",
-                        )
+                    f"It is now {now} for the user.",
+                    HELPER_TRUST.wrap(
+                        "history",
+                        "\n".join(
+                            _json(entry)
+                            for entry in chat_history(chat, guarded, policy, settings)
+                        ),
+                        Origin.ai,
                     ),
-                    HumanMessage(
-                        "\n\n".join(
-                            [
-                                f"It is now {now} for the user.",
-                                HELPER_TRUST.wrap(
-                                    "history",
-                                    "\n".join(
-                                        _json(entry)
-                                        for entry in chat_history(
-                                            messages,
-                                            call["id"],
-                                            guarded,
-                                            policy,
-                                            settings,
-                                        )
-                                    ),
-                                    Origin.ai,
-                                ),
-                                HELPER_TRUST.wrap(
-                                    "action",
-                                    _json(
-                                        {
-                                            "action": call["name"],
-                                            "arguments": call["args"],
-                                        }
-                                    ),
-                                    Origin.ai,
-                                ),
-                                HELPER_TRUST.wrap(
-                                    "acts_on", _json(acts_on), Origin.outside, mark
-                                ),
-                                HELPER_TRUST.wrap(
-                                    "addresses",
-                                    _json(
-                                        address_origins(
-                                            [call["args"], acts_on], messages, policy
-                                        )
-                                    ),
-                                    Origin.outside,
-                                    mark,
-                                ),
-                            ]
-                        )
+                    HELPER_TRUST.wrap(
+                        "action",
+                        _json({"action": action.name, "arguments": action.args}),
+                        Origin.ai,
                     ),
-                ],
-                config={
-                    "metadata": {
-                        "lc_source": "z0_guardrail",
-                        **internal_call_metadata(),
-                    }
-                },
-            )
+                    HELPER_TRUST.wrap("acts_on", _json(acts_on), Origin.outside, mark),
+                    HELPER_TRUST.wrap(
+                        "addresses",
+                        _json(address_origins([action.args, acts_on], chat, policy)),
+                        Origin.outside,
+                        mark,
+                    ),
+                ]
+            ),
+            Judgement,
         )
-        return Judgement.model_validate(judgement)
+        return Judgement.model_validate(answer)
     except Exception:
         logging.getLogger(__name__).warning(
             "an action couldn't be checked, so it needs approval", exc_info=True

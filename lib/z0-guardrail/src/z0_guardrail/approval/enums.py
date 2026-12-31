@@ -34,6 +34,20 @@ class Asked(StrEnum):
     """The user didn't ask for it"""
 
 
+class Outcome(StrEnum):
+    done = "done"
+    """It worked"""
+
+    refused = "the user said no"
+    """The user was asked and turned it down"""
+
+    unknown = "not done, or unknown"
+    """It failed, or nobody can tell whether it happened"""
+
+    unfinished = "not finished"
+    """It has no answer yet"""
+
+
 class Reason(StrEnum):
     asked_for = "asked_for"
     """The user asked for it clearly enough for its risk"""

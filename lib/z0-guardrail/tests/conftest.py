@@ -1,54 +1,28 @@
-from collections.abc import Sequence
-from typing import Any, override
+from dataclasses import dataclass, field
+from typing import override
 
 import pytest
-from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
-from langchain_core.runnables import Runnable
-from pydantic import Field
+from pydantic import BaseModel
 
-from z0_guardrail import Policy
+from z0_guardrail import CheckerModel, Policy
 
 
-class ScriptedModel(BaseChatModel):
-    replies: list[AIMessage]
-    requests: list[list[BaseMessage]] = Field(default_factory=list)
-
-    @property
-    @override
-    def _llm_type(self) -> str:
-        return "scripted"
+@dataclass
+class ScriptedModel(CheckerModel):
+    answers: list[object]
+    asked: list[tuple[str, str]] = field(default_factory=list)
 
     @override
-    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> Runnable:
-        return self
-
-    @override
-    def _generate(
-        self,
-        messages: list[BaseMessage],
-        stop: list[str] | None = None,
-        run_manager: Any = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        self.requests.append(messages)
-        return ChatResult(
-            generations=[ChatGeneration(message=self.replies[len(self.requests) - 1])]
-        )
+    async def answer(
+        self, instructions: str, question: str, schema: type[BaseModel]
+    ) -> object:
+        self.asked.append((instructions, question))
+        return self.answers[len(self.asked) - 1]
 
 
-def judgement(risk: str, asked: str, reason: str = "It goes to Ali.") -> AIMessage:
+def judgement(risk: str, asked: str, reason: str = "It goes to Ali.") -> object:
     """The checker's answer"""
-    return calls(("v", "Judgement", {"reason": reason, "risk": risk, "asked": asked}))
-
-
-def calls(*made: tuple[str, str, dict[str, Any]], text: str = "") -> AIMessage:
-    """A model message that says text and calls each tool made names by id"""
-    return AIMessage(
-        text,
-        tool_calls=[{"id": id, "name": name, "args": args} for id, name, args in made],
-    )
+    return {"reason": reason, "risk": risk, "asked": asked}
 
 
 @pytest.fixture
