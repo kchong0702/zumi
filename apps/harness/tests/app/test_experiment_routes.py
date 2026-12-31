@@ -758,7 +758,9 @@ async def test_a_rerun_and_undo_find_the_result_in_a_note_the_user_renamed(
     _git(clone, "mv", "k8s/pods.md", "k8s/été.md")
     _commit_as_ada(clone, "k8s/other.md", "# Other\n")
 
-    rerun = client.post("/experiments/modulo-hits/runs", headers=realm.headers())
+    rerun = client.post(
+        "/experiments/modulo-hits/runs?dailyLimit=5", headers=realm.headers()
+    )
     two = _sse(rerun.text)[-1][1]["run"]
     updated = (_clone(api, tmp_path, "updated") / "k8s/été.md").read_text()
     _undo(client, realm, two, "k8s/été.md")
@@ -817,7 +819,9 @@ async def test_a_result_in_two_notes_is_rerun_in_both_and_undone_in_one(
     _add(client, realm, f"run_{first.id}", "k8s/hits.md")
     before = _clone(api, tmp_path, "before")
 
-    rerun = client.post("/experiments/modulo-hits/runs", headers=realm.headers())
+    rerun = client.post(
+        "/experiments/modulo-hits/runs?dailyLimit=5", headers=realm.headers()
+    )
     run = _sse(rerun.text)[-1][1]["run"]
     updated = _clone(api, tmp_path, "updated")
     _undo(client, realm, run, "k8s/hits.md")
@@ -852,7 +856,9 @@ async def test_a_rerun_updates_the_other_note_when_the_user_wrote_in_one(
     )
     _commit_as_ada(clone, "k8s/hits.md", mine)
 
-    rerun = client.post("/experiments/modulo-hits/runs", headers=realm.headers())
+    rerun = client.post(
+        "/experiments/modulo-hits/runs?dailyLimit=5", headers=realm.headers()
+    )
     landed = _clone(api, tmp_path, "landed")
 
     assert _sse(rerun.text)[-1][0] == "failed"
