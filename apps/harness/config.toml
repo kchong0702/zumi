@@ -50,7 +50,6 @@ client_id = "zumi-harness"
 
 [spend]
 currency = "USD"
-daily_limit = 5.0
 
 [spend.tool_prices]
 tavily = 0.008
