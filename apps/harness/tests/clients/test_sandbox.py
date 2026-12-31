@@ -40,7 +40,14 @@ from src.core.config import (
 )
 from src.features.runs.usage import save_sandbox
 from src.features.threads.enums import ThreadKind
-from tests.conftest import DATABASE_URL, USER, Realm, ScriptedChatModel, unbilled
+from tests.conftest import (
+    DAILY_LIMIT,
+    DATABASE_URL,
+    USER,
+    Realm,
+    ScriptedChatModel,
+    unbilled,
+)
 
 E2B_KEY = SecretStr("e2b-team-key")
 RUN_ID = uuid4()
@@ -487,6 +494,7 @@ def _post_run(client: TestClient, realm: Realm, run_id: str) -> list[str]:
             "threadId": thread,
             "runId": run_id,
             "messages": [{"id": "m", "role": "user", "content": "Run it"}],
+            "forwardedProps": {"dailyLimit": DAILY_LIMIT},
         },
     )
     return [
