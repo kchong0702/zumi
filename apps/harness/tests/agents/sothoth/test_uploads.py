@@ -23,7 +23,7 @@ from src.agents.sothoth.middlewares.sources_middleware import (
 )
 from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
-    CompletionGateSettings,
+    CitationSettings,
     SourcesSettings,
     get_settings,
 )
@@ -94,7 +94,7 @@ def _sothoth(
         run_id,
         wiki,
         reader,
-        gate=CompletionGateSettings(max_repairs=1),
+        citations=CitationSettings(max_repairs=1),
         support=support,
         results=_no_results,
     )

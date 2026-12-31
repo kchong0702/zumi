@@ -665,7 +665,7 @@ The notes are written once per text in a run, never per question. The reader kee
 
 `search_source` (`src/agents/sothoth/tools/search_source.py`) finds lines on a term or a name without opening every page. It takes a snapshot id the run read and a query, cuts the snapshot into passages of at most `[sources] passage_chars` characters by the same rule, and ranks them with SQLite FTS5's BM25 in an in-memory table, any word of the query matching (`best_passages` in `src/infrastructure/sources/passages.py`). It shows the best `[sources] search_results` passages, best first, with their numbered lines inside `<search_source untrusted>`. It needs no new dependency, since Python's `sqlite3` has FTS5, and it reads only the ledger, so it isn't a page read. An id the run didn't read is refused, so it can't read another user's snapshot.
 
-Notes are never citable: they sit inside the untrusted tag, the system prompt says to cite only lines read, and the completion gate checks citations against the snapshot's lines as before. The wiki's snapshot files hold no notes, so they stay a function of the text.
+Notes are never citable: they sit inside the untrusted tag, the system prompt says to cite only lines read, and the citation checks check citations against the snapshot's lines as before. The wiki's snapshot files hold no notes, so they stay a function of the text.
 
 ```mermaid
 sequenceDiagram
