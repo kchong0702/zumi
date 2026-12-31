@@ -1,0 +1,38 @@
+.rail {
+  width: 60px;
+  flex-shrink: 0;
+  height: 100vh;
+  overflow-y: auto;
+  padding: 12px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.divider {
+  width: 20px;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+.item.home {
+  font: 700 14px var(--font-display);
+  color: var(--t1);
+}
+
+.item.active,
+.item.home.active {
+  background: var(--on);
+  color: var(--ont);
+}

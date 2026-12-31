@@ -1,6 +1,10 @@
+import { MessageSquare } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
+import { CommandsButton } from "@/features/navigation";
 import Backdrop from "@/shared/components/Backdrop";
+import button from "@/shared/components/button.module.css";
 import styles from "./HomePage.module.css";
 
 function partOfDay(hour: number) {
@@ -20,6 +24,13 @@ export default function HomePage() {
           <h1 className={styles.greeting}>
             {t(`home.greeting.${partOfDay(hour)}`)}
           </h1>
+          <div className={styles.links}>
+            <Link to="/chat" className={button.quiet}>
+              <MessageSquare size={14} />
+              {t("home.generalChat")}
+            </Link>
+            <CommandsButton className={button.quiet} />
+          </div>
         </section>
       </div>
     </main>

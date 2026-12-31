@@ -1,0 +1,182 @@
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--line2);
+}
+
+.title {
+  font-size: 16px;
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.search {
+  position: relative;
+  flex: 0 1 300px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.search > svg {
+  position: absolute;
+  left: 10px;
+  color: var(--t4);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px 8px 32px;
+  border-radius: 8px;
+  border: 1px solid var(--line2);
+  background: var(--bg);
+  color: var(--t1);
+  font-size: 12px;
+  outline: 0;
+}
+
+.search input:focus {
+  border-color: var(--acc2);
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 24px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line2);
+}
+
+.tab {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--t3);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.selected {
+  background: var(--fill2);
+  color: var(--t1);
+}
+
+.cards {
+  flex: 1;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  align-content: start;
+  gap: 16px;
+  padding: 24px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line2);
+  background: var(--fill);
+}
+
+.cardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.meta {
+  margin: 0 0 4px;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.name {
+  font-size: 14px;
+}
+
+.pin {
+  display: flex;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t4);
+}
+
+.pin.pinned {
+  color: var(--acc);
+}
+
+.description {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--t3);
+}
+
+.features {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.feature {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.featureName {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  color: var(--t2);
+  white-space: nowrap;
+}
+
+.featureName svg {
+  color: var(--acc);
+}
+
+.featureWhat {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.launch {
+  align-self: flex-end;
+  padding: 8px 14px;
+}
+
+.nothing {
+  margin: 0;
+  font-size: 13px;
+  color: var(--t3);
+}
