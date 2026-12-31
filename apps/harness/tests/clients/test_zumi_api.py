@@ -31,7 +31,7 @@ PDF = b"%PDF-1.4 a paper"
 @dataclass
 class ZumiApiStandIn:
     realm: Realm
-    scope: str = "openid search browse"
+    scope: str = "openid search browse tasks"
     expires_in: int = 300
     runs: dict[str, str] = field(default_factory=dict)
     registered: list[tuple[str, str]] = field(default_factory=list)
@@ -113,7 +113,7 @@ def _zumi_api(api: ZumiApiStandIn) -> FastAPI:
         if str(run_id) in api.ended:
             return JSONResponse({"code": "run_ended", "message": "Ended"}, 409)
         token = api.realm.token(
-            aud=["zumi-mcp"],
+            aud=["zumi-mcp", "zumi-harness"],
             azp="zumi-app",
             sub=api.runs[str(run_id)],
             scope=api.scope,
