@@ -1,7 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, time
-from decimal import Decimal
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
@@ -62,8 +61,8 @@ class RefreshOutcome(StrEnum):
     the new snapshot, and no claim was left"""
 
     over_budget = "over_budget"
-    """Claims were left, and the user's refresh runs used today's model budget or this
-    one reached the user's cost limit for one run, so they wait for a later refresh"""
+    """Claims were left, and the user's refresh runs used today's model budget, so they
+    wait for a later refresh"""
 
     repairing = "repairing"
     """Claims were left, which the model fixes"""
@@ -181,7 +180,7 @@ def _answer(refreshed: SourceRefresh, reason: str) -> str:
             return (
                 f"The source of {old} changed to {new}. Claims it still holds word for "
                 f"word now cite {new}{kept}. Today's model budget for refreshing notes "
-                "or your cost limit for one run is used up, so these claims still cite "
+                "is used up, so these claims still cite "
                 f"the old text, highlighted as {OUTDATED} on pages without lines you "
                 "wrote, and wait for a later refresh:\n"
                 + "".join(
@@ -203,13 +202,11 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         wiki: Path | None,
         settings: SourceRefreshSettings,
         currency: str,
-        run_limit: float,
-        run_spent: Callable[[], Awaitable[Decimal]],
     ) -> None:
         """In a refresh run, reads the refreshed snapshot's source again with reader
         into the wiki, moves the citations it still supports there and hands the model
-        the claims it left while the user's daily budget lasts and the run's cost, what
-        run_spent says, is under run_limit, else ends the run in code"""
+        the claims it left while the day's repair budget lasts, else ends the run in
+        code"""
         super().__init__()
         self._reader = reader
         """Reads the source again in the research call"""
@@ -225,17 +222,10 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         """How often sources are checked and the daily repair budget"""
         self._currency = currency
         """The currency the calls that count are paid in"""
-        self._run_limit = run_limit
-        """The user's cost limit for one run"""
-        self._run_spent = run_spent
-        """What the run cost so far"""
 
     async def _over_budget(self) -> bool:
-        """Whether this run reached the user's cost limit for one run, or the user's
-        refresh runs since midnight UTC, this one included, used the day's model
-        budget"""
-        if await self._run_spent() >= self._run_limit:
-            return True
+        """Whether the user's refresh runs since midnight UTC, this one included, used
+        the day's model budget"""
         return (
             await count_refresh_tokens(
                 self._sessions,
@@ -358,8 +348,7 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
     ) -> dict[str, Any] | None:
         """In a refresh run, refreshes its source before the first model call, and ends
         the run with an answer written in code unless claims are left to fix within the
-        day's budget and the run's cost limit, which it checks again before each later
-        model call"""
+        day's budget, which it checks again before each later model call"""
         source_id = state.get("refresh")
         if source_id is None:
             return None

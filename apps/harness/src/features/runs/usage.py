@@ -1,6 +1,9 @@
+from datetime import UTC, datetime, time
+from decimal import Decimal
 from uuid import UUID
 
 import structlog
+from babel.numbers import format_currency
 from langchain_core.messages.ai import UsageMetadata
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -8,8 +11,39 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.core.config import SpendSettings
 from src.features.runs.constants import MEMORY_AGENT
 from src.features.runs.pricing import model_cost, sandbox_cost
-from src.features.runs.repository import create_memory_usage, create_usage
+from src.features.runs.repository import create_memory_usage, create_usage, get_spend
 from src.features.runs.schemas import MemoryCall, ModelUsage, ToolUsage
+
+SPEND_REACHED = "You've reached your daily limit"
+"""What starts the refusal of a run once the user's spend today reached the limit"""
+
+
+async def spent_today(
+    sessions: async_sessionmaker[AsyncSession], user_id: UUID, currency: str
+) -> Decimal:
+    """What user_id's runs cost in currency since midnight UTC, those still going
+    included"""
+    return await get_spend(
+        sessions,
+        user_id,
+        datetime.combine(datetime.now(UTC).date(), time(), UTC),
+        currency,
+    )
+
+
+async def daily_limit_answer(
+    sessions: async_sessionmaker[AsyncSession], user_id: UUID, settings: SpendSettings
+) -> str | None:
+    """Why nothing more may start once user_id's runs spent daily_limit since midnight
+    UTC, none before"""
+    if await spent_today(sessions, user_id, settings.currency) < settings.daily_limit:
+        return None
+
+    limit = format_currency(settings.daily_limit, settings.currency, locale="en_US")
+    return (
+        f"{SPEND_REACHED} of {limit}. You can raise it in Usage, or carry on after it "
+        "resets."
+    )
 
 
 def model_usage(

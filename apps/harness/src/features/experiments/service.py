@@ -15,7 +15,6 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid_utils.compat import uuid7
 
-from src.agents.sothoth.middlewares.spend_limit_middleware import daily_limit_answer
 from src.app.preferences import get_preferences
 from src.clients.sandbox import open_sandbox
 from src.clients.zumi_api import RunTokenAuth, WikiAccessUnavailable, ZumiApi
@@ -46,7 +45,7 @@ from src.features.experiments.schemas import (
     ExperimentView,
     ShownExperiment,
 )
-from src.features.runs.usage import save_sandbox
+from src.features.runs.usage import daily_limit_answer, save_sandbox
 from src.infrastructure.experiments import (
     EXPERIMENTS,
     ExperimentBlockEdited,
