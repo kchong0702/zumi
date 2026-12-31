@@ -1,12 +1,14 @@
+import pytest
 from langchain_core.messages import (
     HumanMessage,
     ToolMessage,
     add_notification_metadata,
 )
+from pydantic import ValidationError
 
 from tests.conftest import calls
-from z0_guardrail import GuardrailSettings, Policy
-from z0_guardrail.core.chat import chat_history
+from z0_guardrail import ApprovalCheckSettings, Policy
+from z0_guardrail.approval.chat import chat_history
 
 
 def _wrote(text: str, source: str) -> HumanMessage:
@@ -26,7 +28,7 @@ def test_the_checker_reads_the_users_words_and_the_actions_so_far(policy: Policy
         calls(("3", "send", {"to": "bob"}), ("4", "send", {"to": "eve"})),
     ]
 
-    assert chat_history(messages, "4", {"send"}, policy, GuardrailSettings()) == [
+    assert chat_history(messages, "4", {"send"}, policy, ApprovalCheckSettings()) == [
         {"from": "user", "text": "Email Ali"},
         {
             "action": "send",
@@ -55,7 +57,9 @@ def test_an_action_the_user_denied_says_so(policy: Policy):
 
     outcomes = [
         entry["outcome"]
-        for entry in chat_history(messages, "4", {"send"}, policy, GuardrailSettings())
+        for entry in chat_history(
+            messages, "4", {"send"}, policy, ApprovalCheckSettings()
+        )
         if "outcome" in entry
     ]
 
@@ -70,7 +74,7 @@ def test_a_long_message_keeps_its_start_and_its_end(policy: Policy):
         "1",
         {"send"},
         policy,
-        GuardrailSettings(max_text_chars=10, cut="[cut]"),
+        ApprovalCheckSettings(max_text_chars=10, cut="[cut]"),
     )
 
     assert entry["text"] == "Write[cut] yet."
@@ -89,7 +93,7 @@ def test_a_long_chat_keeps_its_end(policy: Policy):
         "1",
         {"send"},
         policy,
-        GuardrailSettings(max_entries=3, max_reply_chars=5, cut="[cut]"),
+        ApprovalCheckSettings(max_entries=3, max_reply_chars=5, cut="[cut]"),
     )
 
     assert history == [
@@ -97,3 +101,11 @@ def test_a_long_chat_keeps_its_end(policy: Policy):
         {"from": "assistant", "text": "[cut]d it?"},
         {"from": "user", "text": "Yes"},
     ]
+
+
+@pytest.mark.parametrize(
+    "limit", [{"max_entries": 0}, {"max_text_chars": 1}, {"max_reply_chars": 0}]
+)
+def test_a_limit_that_would_let_everything_through_is_refused(limit: dict[str, int]):
+    with pytest.raises(ValidationError):
+        ApprovalCheckSettings(**limit)

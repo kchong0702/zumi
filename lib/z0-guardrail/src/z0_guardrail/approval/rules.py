@@ -1,4 +1,4 @@
-from z0_guardrail.core.enums import Asked, Risk
+from z0_guardrail.approval.enums import Asked, Risk
 
 RUNS = {
     Risk.low: {Asked.exactly, Asked.follows},

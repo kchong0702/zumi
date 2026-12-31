@@ -4,11 +4,13 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AnyMessage, ToolCall
 from pydantic import JsonValue
 
-from z0_guardrail.config.settings import GuardrailSettings
-from z0_guardrail.core.enums import Decision, Mode, Reason
-from z0_guardrail.core.rules import runs
-from z0_guardrail.core.schemas import Policy, Verdict
-from z0_guardrail.guardrail.checker import judge
+from z0_guardrail.approval.checker import judge
+from z0_guardrail.approval.enums import Mode, Reason
+from z0_guardrail.approval.rules import runs
+from z0_guardrail.approval.schemas import Policy
+from z0_guardrail.approval.settings import ApprovalCheckSettings
+from z0_guardrail.core.enums import Decision
+from z0_guardrail.core.schemas import Verdict
 
 
 def _ask(reason: Reason, message: str | None = None) -> Verdict:
@@ -16,13 +18,13 @@ def _ask(reason: Reason, message: str | None = None) -> Verdict:
     return Verdict(decision=Decision.deny, reason=reason, message=message, approval={})
 
 
-class Guardrail:
+class ApprovalCheck:
     def __init__(
         self,
         policy: Policy,
         model: Callable[[], BaseChatModel],
         guarded: Collection[str],
-        settings: GuardrailSettings,
+        settings: ApprovalCheckSettings,
         mark: str = "untrusted",
     ) -> None:
         """Decides by policy on calls of the guarded tools, those that change something,
