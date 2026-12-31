@@ -17,6 +17,7 @@ BOUND = {
     "args": {"@path": "/args"},
     "target": {"@path": "/target"},
     "reason": {"@path": "/reason"},
+    "requests": {"@path": "/requests"},
     "status": {"@path": "/status"},
 }
 
@@ -52,7 +53,12 @@ def test_a_waiting_action_is_a_card_with_a_button_for_each_answer():
                 {
                     **BOUND,
                     "allow": {"event": {"name": "allow", "context": {}}},
-                    "alwaysAllow": {"event": {"name": "always_allow", "context": {}}},
+                    "alwaysAllow": {
+                        "event": {
+                            "name": "always_allow",
+                            "context": {"tool": "gmail_send_message"},
+                        }
+                    },
                     "edited": {"@path": "/edited"},
                     "edit": {
                         "event": {
@@ -68,6 +74,7 @@ def test_a_waiting_action_is_a_card_with_a_button_for_each_answer():
                 "args": {"to": ["ali@example.com"], "@path": "/args", "cc": None},
                 "target": None,
                 "reason": "It goes to Ali.",
+                "requests": None,
                 "status": "waiting",
             },
         },

@@ -22,6 +22,7 @@ def approval_card(approval: Approval, can_always_allow: bool) -> dict[str, JsonV
             "args": True,
             "target": True,
             "reason": True,
+            "requests": True,
             "status": True,
         },
     )
@@ -29,7 +30,7 @@ def approval_card(approval: Approval, can_always_allow: bool) -> dict[str, JsonV
     if approval.status == ApprovalStatus.waiting:
         answers["allow"] = _action("allow")
         if can_always_allow:
-            answers["alwaysAllow"] = _action("always_allow")
+            answers["alwaysAllow"] = _action("always_allow", tool=approval.tool)
         answers["edited"] = {"@path": "/edited"}
         answers["edit"] = _action("edit", args={"@path": "/edited"})
         answers["deny"] = _action("deny")

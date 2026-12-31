@@ -238,8 +238,8 @@ Known limits:
 
 - **The client says what it can draw.** It sends A2UI's `a2uiRendererCapabilities` as a header, `A2UI-Renderer-Capabilities: {"1.0":{"supportedCatalogIds":["zumi-cards"]}}`. A2UI sets no header for plain HTTP, so the name is ours. As A2UI asks, a request without it, or without our catalog, gets no card: `card` is `null`, and the other fields stay. A change that an older app couldn't draw needs a new catalog name.
 - **The component** is `ApprovalCard`, from the catalog `zumi-cards`. The app owns the catalog, so it decides how the card looks and what its buttons say. No model chooses or writes a card.
-- **The data model** holds what the card shows: `tool`, `args`, `target`, `reason`, `question` and `status`. The component only points at them, since A2UI would read an argument named `@path` or `@call` inside the component as one of its own.
-- **The buttons** are A2UI actions, and only a waiting card has them: `allow`, `always_allow` where the tool can be always allowed, `edit`, and `deny`. Before `edit`, the client writes all the arguments, with the user's changes, to `/edited` in the data model, which the action then carries. A question of the account's provider has `choose` with the choice for each of its choices instead. The harness checks an answer as in the table above.
+- **The data model** holds what the card shows: `tool`, `args`, `target`, `reason`, `requests` and `status`. The component only points at them, since A2UI would read an argument named `@path` or `@call` inside the component as one of its own.
+- **The buttons** are A2UI actions, and only a waiting card has them: `allow`, `always_allow` with the `tool` where it can be always allowed on a Zumi thread, but never on a provider's question, `edit`, and `deny`. Before `edit`, the client writes all the arguments, with the user's changes, or a provider's question's answers by request key, to `/edited` in the data model, which the action then carries. The harness checks an answer as in the table above.
 
 The guardrail knows nothing of cards, and a client that isn't the app can draw the same message its own way. A shortened card:
 

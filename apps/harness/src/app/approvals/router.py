@@ -21,6 +21,7 @@ from src.auth.schemas import User
 from src.db.session import database
 from src.features.approvals.enums import ApprovalStatus
 from src.features.approvals.service import ApprovalService
+from src.features.threads.enums import ThreadKind
 from src.features.threads.repository import get_thread
 
 router = APIRouter(prefix="/approvals")
@@ -108,7 +109,10 @@ async def thread_approvals(
             status=approval.status,
             card=approval_card(
                 approval,
-                not asks_all and POLICY.can_always_allow(approval.tool),
+                not asks_all
+                and thread.kind == ThreadKind.general
+                and approval.requests is None
+                and POLICY.can_always_allow(approval.tool),
             )
             if cards
             else None,
