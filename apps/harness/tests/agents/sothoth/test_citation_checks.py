@@ -12,7 +12,8 @@ import httpx
 import mlflow
 import pytest
 from deepagents.backends import FilesystemBackend
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain.agents.middleware import AgentMiddleware, ToolCallLimitMiddleware
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
@@ -101,6 +102,7 @@ def _graph(
     tools: Sequence[BaseTool] = (),
     results: Results | None = None,
     summarizer: ScriptedChatModel | None = None,
+    middleware: Sequence[AgentMiddleware] = (),
 ) -> CompiledStateGraph:
     settings = get_settings()
     reader = _reader(sessions, run_id, wiki)
@@ -115,6 +117,7 @@ def _graph(
             ].profile.recursion_limit,
             summarization_model=summarizer,
             tools=[fetch_source_tool(reader, 2000, 100), *tools],
+            middleware=middleware,
             routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
             permissions=WIKI_PERMISSIONS,
             state_schema=SothothAgentState,
@@ -875,3 +878,44 @@ async def test_a_long_thread_summarizes_once_and_keeps_the_summary_after_a_repai
     for request in model.requests[1:]:
         assert "A summary." in request[1].text
         assert "Greet Lovelace" not in "".join(message.text for message in request)
+
+
+async def test_a_tool_limit_holds_across_repairs_and_starts_again_each_turn(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    model = ScriptedChatModel(
+        replies=[
+            FETCH_PODS,
+            AIMessage(f"A pod runs one or more containers [{PODS}:40]."),
+            _call("fetch_source", "call-again", url="https://example.org/pods"),
+            AIMessage(CONTAINERS),
+            _call("fetch_source", "call-next", url="https://example.org/pods"),
+            AIMessage(CONTAINERS),
+        ]
+    )
+    graph = _graph(
+        sessions,
+        run_id,
+        tmp_path,
+        model,
+        None,
+        middleware=[
+            ToolCallLimitMiddleware(
+                tool_name="fetch_source", thread_limit=1, exit_behavior="continue"
+            )
+        ],
+    )
+
+    first = await _ask(graph, "What is a pod?")
+    second = await _ask(graph, "And again?")
+
+    def result(state: dict[str, Any], call_id: str) -> ToolMessage:
+        return next(
+            message
+            for message in state["messages"]
+            if isinstance(message, ToolMessage) and message.tool_call_id == call_id
+        )
+
+    assert first["repairs"] == 1
+    assert result(first, "call-again").status == "error"
+    assert result(second, "call-next").status == "success"
