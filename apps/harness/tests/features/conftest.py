@@ -24,7 +24,7 @@ from src.app.app import create_app
 from src.app.container import Container
 from src.core.config import AgentSettings, ModelSettings
 from src.features.threads.enums import ThreadKind
-from tests.conftest import Realm, ScriptedChatModel, unstamped
+from tests.conftest import DAILY_LIMIT, Realm, ScriptedChatModel, unstamped
 
 GREETER = AgentSettings(
     name="greeter",
@@ -223,6 +223,7 @@ def _body(thread: str, run_id: str, text: str = "Greet Lovelace") -> dict[str, o
         "threadId": thread,
         "runId": run_id,
         "messages": [{"id": "m", "role": "user", "content": text}],
+        "forwardedProps": {"dailyLimit": DAILY_LIMIT},
     }
 
 

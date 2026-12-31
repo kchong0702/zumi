@@ -31,6 +31,7 @@ from src.core.runners.runner import Runner
 from src.features.runs.schemas import RunInputWrite
 from src.features.threads.enums import ThreadKind
 from tests.conftest import (
+    DAILY_LIMIT,
     DATABASE_URL,
     USER,
     Realm,
@@ -897,7 +898,7 @@ def test_only_a_run_on_a_source_refresh_thread_names_the_source_it_refreshes(
             headers=realm.headers(),
             json={
                 **_body(_thread(client, realm, kind=kind, subject=subject), RUN_1),
-                "forwardedProps": props,
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT, **props},
             },
         )
 
