@@ -160,8 +160,8 @@ async def _started(runner: Runner, thread_id: UUID) -> str:
     return "pending" if run.status == RunStatus.pending else "running"
 
 
-async def _start(runner: Runner, user_id: UUID, turn: RunAgentInput, text: str) -> None:
-    """Starts the turn on the research agent as the harness, with text for the
+async def _start(runner: Runner, user_id: UUID, turn: RunAgentInput) -> None:
+    """Starts the turn on the research agent as the harness, with its message for the
     transcript"""
     await runner.start_run(
         RESEARCH_GRAPH,
@@ -169,7 +169,7 @@ async def _start(runner: Runner, user_id: UUID, turn: RunAgentInput, text: str) 
             turn=turn,
             user_id=user_id,
             client_id=HARNESS_CLIENT,
-            user_text=text,
+            user_content=turn.messages[0].content,
             registered=False,
         ),
     )
@@ -217,7 +217,7 @@ async def start_research_task(
         pasted_links=pasted_links,
         **settings.model_dump(mode="json"),
     )
-    await _start(runner, user_id, turn, description)
+    await _start(runner, user_id, turn)
     now = _now()
     return AsyncTask(
         task_id=str(thread.id),
@@ -454,7 +454,6 @@ class AsyncTasksMiddleware(AgentMiddleware[AsyncSubAgentState]):
             self._runner,
             await get_thread_user(self._sessions, thread_id),
             turn,
-            message,
         )
         now = _now()
         return _told(
