@@ -9,7 +9,6 @@ from deepagents.backends import (
     StateBackend,
 )
 from deepagents.middleware.skills import SkillsMiddleware
-from deepagents.middleware.subagents import SubAgent
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
@@ -40,7 +39,6 @@ def build_agent(
     tools: Sequence[BaseTool] = (),
     skill_tools: Sequence[BaseTool] = (),
     middleware: Sequence[AgentMiddleware] = (),
-    subagents: Sequence[SubAgent] = (),
     routes: Mapping[str, BackendProtocol] = {},
     permissions: Sequence[FilesystemPermission] = (),
 ) -> CompiledStateGraph:
@@ -56,9 +54,6 @@ def build_agent(
         *permissions,
         FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
     ]
-    skill_tool = partial(
-        _skill_tool, {tool.name: described(tool, descriptions) for tool in skill_tools}
-    )
 
     built = create_deep_agent(
         model=model,
@@ -67,30 +62,22 @@ def build_agent(
         middleware=[
             *middleware,
             *(
-                [SkillsMiddleware(backend=skills, sources=["/"], tools=skill_tool)]
+                [
+                    SkillsMiddleware(
+                        backend=skills,
+                        sources=["/"],
+                        tools=partial(
+                            _skill_tool,
+                            {
+                                tool.name: described(tool, descriptions)
+                                for tool in skill_tools
+                            },
+                        ),
+                    )
+                ]
                 if agent.skills.is_dir()
                 else []
             ),
-        ],
-        subagents=[
-            {
-                **subagent,
-                "middleware": [
-                    *subagent.get("middleware", []),
-                    *(
-                        [
-                            SkillsMiddleware(
-                                backend=skills,
-                                sources=subagent["skills"],
-                                tools=skill_tool,
-                            )
-                        ]
-                        if "skills" in subagent
-                        else []
-                    ),
-                ],
-            }
-            for subagent in subagents
         ],
         permissions=rules,
         backend=backend,
