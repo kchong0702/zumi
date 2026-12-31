@@ -475,9 +475,12 @@ def test_a_rewrite_the_user_already_said_yes_to_is_sent_without_a_second_card(
     assert [shown["status"] for shown in cards] == statuses
     assert cards[1]["args"] == SHORT
     assert [
-        json.loads(line)
-        for line in check.requests[1][-1].text.splitlines()
-        if line.startswith('{"from"') or '"outcome"' in line
+        {**entry, "text": unstamped(entry["text"])} if "text" in entry else entry
+        for entry in (
+            json.loads(line)
+            for line in check.requests[1][-1].text.splitlines()
+            if line.startswith('{"from"') or '"outcome"' in line
+        )
     ] == [
         {"from": "user", "text": "Email Ali I'm late"},
         {
