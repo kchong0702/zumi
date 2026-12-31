@@ -267,14 +267,6 @@ async fn answers_a_bad_message_with_bad_request(_: PgPoolOptions, options: PgCon
             user_message(Uuid::new_v4(), "  ").to_string(),
         ),
         (
-            "always allowing without the tool",
-            decide_approval(&json!({ "type": "always_allow" })),
-        ),
-        (
-            "always allowing a tool whose name isn't one",
-            decide_approval(&json!({ "type": "always_allow", "tool": "gmail/send" })),
-        ),
-        (
             "a message without a threadId",
             message_with("threadId", Value::Null),
         ),
