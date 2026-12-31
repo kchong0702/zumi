@@ -686,7 +686,7 @@ sequenceDiagram
 
 ### Wiki first
 
-`WikiFirstMiddleware` (`src/agents/sothoth/middlewares/wiki_first_middleware.py`) adds `wiki_first_middleware.md` to the system prompt of a run with a wiki. It tells the research agent to:
+`system.md` ends with what was the wiki-first prompt. It tells the research agent to:
 
 - search the wiki with `search_wiki` before anything else and open what it finds with `read_file`,
 - when the wiki covers the question and the research isn't deep, read each source the page cites that the answer rests on with `reuse_source`, from the first line the page cites, and answer without the web, unless a source had other text when its address was read again, the user asks for a web search, or the user says the information is out of date,
@@ -765,8 +765,8 @@ flowchart LR
 
 A subject is a folder at the wiki's top level, such as `argocd/` or `kamal/`, holding the user's pages on it; folders inside it, such as `k8s/networking/`, belong to it.
 
-- **Filed by what it is about.** Which subject a note is about is the model's judgement, so `wiki_middleware.md` tells the research agent to file each note in that subject's folder, even when it was asked in another subject's chat, and no code guesses the topic. What code does hold exactly is that every page a run writes lives in a subject folder: the `FilesystemPermission` rules refuse `write_file` and `edit_file` on a file at `/wiki/` itself with "permission denied", and `plan_note` refuses such a path by the same rules, so a run never adds or changes a page at the wiki's root: the user's own pages are never rewritten, and `wiki_middleware.md` tells the agent it can read root pages but not change them. This is a write rule rather than a page check in `PAGE_CHECKS` because the agent has no tool that deletes a file, so a page it wrote at the root could never be fixed and the check could never pass.
-- **Comparisons.** A note that compares two subjects is saved once, in one of their folders, and linked from a page in the other's folder with a wikilink. This lives only in `wiki_middleware.md`: code can't tell a comparison from any other note, or the same note saved twice in other words, without guessing, so no check enforces it.
+- **Filed by what it is about.** Which subject a note is about is the model's judgement, so `system.md` tells the research agent to file each note in that subject's folder, even when it was asked in another subject's chat, and no code guesses the topic. What code does hold exactly is that every page a run writes lives in a subject folder: the `FilesystemPermission` rules refuse `write_file` and `edit_file` on a file at `/wiki/` itself with "permission denied", and `plan_note` refuses such a path by the same rules, so a run never adds or changes a page at the wiki's root: the user's own pages are never rewritten, and `system.md` tells the agent it can read root pages but not change them. This is a write rule rather than a page check in `PAGE_CHECKS` because the agent has no tool that deletes a file, so a page it wrote at the root could never be fixed and the check could never pass.
+- **Comparisons.** A note that compares two subjects is saved once, in one of their folders, and linked from a page in the other's folder with a wikilink. This lives only in `system.md`: code can't tell a comparison from any other note, or the same note saved twice in other words, without guessing, so no check enforces it.
 
 `tests/agents/test_builder.py` checks that writing or editing a page at `/wiki/` itself is refused and writing in a new folder is not.
 

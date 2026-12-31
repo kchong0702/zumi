@@ -4,31 +4,25 @@ import re
 import subprocess
 from collections.abc import Callable
 from datetime import UTC
-from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from deepagents.backends import FilesystemBackend
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth import graph as graph_module
-from src.agents.sothoth.middlewares import wiki_first_middleware
-from src.agents.sothoth.middlewares.wiki_first_middleware import WikiFirstMiddleware
-from src.agents.sothoth.middlewares.wiki_middleware import UntrustedWikiMiddleware
+from src.agents.sothoth.backend import WikiFilesystemBackend
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import BrowserServer, WikiSettings, get_settings
 from src.core.wiki import WIKI_PERMISSIONS
 from src.infrastructure.sources.lines import source_id, text_sha256
 from src.infrastructure.wiki import (
-    fetch_media,
     open_checkout,
     save_checkout,
-    user_lines,
 )
 from tests.agents.sothoth import test_wiki
 from tests.agents.sothoth.test_sources import _reader
@@ -155,13 +149,7 @@ async def test_read_file_lists_the_users_lines_and_marks_the_uncited_ones_from_y
             recursion_limit=load_agents(settings.agents, settings.models)[
                 "sothoth"
             ].profile.recursion_limit,
-            middleware=[
-                WikiFirstMiddleware(partial(user_lines, wiki, checkout.path)),
-                UntrustedWikiMiddleware(partial(fetch_media, checkout, wiki, access)),
-            ],
-            routes={
-                "/wiki/": FilesystemBackend(root_dir=checkout.path, virtual_mode=True)
-            },
+            routes={"/wiki/": WikiFilesystemBackend(checkout, wiki, access)},
             permissions=WIKI_PERMISSIONS,
         ).ainvoke({"messages": [HumanMessage("What is a pod?")]})
 
@@ -232,15 +220,6 @@ async def test_a_question_the_wiki_covers_is_answered_without_the_web(
         if isinstance(m, ToolMessage) and m.tool_call_id == "call-3"
     )
     assert no_web == []
-    assert (
-        set(
-            re.findall(
-                r"`(\w+)`",
-                Path(wiki_first_middleware.__file__).with_suffix(".md").read_text(),
-            )
-        )
-        <= model.offered_tools[0]
-    )
     assert re.match(
         rf"Source {PODS_ID}, lines 1 to 9 of 9\. Read \d{{4}}-\d\d-\d\d \d\d:\d\d "
         r"UTC, shown as read then, without the web\. No later version of its "
