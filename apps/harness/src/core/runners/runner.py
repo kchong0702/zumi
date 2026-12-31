@@ -13,6 +13,7 @@ from ag_ui.core import (
     RunFinishedCancelledOutcome,
     RunFinishedEvent,
     RunStartedEvent,
+    UserMessage,
 )
 from agent_runtime import (
     AgentRuntime,
@@ -36,10 +37,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.agents.enums import Mode
 from src.app.actor import set_actor, user_actor
 from src.app.agui.run_registry import RunRegistry
-from src.core.config import DatabaseSettings, RunSettings
+from src.clients.mcp import read_tool
+from src.core.config import DatabaseSettings, McpSettings, RunSettings
 from src.db.engine import psycopg_url
 from src.features.runs.constants import (
     REFUSED_DECISION_CODES,
+    SCHEDULE,
     WAKE_CLIENT,
 )
 from src.features.runs.enums import RunSignal
@@ -117,6 +120,7 @@ class Runner:
         relay: OutboxWorker,
         database: DatabaseSettings,
         settings: RunSettings,
+        mcp: McpSettings,
         on_end: Callable[[AsyncSession, UUID], Awaitable[None]],
     ) -> None:
         """Keeps the agents' runs in the agent runtime and what the harness keeps of
@@ -135,6 +139,9 @@ class Runner:
 
         self._settings = settings
         """How often to probe the listening connection and how long to back off"""
+
+        self._mcp = mcp
+        """The MCP server, whose Hindsight keeps what users say"""
 
         self._on_end = on_end
         """What else a run's end does, given its transaction's session and the run"""
@@ -300,7 +307,8 @@ class Runner:
 
     async def handle_end(self, run: RuntimeRunRead) -> None:
         """Records the run's end once, however often it is called, wakes its thread's
-        parent, checks its sources and ends it at the registry"""
+        parent, checks its sources, has Hindsight keep the user's message of a run the
+        user sent and ends it at the registry"""
         written = RunInputWrite.model_validate_json(
             await self.runtime.runs.get_input(run.run_id)
         )
@@ -318,6 +326,30 @@ class Runner:
                 await self._on_end(session, run.run_id)
         self._relay.notify()
         if written.registered and self._registry is not None:
+            if (
+                ended
+                and run.started_at is not None
+                and written.user_text
+                and (written.turn.forwarded_props or {}).get("source") != SCHEDULE
+            ):
+                message_id = next(
+                    message.id
+                    for message in reversed(written.turn.messages)
+                    if isinstance(message, UserMessage)
+                )
+                log = structlog.stdlib.get_logger().bind(message_id=message_id)
+                try:
+                    kept = await read_tool(
+                        self._mcp,
+                        self._registry.run_tokens(run.run_id, written.user_id, True),
+                        "hindsight_retain",
+                        {"content": written.user_text, "document_id": message_id},
+                    )
+                except Exception:
+                    log.warning("retaining the user's message failed", exc_info=True)
+                else:
+                    if kept.is_error:
+                        log.warning("Hindsight refused the user's message")
             await self._registry.end_run(run.run_id)
 
     async def wake(self, message: OutboxMessageRead) -> bool:
