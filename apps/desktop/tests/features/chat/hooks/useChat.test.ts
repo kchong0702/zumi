@@ -49,7 +49,7 @@ test("a reply, its experiment, its quiz and its approval follow their own messag
     {
       id: "second",
       threadId: "thread-1",
-      text: "Hello",
+      content: [{ type: "text", text: "Hello" }],
       mode: null,
       sentAt: "2026-12-23T09:00:00Z",
       state: { status: "running" },
@@ -123,7 +123,7 @@ test("a run the user started on another device shows the message it answers", ()
     {
       id: "other-device",
       threadId: "thread-1",
-      text: "",
+      content: [],
       mode: null,
       sentAt: "2026-12-23T09:05:00Z",
       state: { status: "queued" },
@@ -143,7 +143,7 @@ test("a run the user started on another device shows the message it answers", ()
     {
       kind: "run",
       run: {
-        text: "Plan my day",
+        content: [{ type: "text", text: "Plan my day" }],
         sentAt: "2026-12-23T09:00:00Z",
         state: { status: "queued" },
       },

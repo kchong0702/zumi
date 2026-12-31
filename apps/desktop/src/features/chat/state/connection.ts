@@ -65,7 +65,7 @@ export function connect() {
           {
             id: message.runId,
             threadId: message.event.threadId,
-            text: "",
+            content: [],
             mode: null,
             sentAt: new Date().toISOString(),
             state: { status: "running" },

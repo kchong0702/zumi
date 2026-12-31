@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import RunReply from "@/features/chat/components/RunReply";
 import ZumiAnswer from "@/features/chat/components/ZumiAnswer";
+import type { ContentPart } from "@/features/chat/lib/attachments";
 import "@/i18n";
 
 test("an action that still waits for the user isn't shown as a finished step", () => {
@@ -33,26 +34,28 @@ test("an action that still waits for the user isn't shown as a finished step", (
 });
 
 test("only a reply the user asked for says that it failed", () => {
-  const show = (text: string) =>
+  const show = (content: ContentPart[]) =>
     renderToStaticMarkup(
       createElement(RunReply, {
         run: {
           id: "run-1",
           threadId: "thread-1",
-          text,
+          content,
           mode: null,
           sentAt: "2026-12-24T09:00:00Z",
           parts: [],
           state: { status: "failed", reason: "failed" },
           lastEventId: 2,
           reconnecting: false,
-          textBeforeEdit: null,
+          contentBeforeEdit: null,
           notice: null,
         },
         Answer: ZumiAnswer,
       }),
     );
 
-  expect(show("Plan my day")).toContain("Send your message again");
-  expect(show("")).toBe("");
+  expect(show([{ type: "text", text: "Plan my day" }])).toContain(
+    "Send your message again",
+  );
+  expect(show([])).toBe("");
 });

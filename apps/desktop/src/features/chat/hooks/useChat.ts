@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import type { Message } from "../api/chat";
+import { partsOf } from "../lib/attachments";
 import type { Approval } from "../api/approvals";
 import type { Experiment } from "../api/experiments";
 import type { Quiz } from "../api/quizzes";
@@ -55,7 +56,11 @@ export function conversationOf(
           run:
             isAsked(run) || !asked
               ? run
-              : { ...run, text: asked.content, sentAt: asked.createdAt },
+              : {
+                  ...run,
+                  content: partsOf(asked.content),
+                  sentAt: asked.createdAt,
+                },
         },
       ]);
     }
