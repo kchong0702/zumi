@@ -28,7 +28,6 @@ from src.features.runs.schemas import ModelUsage, RunInputWrite, RunRead, ToolUs
 from src.features.runs.selects import page_start
 from src.features.threads.enums import MessageRole
 from src.features.threads.models import Message, Thread
-from src.shared.outbox.constants import NEXT_MIDNIGHT
 from src.shared.outbox.repository import create_outbox_messages
 from src.shared.outbox.schemas import RunStartedPayload, ThreadWakePayload
 
@@ -74,20 +73,6 @@ async def get_spend(
             usage.created_at >= since,
             usage.currency == currency,
         )
-        .scalar_subquery()
-        for usage in (models.RunModelUsage, models.RunToolUsage)
-    )
-    async with sessions() as session:
-        return (await session.execute(select(models_cost + tools_cost))).scalar_one()
-
-
-async def get_run_spend(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, currency: str
-) -> Decimal:
-    """What the run's model and tool calls cost so far, only those in currency"""
-    models_cost, tools_cost = (
-        select(func.coalesce(func.sum(usage.cost), 0))
-        .where(usage.run_id == run_id, usage.currency == currency)
         .scalar_subquery()
         for usage in (models.RunModelUsage, models.RunToolUsage)
     )
@@ -339,16 +324,3 @@ async def update_run_end(
             )
         )
     return True
-
-
-async def create_wake_tomorrow(
-    sessions: async_sessionmaker[AsyncSession], thread_id: UUID, run_id: UUID
-) -> None:
-    """Adds a threads.wake message for the thread, in run_id's trace, due the next
-    midnight UTC"""
-    async with sessions.begin() as session:
-        await create_outbox_messages(
-            session,
-            [ThreadWakePayload(thread_id=thread_id, run_id=str(run_id))],
-            NEXT_MIDNIGHT,
-        )

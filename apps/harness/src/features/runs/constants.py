@@ -1,6 +1,6 @@
 from src.features.runs.enums import RunErrorCode
 
-REFUSED_DECISION_CODES = (RunErrorCode.invalid_resume, RunErrorCode.daily_limit)
+REFUSED_DECISION_CODES = (RunErrorCode.invalid_resume,)
 """The error codes of a run whose decision was refused, so what it was on still waits"""
 
 RUN_QUEUED = "run_queued"

@@ -1,17 +1,18 @@
 from collections.abc import Iterator
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from langchain.agents import create_agent
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from sqlalchemy import Engine, text
 
 from src.agents.middlewares.research_off import RESEARCH_OFF, ResearchOffMiddleware
-from src.agents.sothoth.middlewares.spend_limit_middleware import SPEND_REACHED
 from src.app.container.zumi import MARKETPLACE_ITEM
 from src.core.config import BrowserServer
+from src.features.runs.usage import SPEND_REACHED
 from tests.agents.zumi import test_approvals, test_async_tasks, test_zumi
 from tests.agents.zumi.test_approvals import _answer, _cards, _streamed
 from tests.agents.zumi.test_async_tasks import (
@@ -314,82 +315,71 @@ def test_a_running_task_goes_on_with_research_off_but_its_plan_does_not_start(
 
 
 @pytest.mark.parametrize(
-    ("preferences", "ran"),
-    [({}, ["list_events"]), ({"runLimit": 0.05}, [])],
-    ids=["default", "the user's own"],
+    ("kind", "subject", "props"),
+    [
+        ("general", None, {}),
+        ("general", None, {"mode": "research"}),
+        ("general", None, {"source": "schedule"}),
+        ("note", "ai", {}),
+        ("research", None, {}),
+    ],
+    ids=["general", "research mode", "schedule", "note", "research"],
 )
-def test_zumi_answers_without_more_tools_once_its_run_costs_the_limit(
+def test_no_run_starts_once_the_users_spend_today_reached_their_daily_limit(
     database: Engine,
     realm: Realm,
     browser: BrowserServer,
-    mcp: McpServer,
-    preferences: dict[str, object],
-    ran: list[str],
+    kind: str,
+    subject: str | None,
+    props: dict[str, object],
 ):
+    _spent(database, "2")
+    uncalled = UncallableChatModel(replies=[])
+
+    with _app(uncalled, uncalled, browser) as client:
+        _prefer(client, realm, dailyLimit=2.0)
+        refused = client.post(
+            "/runs",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm, kind, subject),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": "What is on?"}],
+                "forwardedProps": props,
+            },
+        )
+
+    assert refused.status_code == 402
+    assert refused.json()["detail"] == (
+        f"{SPEND_REACHED} of $2.00. You can raise it in Usage, or carry on after it "
+        "resets."
+    )
+    assert _rows(database, "SELECT id FROM runs") == []
+
+
+def test_a_run_under_the_daily_limit_may_pass_it(
+    database: Engine, realm: Realm, browser: BrowserServer, mcp: McpServer
+):
+    _spent(database, "4.99")
     zumi = ScriptedChatModel(
         replies=[
             _spending(_call("list_events", day="today"), 120_000),
-            AIMessage("I stopped at your limit."),
+            AIMessage("Nothing is on today."),
         ]
     )
 
     with _app(zumi, UncallableChatModel(replies=[]), browser) as client:
-        _prefer(client, realm, **preferences)
         events = _run(client, realm, "What is on today?")
+        refused = client.post(
+            "/runs",
+            headers=realm.headers(),
+            json={
+                "threadId": _thread(client, realm),
+                "runId": str(uuid4()),
+                "messages": [{"id": "m", "role": "user", "content": "And tomorrow?"}],
+            },
+        )
 
-    assert _text(events) == "I stopped at your limit."
-    assert mcp.ran == ran
-    if not ran:
-        [refused] = [m for m in zumi.requests[1] if isinstance(m, ToolMessage)]
-        assert "cost limit for one run" in refused.text
-        assert "cost limit of $0.05 for one run" in _system(zumi, 1)
-        assert len(zumi.offered_tools) == 1
-
-
-def test_one_runs_cost_counts_zumi_and_the_research_agent_once_each(
-    database: Engine, realm: Realm, browser: BrowserServer
-):
-    zumi = ScriptedChatModel(
-        replies=[
-            _spending(_call("ask_research_agent", task="Who wrote it?"), 60_000),
-            AIMessage("Ada Lovelace."),
-        ]
-    )
-    research = ScriptedChatModel(
-        replies=[
-            _spending(_call("read_file", file_path="/a.md"), 60_000),
-            _spending(_call("read_file", file_path="/b.md"), 60_000),
-            AIMessage("Ada Lovelace."),
-        ]
-    )
-
-    with _app(zumi, research, browser) as client:
-        _prefer(client, realm, runLimit=0.07)
-        _run(client, realm, "Who wrote the first program?")
-
-    assert [
-        "cost limit for one run" in _system(research, request)
-        for request in range(len(research.requests))
-    ] == [False, False, True]
-    assert "cost limit of $0.07 for one run" in _system(zumi, 1)
-
-
-@pytest.mark.parametrize(
-    ("preferences", "refused"), [({}, False), ({"dailyLimit": 2.0}, True)]
-)
-def test_research_starts_only_under_the_users_own_daily_limit(
-    database: Engine,
-    realm: Realm,
-    browser: BrowserServer,
-    preferences: dict[str, object],
-    refused: bool,
-):
-    _spent(database, "3")
-    research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
-
-    with _app(HandingOverChatModel(replies=[]), research, browser) as client:
-        _prefer(client, realm, **preferences)
-        events = _run(client, realm, "Who wrote the first program?", mode="research")
-
-    assert _text(events).startswith(f"{SPEND_REACHED} of $2.00") == refused
-    assert len(research.requests) == (0 if refused else 1)
+    assert _text(events) == "Nothing is on today."
+    assert mcp.ran == ["list_events"]
+    assert refused.status_code == 402

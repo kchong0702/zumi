@@ -54,6 +54,7 @@ def get_run_service(
         request.app.state.agents,
         threads,
         approvals,
+        request.app.state.spend,
     )
 
 
