@@ -2,8 +2,9 @@ import shutil
 from pathlib import Path
 
 import pytest
-from deepagents.backends import FilesystemBackend
+from deepagents.backends import FilesystemBackend, StateBackend
 from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
+from deepagents.middleware.summarization import create_summarization_middleware
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
@@ -188,6 +189,9 @@ async def test_the_agent_and_its_subagents_summarize_on_the_summarization_model(
                 "description": "Reads web pages",
                 "system_prompt": "You read web pages.",
                 "tools": [read_page],
+                "middleware": [
+                    create_summarization_middleware(summarizer, StateBackend())
+                ],
             }
         ],
     ).ainvoke({"messages": [HumanMessage("Greet Lovelace " + "word " * 2000)]})
@@ -522,14 +526,16 @@ async def test_a_rate_limited_model_call_is_tried_again_by_the_agent_and_its_sub
         ],
     )
 
+    middleware = model_call_middleware(
+        Agent.load(GREETER, GPT),
+        lambda name, reasoning_effort: model,
+        ModelRetrySettings(initial_delay_s=0),
+    )
+
     result = await _ask(
         model,
-        subagents=[GENERAL_PURPOSE_SUBAGENT],
-        model_middleware=model_call_middleware(
-            Agent.load(GREETER, GPT),
-            lambda name, reasoning_effort: model,
-            ModelRetrySettings(initial_delay_s=0),
-        ),
+        subagents=[{**GENERAL_PURPOSE_SUBAGENT, "middleware": middleware}],
+        model_middleware=middleware,
     )
 
     [greeted] = [m for m in result["messages"] if isinstance(m, ToolMessage)]
@@ -552,14 +558,16 @@ async def test_a_model_call_that_keeps_failing_falls_back_to_the_next_model_in_t
     )
     greeter = GREETER.model_copy(update={"fallbacks": ("claude-sonnet-5-5",)})
 
+    middleware = model_call_middleware(
+        Agent.load(greeter, GPT),
+        lambda name, reasoning_effort: fallback,
+        ModelRetrySettings(initial_delay_s=0),
+    )
+
     result = await _ask(
         model,
-        subagents=[GENERAL_PURPOSE_SUBAGENT],
-        model_middleware=model_call_middleware(
-            Agent.load(greeter, GPT),
-            lambda name, reasoning_effort: fallback,
-            ModelRetrySettings(initial_delay_s=0),
-        ),
+        subagents=[{**GENERAL_PURPOSE_SUBAGENT, "middleware": middleware}],
+        model_middleware=middleware,
     )
 
     [greeted] = [m for m in result["messages"] if isinstance(m, ToolMessage)]

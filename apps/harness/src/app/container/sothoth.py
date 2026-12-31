@@ -6,8 +6,9 @@ from pathlib import Path
 from uuid import UUID
 
 import structlog
-from deepagents.backends import FilesystemBackend
+from deepagents.backends import FilesystemBackend, StateBackend
 from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
+from deepagents.middleware.summarization import create_summarization_middleware
 from dependency_injector import containers, providers
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -569,7 +570,14 @@ async def open_sothoth(
                     {
                         **GENERAL_PURPOSE_SUBAGENT,
                         "skills": ["/"],
-                        "middleware": [*shows_pictures, *tool_calls],
+                        "middleware": [
+                            create_summarization_middleware(
+                                summarization_model(), StateBackend()
+                            ),
+                            *shows_pictures,
+                            *tool_calls,
+                            *model_middleware(),
+                        ],
                     },
                     researcher_subagent(
                         model(),
@@ -578,6 +586,9 @@ async def open_sothoth(
                             *(tool for tool in mcp_tools if tool.name == "web_search"),
                         ],
                         [
+                            create_summarization_middleware(
+                                summarization_model(), StateBackend()
+                            ),
                             *shows_pictures,
                             *(
                                 middleware
@@ -593,6 +604,7 @@ async def open_sothoth(
                         spend,
                         run_spent,
                         spent,
+                        model_middleware(),
                     ),
                 ],
                 routes={}

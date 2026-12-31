@@ -138,8 +138,7 @@ def build_agent(
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent that reads its skills and
     routes, writes only where permissions allow, and is offered skill_tools by skill; it
-    and its subagents summarize their conversations on summarization_model, when given
-    one"""
+    summarizes its conversation on summarization_model, when given one"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
@@ -150,18 +149,17 @@ def build_agent(
         *permissions,
         FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
     ]
-    summarization = (
-        []
-        if summarization_model is None
-        else [create_summarization_middleware(summarization_model, backend)]
-    )
 
     built = create_deep_agent(
         model=model,
         tools=[described(tool, descriptions) for tool in tools],
         system_prompt=read_prompt(agent.system_prompt),
         middleware=[
-            *summarization,
+            *(
+                []
+                if summarization_model is None
+                else [create_summarization_middleware(summarization_model, backend)]
+            ),
             *middleware,
             *model_middleware,
             *(

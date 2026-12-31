@@ -64,8 +64,9 @@ def researcher_subagent(
     spend: SpendSettings,
     run_spent: Callable[[], Awaitable[Decimal]],
     spent_today: Callable[[], Awaitable[Decimal]],
+    model_middleware: Sequence[AgentMiddleware] = (),
 ) -> SubAgent:
-    """The researcher on model with tools and middleware, which researches one
+    """The researcher on model with tools, middleware and, last, model_middleware, which researches one
     sub-question within its own search and page read limits and deep research's time
     and spend limits, and returns its findings, each evidence range at most
     max_cited_lines lines"""
@@ -93,6 +94,7 @@ def researcher_subagent(
             ToolCallLimitMiddleware(
                 tool_name="web_search", run_limit=deep.subagent_max_searches
             ),
+            *model_middleware,
         ],
         "response_format": ToolStrategy(Findings),
     }
