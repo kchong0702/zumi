@@ -21,7 +21,6 @@ from tests.conftest import (
     DATABASE_URL,
     USER,
     Realm,
-    RememberingStore,
     ScriptedChatModel,
 )
 
@@ -208,9 +207,7 @@ def test_an_answer_whose_level_cannot_be_saved_can_be_given_again(realm: Realm):
 
 @pytest.mark.usefixtures("snapshot")
 def test_the_last_two_answers_at_once_record_the_result_once(realm: Realm):
-    memory = RememberingStore()
     container = Container()
-    container.clients.memory.override(memory)
     quiz = _check(uuid4()).model_copy(
         update={"type": QuizType.full, "questions": (CHOICE, CHOICE)}
     )
@@ -237,15 +234,12 @@ def test_the_last_two_answers_at_once_record_the_result_once(realm: Realm):
         levels = client.get("/learner/topics", headers=realm.headers())
 
     assert statuses == [200, 200]
-    assert len(memory.retained) == 1
     assert [topic["level"] for topic in levels.json()] == ["known"]
 
 
 @pytest.mark.usefixtures("snapshot")
 def test_two_answers_to_one_quiz_at_once_count_once(database: Engine, realm: Realm):
-    memory = RememberingStore()
     container = Container()
-    container.clients.memory.override(memory)
     check = uuid4()
 
     async def answer_twice(app: object) -> list[int]:
@@ -269,7 +263,6 @@ def test_two_answers_to_one_quiz_at_once_count_once(database: Engine, realm: Rea
         statuses = client.portal.call(answer_twice, client.app)
 
     assert statuses == [200, 409]
-    assert len(memory.retained) == 1
     with database.connect() as connection:
         assert (
             connection.execute(text("SELECT count(*) FROM quiz_responses")).scalar_one()

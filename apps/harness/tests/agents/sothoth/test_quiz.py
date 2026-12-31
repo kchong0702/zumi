@@ -25,7 +25,6 @@ from src.shared.author.enums import Author
 from tests.conftest import (
     DATABASE_URL,
     USER,
-    RememberingStore,
     ScriptedChatModel,
     topic_tags,
 )
@@ -325,7 +324,7 @@ async def test_a_quiz_answered_in_parts_updates_the_learner_model_with_its_last_
     marker = ScriptedChatModel(
         replies=[_call("AnswerMark", reason="It names no IP.", right=False)] * 2
     )
-    graph = _graph(sessions, run_id, model, marker, store, RememberingStore())
+    graph = _graph(sessions, run_id, model, marker, store)
     config = {"configurable": {"thread_id": "t"}}
     first = await graph.ainvoke({"messages": [HumanMessage("Quiz me")]}, config)
     quiz_id = json.loads(_tool_results(first)[0])["quiz_id"]
