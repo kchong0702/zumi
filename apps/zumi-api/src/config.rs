@@ -74,6 +74,8 @@ pub struct Config {
     pub sources: Sources,
     #[validate(nested)]
     pub uploads: Uploads,
+    #[validate(nested)]
+    pub preferences: Preferences,
 }
 
 impl Config {
