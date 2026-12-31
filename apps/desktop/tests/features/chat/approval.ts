@@ -12,7 +12,7 @@ const event = (name: string, context = {}) => ({ event: { name, context } });
 
 const waitingFor = {
   allow: event("allow"),
-  alwaysAllow: event("always_allow"),
+  alwaysAllow: event("always_allow", { tool: "gmail_send_message" }),
   edited: { "@path": "/edited" },
   edit: event("edit", { args: { "@path": "/edited" } }),
   deny: event("deny"),

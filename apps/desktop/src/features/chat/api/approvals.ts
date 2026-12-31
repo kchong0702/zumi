@@ -32,7 +32,7 @@ export interface Approval {
 
 export const approvalDecision = z.discriminatedUnion("type", [
   z.object({ type: z.literal("allow") }),
-  z.object({ type: z.literal("always_allow") }),
+  z.object({ type: z.literal("always_allow"), tool: z.string() }),
   z.object({ type: z.literal("edit"), args: z.record(z.unknown()) }),
   z.object({ type: z.literal("deny") }),
   z.object({ type: z.literal("choose"), choice: z.string() }),

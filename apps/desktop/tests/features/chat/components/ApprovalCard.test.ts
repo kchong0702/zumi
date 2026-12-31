@@ -275,7 +275,7 @@ const decided = () =>
 
 test.each([
   ["Allow once", { type: "allow" }],
-  ["Always allow", { type: "always_allow" }],
+  ["Always allow", { type: "always_allow", tool: "gmail_send_message" }],
   ["Deny", { type: "deny" }],
 ])("%s answers the card's own action", (name, decision) => {
   useChatStore.setState({ connection: "connected" });
