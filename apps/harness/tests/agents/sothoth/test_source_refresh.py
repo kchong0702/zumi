@@ -11,7 +11,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.sothoth import graph as graph_module
-from src.agents.sothoth.middlewares.wiki_middleware import NOTES_UNSAVED
+from src.agents.sothoth.nodes import NOTES_UNSAVED
 from src.app.agui.usage import RunUsage
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import WikiSettings, get_settings

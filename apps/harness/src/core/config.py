@@ -724,8 +724,9 @@ class CitationSettings(BaseModel):
     """Most snapshot lines one citation may name"""
 
     max_repairs: int = Field(default=2, ge=0)
-    """Most times a research call is sent back to fix the claims that fail the gate
-    before they are marked unverified"""
+    """Most times a research call is sent back to fix the claims that fail their
+    checks or the pages its wiki save can't land, before the claims are marked
+    unverified or the pages left unsaved"""
 
     max_concurrent_checks: int = Field(default=4, gt=0)
     """Most support checks one answer runs at once"""
@@ -750,30 +751,6 @@ class FeatureFlagSettings(BaseModel):
     citation_support_check: bool = True
     """Whether a second model checks that the lines each claim cites support it, after
     the code checks"""
-
-
-class CrossrefSettings(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    url: HttpUrl = HttpUrl("https://api.crossref.org/")
-    """Crossref's REST API, which the completion gate asks whether a cited DOI is
-    retracted"""
-
-    timeout_s: float = Field(default=10, gt=0)
-    """Most seconds one lookup of a DOI may take, from asking to the whole answer read"""
-
-    max_connections: int = Field(default=4, gt=0)
-    """Most lookups that run at once; the rest wait"""
-
-    retraction_types: tuple[str, ...] = (
-        "retraction",
-        "partial_retraction",
-        "withdrawal",
-        "removal",
-    )
-    """The types of update, in a work's updated-by, that make it retracted"""
 
 
 class DeepResearchSettings(BaseModel):
@@ -1034,9 +1011,6 @@ class Settings(BaseSettings):
 
     spend: SpendSettings = Field(default_factory=SpendSettings)
     """What each model costs and how much one user may spend a day"""
-
-    crossref: CrossrefSettings = Field(default_factory=CrossrefSettings)
-    """Where the completion gate looks up whether a cited DOI is retracted"""
 
     research: ResearchSettings = Field(default_factory=ResearchSettings)
     """How long uncited reads are kept"""

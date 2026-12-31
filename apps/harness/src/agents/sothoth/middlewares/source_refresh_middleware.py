@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from z0_guardrail import untrusted
 
 from src.agents.prompt import read_prompt
+from src.agents.sothoth.checks.repairs import repairing
 from src.core.config import SourceRefreshSettings, WikiSettings
 from src.features.sources.domain import OUTDATED, moved_citations, outdated_claims
 from src.features.sources.repository import (
@@ -106,6 +107,10 @@ class SourceRefreshState(AgentState):
 
     source_refresh: NotRequired[SourceRefresh | None]
     """What this research call's refresh found and did, none before it ran"""
+
+    answered_in_code: NotRequired[bool]
+    """Whether code, not the model, wrote the research call's answer, which then isn't
+    checked"""
 
 
 @cache
@@ -195,8 +200,6 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         run_id: UUID,
         wiki_settings: WikiSettings,
         wiki: Path | None,
-        notes: Callable[[Mapping[str, Any], set[str]], Awaitable[dict[str, Any]]]
-        | None,
         settings: SourceRefreshSettings,
         currency: str,
     ) -> None:
@@ -215,9 +218,6 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
         """How git runs on the wiki"""
         self._wiki = wiki
         """The run's checkout of the user's wiki, none without one"""
-        self._notes = notes
-        """The update that shows pages in the notes as they are now, none without a
-        wiki"""
         self._settings = settings
         """How often sources are checked and the daily repair budget"""
         self._currency = currency
@@ -274,9 +274,9 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
 
     async def _refresh(
         self, state: SourceRefreshState, source_id: UUID
-    ) -> tuple[SourceRefresh, dict[str, Any], str]:
-        """What refreshing source_id found and did, the update that shows its pages in
-        the notes as they were before, and why the source couldn't be read"""
+    ) -> tuple[SourceRefresh, str]:
+        """What refreshing source_id found and did, and why the source couldn't be
+        read"""
         refreshed = SourceRefresh(
             outcome=RefreshOutcome.missing,
             source=str(source_id),
@@ -293,20 +293,19 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             else await get_kept_source(self._sessions, user_id, source_id)
         )
         if kept is None:
-            return refreshed, {}, ""
+            return refreshed, ""
         if self._wiki is None:
-            return {**refreshed, "outcome": RefreshOutcome.no_wiki}, {}, ""
+            return {**refreshed, "outcome": RefreshOutcome.no_wiki}, ""
         try:
             new = await self._reader.read(kept.address, kept.found_by == Author.user)
         except SourceUnreadable as error:
-            return {**refreshed, "outcome": RefreshOutcome.unreadable}, {}, str(error)
+            return {**refreshed, "outcome": RefreshOutcome.unreadable}, str(error)
         older = await list_older_texts(self._sessions, new)
         refreshed["old"] = list(older)
         refreshed["new"] = new.snapshot_id
         if not older or new.text is None:
-            return {**refreshed, "outcome": RefreshOutcome.unchanged}, {}, ""
+            return {**refreshed, "outcome": RefreshOutcome.unchanged}, ""
         pages = await asyncio.to_thread(_citing_pages, self._wiki, refreshed["old"])
-        notes = {} if self._notes is None else await self._notes(state, set(pages))
         for page in pages:
             path = self._wiki / page
             moved = path.read_bytes().decode(errors="surrogateescape")
@@ -329,17 +328,18 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
                 if any(cited.source_id in older for cited in claim.citations)
             )
         if not refreshed["leftovers"]:
-            return {**refreshed, "outcome": RefreshOutcome.moved}, notes, ""
+            return {**refreshed, "outcome": RefreshOutcome.moved}, ""
         if await self._over_budget():
-            return {**refreshed, "outcome": RefreshOutcome.over_budget}, notes, ""
-        return {**refreshed, "outcome": RefreshOutcome.repairing}, notes, ""
+            return {**refreshed, "outcome": RefreshOutcome.over_budget}, ""
+        return {**refreshed, "outcome": RefreshOutcome.repairing}, ""
 
     @override
     async def abefore_agent(
         self, state: SourceRefreshState, runtime: Runtime
     ) -> dict[str, Any] | None:
-        """Starts a research call with no refresh done"""
-        return {"source_refresh": None}
+        """Starts a research call with no refresh done, unless it was sent back to fix
+        its work"""
+        return None if repairing(state) else {"source_refresh": None}
 
     @override
     @hook_config(can_jump_to=["end"])
@@ -378,7 +378,7 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
                 "answered_in_code": True,
                 "jump_to": "end",
             }
-        refreshed, notes, reason = await self._refresh(state, UUID(source_id))
+        refreshed, reason = await self._refresh(state, UUID(source_id))
         if refreshed["outcome"] == RefreshOutcome.over_budget:
             await self._mark(
                 refreshed["old"],
@@ -389,10 +389,9 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
                 ],
             )
         if refreshed["outcome"] == RefreshOutcome.repairing:
-            return {"source_refresh": refreshed, **notes}
+            return {"source_refresh": refreshed}
         return {
             "source_refresh": refreshed,
-            **notes,
             "messages": [AIMessage(_answer(refreshed, reason))],
             "answered_in_code": True,
             "jump_to": "end",
@@ -477,13 +476,11 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             "jump_to": "model",
         }
 
-    @override
-    async def aafter_agent(
-        self, state: SourceRefreshState, runtime: Runtime
-    ) -> dict[str, Any] | None:
-        """Marks uncited the user's reads of the source no saved page cites, deletes the
-        user's outdated citation of it when the run finished the refresh, and lists the
-        claims still citing an old snapshot on pages with lines the user wrote"""
+    async def finish(
+        self, state: Mapping[str, Any], answer: AIMessage, saved: bool
+    ) -> AIMessage:
+        """Ends a refresh run: updates the user's reads and outdated citation of the
+        source, and lists in answer the claims left on pages the user wrote in"""
         refreshed = state.get("source_refresh")
         if refreshed is None or refreshed["outcome"] not in (
             RefreshOutcome.unchanged,
@@ -491,8 +488,8 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             RefreshOutcome.over_budget,
             RefreshOutcome.repairing,
         ):
-            return None
-        if not state.get("wiki_unsaved"):
+            return answer
+        if saved:
             await uncite_reads(
                 self._sessions,
                 self._run_id,
@@ -501,32 +498,21 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             )
         unchanged = refreshed["outcome"] == RefreshOutcome.unchanged
         own, users = (
-            ([], [])
-            if unchanged or state.get("wiki_unsaved")
-            else await self._citing(refreshed["old"])
+            ([], []) if unchanged or not saved else await self._citing(refreshed["old"])
         )
-        if unchanged or not (
-            state.get("wiki_unsaved")
-            or refreshed["outcome"] == RefreshOutcome.over_budget
-            or own
+        if unchanged or (
+            saved and refreshed["outcome"] != RefreshOutcome.over_budget and not own
         ):
             await delete_run_outdated_citation(
                 self._sessions, self._run_id, UUID(refreshed["source"])
             )
-        answer = state["messages"][-1]
-        if not users or not isinstance(answer, AIMessage):
-            return None
-        return {
-            "messages": [
-                answer.model_copy(
-                    update={
-                        "content": f"{answer.text}\n\nThese claims, on pages with "
-                        f"lines you wrote, still cite {', '.join(refreshed['old'])}, and stay as "
-                        "you wrote them:\n"
-                        + "".join(
-                            f"\n- {claim['page']}: {claim['claim']}" for claim in users
-                        )
-                    }
-                )
-            ]
-        }
+        if not users:
+            return answer
+        return answer.model_copy(
+            update={
+                "content": f"{answer.text}\n\nThese claims, on pages with lines you "
+                f"wrote, still cite {', '.join(refreshed['old'])}, and stay as you "
+                "wrote them:\n"
+                + "".join(f"\n- {claim['page']}: {claim['claim']}" for claim in users)
+            }
+        )
