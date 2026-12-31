@@ -411,7 +411,7 @@ def test_a_page_shows_as_its_text_with_its_line_ends_and_any_bad_byte_as_ufffd(
 ):
     (tmp_path / "p.md").write_bytes(page)
 
-    notes = noted(tmp_path, ["p.md"], 1000)
+    notes = noted(tmp_path, ["p.md"], 1000, {})
 
     assert "".join(notes["p.md"] or []) == shown
 
@@ -424,6 +424,17 @@ def test_a_page_past_what_the_notes_hold_shows_as_none(tmp_path: Path):
     }.items():
         (tmp_path / page).write_text(text)
 
-    notes = noted(tmp_path, ["a.md", "b.md", "c.md"], 10)
+    notes = noted(tmp_path, ["a.md", "b.md", "c.md"], 10, {})
 
     assert notes == {"a.md": ["A one."], "b.md": None, "c.md": ["C."]}
+
+
+def test_a_page_whose_text_is_unchanged_keeps_the_sentences_it_showed(tmp_path: Path):
+    (tmp_path / "a.md").write_text("One. Two.")
+    (tmp_path / "b.md").write_text("Three. Four.")
+
+    notes = noted(
+        tmp_path, ["a.md", "b.md"], 100, {"a.md": ["One. Two."], "b.md": ["Three."]}
+    )
+
+    assert notes == {"a.md": ["One. Two."], "b.md": ["Three.", " Four."]}
