@@ -1,8 +1,10 @@
-export type Attachment = { name: string; sha256: string; picture: boolean };
+export type FilePart = {
+  type: "image" | "audio" | "video" | "document";
+  source: { type: "file"; value: string; provider: "zumi"; mimeType: string };
+  metadata: { filename: string };
+};
 
-const ATTACHMENT = /(!?)\[([^\]\n]*)\]\(asset:([0-9a-f]{64})\)/g;
-const ATTACHED =
-  /(?:^|\n\n)((?:!?\[[^\]\n]*\]\(asset:[0-9a-f]{64}\)(?:\n|$))+)$/;
+export type ContentPart = { type: "text"; text: string } | FilePart;
 
 export const filePart = (
   filename: string,
@@ -14,32 +16,19 @@ export const filePart = (
   metadata: { filename },
 });
 
-export const withAttachments = (text: string, attachments: Attachment[]) =>
-  [
-    text,
-    attachments
-      .map(
-        ({ name, sha256, picture }) =>
-          `${picture ? "!" : ""}[${name}](asset:${sha256})`,
-      )
-      .join("\n"),
-  ]
-    .filter(Boolean)
+export const contentOf = (text: string, files: FilePart[]): ContentPart[] =>
+  text ? [{ type: "text", text }, ...files] : files;
+
+export const partsOf = (content: string | ContentPart[]) =>
+  typeof content === "string" ? contentOf(content, []) : content;
+
+export const textOf = (content: string | ContentPart[]) =>
+  partsOf(content)
+    .flatMap((part) => (part.type === "text" ? [part.text] : []))
     .join("\n\n");
 
-export function splitAttachments(content: string) {
-  const attached = ATTACHED.exec(content);
-  return {
-    text: attached ? content.slice(0, attached.index) : content,
-    attachments: [...(attached?.[1] ?? "").matchAll(ATTACHMENT)].map(
-      ([, mark, name = "", sha256 = ""]): Attachment => ({
-        name,
-        sha256,
-        picture: mark === "!",
-      }),
-    ),
-  };
-}
+export const filesOf = (content: ContentPart[]) =>
+  content.filter((part): part is FilePart => part.type !== "text");
 
 export const withFileNames = (content: string) =>
-  content.replace(ATTACHMENT, "$2");
+  content.replace(/!?\[([^\]\n]*)\]\(asset:[0-9a-f]{64}\)/g, "$1");

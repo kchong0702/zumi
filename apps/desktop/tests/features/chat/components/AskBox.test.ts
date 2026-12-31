@@ -131,9 +131,18 @@ test("a dropped picture is sent as it is and marked as a picture", async () => {
 
   expect(uploaded()).toEqual([cat]);
   expect(canvas).not.toHaveBeenCalled();
-  expect(useChatStore.getState().runs[0]?.text).toBe(
-    `![cat.png](asset:${SHA256})`,
-  );
+  expect(useChatStore.getState().runs[0]?.content).toEqual([
+    {
+      type: "image",
+      source: {
+        type: "file",
+        value: SHA256,
+        provider: "zumi",
+        mimeType: "image/png",
+      },
+      metadata: { filename: "cat.png" },
+    },
+  ]);
 });
 
 test("a file deleted earlier is there again once it is attached again", async () => {

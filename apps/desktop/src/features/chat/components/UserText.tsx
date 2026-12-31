@@ -16,8 +16,8 @@ export default function UserText({ content }: { content: ContentPart[] }) {
           className={cn(styles.files, text && styles.sent)}
           aria-label={t("chat.attachments.label")}
         >
-          {attachments.map((attachment, index) => (
-            <SentFile key={index} attachment={attachment} />
+          {files.map((part, index) => (
+            <SentFile key={index} part={part} />
           ))}
         </ul>
       )}

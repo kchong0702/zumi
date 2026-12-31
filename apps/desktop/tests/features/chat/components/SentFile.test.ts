@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import UserText from "@/features/chat/components/UserText";
+import { filePart, type ContentPart } from "@/features/chat/lib/attachments";
 import { queryClient } from "@/shared/api/queryClient";
 import { sessionQueryOptions } from "@/shared/api/session";
 import "@/i18n";
@@ -38,16 +39,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const show = (text: string) =>
+const show = (content: ContentPart[]) =>
   act(async () =>
     root.render(
       createElement(
         QueryClientProvider,
         { client: queryClient },
-        createElement(UserText, null, text),
+        createElement(UserText, { content }),
       ),
     ),
   );
+
+const slides = filePart("slides.pdf", SHA256, "application/pdf");
 
 const settled = (check: () => void) =>
   act(async () => void (await vi.waitFor(check)));
@@ -69,7 +72,10 @@ test("a sent picture is shown until it is deleted", async () => {
       : new Response("cat", { headers: { "Content-Type": "image/png" } }),
   );
 
-  await show(`What is this?\n\n![cat.png](asset:${SHA256})`);
+  await show([
+    { type: "text", text: "What is this?" },
+    filePart("cat.png", SHA256, "image/png"),
+  ]);
   await settled(() => expect(page.querySelector("img")?.alt).toBe("cat.png"));
   await click("Delete cat.png");
   expect(page.textContent).toContain(
@@ -95,7 +101,7 @@ test("a sent picture is shown until it is deleted", async () => {
 test("a file deleted earlier says so without being downloaded", async () => {
   vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 404 }));
 
-  await show(`[slides.pdf](asset:${SHA256})`);
+  await show([slides]);
 
   expect(fetch).toHaveBeenCalledWith(
     expect.stringContaining(`/api/uploads/${SHA256}/content`),
@@ -111,7 +117,7 @@ test("a file that couldn't be deleted stays and says so", async () => {
       : new Response(null, { headers: { "Content-Type": "application/pdf" } }),
   );
 
-  await show(`[slides.pdf](asset:${SHA256})`);
+  await show([slides]);
   await click("Delete slides.pdf");
   await click("Delete");
 

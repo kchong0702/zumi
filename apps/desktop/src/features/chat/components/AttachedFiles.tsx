@@ -14,13 +14,17 @@ export default function AttachedFiles({
   const { t } = useTranslation();
   return (
     <ul className={styles.files} aria-label={t("chat.attachments.label")}>
-      {files.map(({ id, name, sha256, picture, problem }) => (
+      {files.map(({ id, name, part, problem }) => (
         <li key={id} className={cn(styles.file, problem && styles.failed)}>
           {problem && <CircleAlert size={14} />}
           {!problem &&
-            sha256 &&
-            (picture ? <Image size={14} /> : <FileText size={14} />)}
-          {!problem && !sha256 && (
+            part &&
+            (part.type === "image" ? (
+              <Image size={14} />
+            ) : (
+              <FileText size={14} />
+            ))}
+          {!problem && !part && (
             <LoaderCircle size={14} className={styles.spinner} />
           )}
           <span className={styles.name}>{name}</span>

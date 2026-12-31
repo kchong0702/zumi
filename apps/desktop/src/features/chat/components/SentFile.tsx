@@ -5,7 +5,7 @@ import button from "@/shared/components/button.module.css";
 import { cn } from "@/shared/lib/cn";
 import { useFileElement } from "@/shared/lib/useFileElement";
 import { useDeleteUpload, useUpload } from "../hooks/useUploads";
-import type { Attachment } from "../lib/attachments";
+import type { FilePart } from "../lib/attachments";
 import styles from "./AttachedFiles.module.css";
 
 function Picture({ file, name }: { file: Blob; name: string }) {
@@ -14,12 +14,13 @@ function Picture({ file, name }: { file: Blob; name: string }) {
   );
 }
 
-export default function SentFile({ attachment }: { attachment: Attachment }) {
+export default function SentFile({ part }: { part: FilePart }) {
   const { t } = useTranslation();
   const [asking, setAsking] = useState(false);
-  const { data: file } = useUpload(attachment);
+  const { data: file } = useUpload(part);
   const remove = useDeleteUpload();
-  const { name, sha256, picture } = attachment;
+  const name = part.metadata.filename;
+  const picture = part.type === "image";
   const deleted = file === null;
   const Icon = picture ? Image : FileText;
 
@@ -51,7 +52,9 @@ export default function SentFile({ attachment }: { attachment: Attachment }) {
             className={button.primary}
             disabled={remove.isPending}
             onClick={() =>
-              remove.mutate(sha256, { onSuccess: () => setAsking(false) })
+              remove.mutate(part.source.value, {
+                onSuccess: () => setAsking(false),
+              })
             }
           >
             {t("chat.delete")}

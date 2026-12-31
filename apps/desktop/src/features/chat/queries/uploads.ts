@@ -1,11 +1,11 @@
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import { deleteUpload, fetchUpload } from "../api/uploads";
-import type { Attachment } from "../lib/attachments";
+import type { FilePart } from "../lib/attachments";
 
-export const uploadQueryOptions = (attachment: Attachment) =>
+export const uploadQueryOptions = (part: FilePart) =>
   queryOptions({
-    queryKey: ["upload", attachment.sha256, attachment.picture],
-    queryFn: ({ signal }) => fetchUpload(attachment, signal),
+    queryKey: ["upload", part.source.value, part.type === "image"],
+    queryFn: ({ signal }) => fetchUpload(part, signal),
     staleTime: Infinity,
   });
 

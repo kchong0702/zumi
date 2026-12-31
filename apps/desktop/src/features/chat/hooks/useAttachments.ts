@@ -8,8 +8,7 @@ import { readyPicture } from "../lib/readyPicture";
 export type AttachedFile = {
   id: string;
   name: string;
-  sha256?: string;
-  picture?: boolean;
+  part?: FilePart;
   problem?: "too_many" | "file_too_large" | "unsupported_file" | "failed";
 };
 
@@ -24,7 +23,7 @@ async function send(file: File): Promise<Partial<AttachedFile>> {
   }
   if (ready.size > MAX_FILE_BYTES) return { problem: "file_too_large" };
   const { sha256, mediaType } = await uploadFile(ready);
-  return { sha256, picture: mediaType.startsWith("image/") };
+  return { part: filePart(file.name, sha256, mediaType) };
 }
 
 function problemOf(error: unknown): AttachedFile["problem"] {
@@ -42,9 +41,9 @@ export function useAttachments() {
     const outcome: Partial<AttachedFile> = await send(file).catch(
       (error: unknown) => ({ problem: problemOf(error) }),
     );
-    if (outcome.sha256)
+    if (outcome.part)
       void queryClient.invalidateQueries({
-        queryKey: ["upload", outcome.sha256],
+        queryKey: ["upload", outcome.part.source.value],
       });
     setFiles((files) =>
       files.map((file) => (file.id === id ? { ...file, ...outcome } : file)),
@@ -64,9 +63,7 @@ export function useAttachments() {
 
   return {
     files,
-    attachments: files.flatMap(({ name, sha256, picture = false }) =>
-      sha256 ? [{ name, sha256, picture }] : [],
-    ),
+    attachments: files.flatMap(({ part }) => (part ? [part] : [])),
     attach,
     remove: (id: string) =>
       setFiles((files) => files.filter((file) => file.id !== id)),
