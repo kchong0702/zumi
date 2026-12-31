@@ -121,6 +121,7 @@ max_picture_bytes = 3_000_000
 
 [preferences]
 default_daily_limit = 5.0
+channel_client_id = "zumi-channel"
 
 [hindsight]
 url = "http://localhost:8890"
