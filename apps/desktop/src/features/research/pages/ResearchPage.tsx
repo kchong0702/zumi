@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { textOf } from "@/features/chat";
 import { ResearchOff, useResearchOn } from "@/features/navigation";
 import { RecentNotes } from "@/features/notes";
 import Backdrop from "@/shared/components/Backdrop";

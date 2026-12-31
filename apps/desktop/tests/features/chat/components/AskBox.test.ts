@@ -298,7 +298,7 @@ test("with Research off the modes are gone and a mode chosen before is not used"
   await act(async () => button("Send message")?.click());
 
   expect(useChatStore.getState().runs[0]).toMatchObject({
-    text: "What is a pod?",
+    content: [{ type: "text", text: "What is a pod?" }],
     mode: "normal",
   });
 });

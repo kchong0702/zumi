@@ -33,7 +33,7 @@ export default function SubjectChat({
             disabled={send.isPending}
             onClick={() =>
               send.mutate({
-                text: t("notes.quizMeOnThis"),
+                content: contentOf(t("notes.quizMeOnThis"), []),
                 mode: "normal",
                 subject,
                 openNote,
