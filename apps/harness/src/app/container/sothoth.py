@@ -169,8 +169,6 @@ async def open_sothoth(
     grader_model: Callable[[], BaseChatModel],
     experiments: ExperimentSettings,
     slots: ExperimentSlots,
-    drawer: Agent,
-    drawer_model: Callable[[], BaseChatModel],
     diagrams: DiagramSettings,
     visuals: VisualsSettings,
     maths: MathsSettings,
@@ -352,9 +350,8 @@ async def open_sothoth(
                         if drawing is None or checkout is None
                         else [
                             draw_diagram_tool(
-                                drawer,
-                                drawer_model,
-                                drawer.profile.recursion_limit,
+                                model,
+                                recursion_limit,
                                 drawing.backend,
                                 checkout.path,
                                 diagrams,
@@ -632,16 +629,6 @@ class SothothContainer(containers.DeclarativeContainer):
     )
     """A new chat model of the judge that grades deep research reports"""
 
-    drawer_model = providers.Factory(
-        llm_provider,
-        registry.provided["drawer"].model,
-        models=settings.provided.models,
-        reasoning_effort=registry.provided["drawer"].reasoning_effort,
-        max_tokens=registry.provided["drawer"].max_tokens,
-        gateway=settings.provided.model_gateway,
-    )
-    """A new chat model for the drawer, which draws the research agent's diagrams"""
-
     agent_executable = providers.Singleton(
         Executable,
         name="sothoth",
@@ -684,8 +671,6 @@ class SothothContainer(containers.DeclarativeContainer):
             grader_model=grader_model.provider,
             experiments=settings.provided.experiments,
             slots=experiment_slots,
-            drawer=registry.provided["drawer"],
-            drawer_model=drawer_model.provider,
             diagrams=settings.provided.diagrams,
             visuals=settings.provided.visuals,
             maths=settings.provided.maths,

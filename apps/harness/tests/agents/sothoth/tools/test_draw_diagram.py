@@ -6,9 +6,8 @@ import pytest
 from deepagents.backends.protocol import ExecuteResponse, FileUploadResponse
 from langchain_core.messages import AIMessage, ToolMessage
 
-from src.agents import load_agents
 from src.agents.sothoth.tools import draw_diagram_tool
-from src.core.config import DiagramSettings, get_settings
+from src.core.config import DiagramSettings
 from src.infrastructure.diagrams import DiagramSpec, Rendered
 from src.infrastructure.diagrams.fallbacks import drawio_from_layout
 from src.infrastructure.wiki.checks import links_work
@@ -68,7 +67,6 @@ def _tool(drawer: ScriptedChatModel, sandbox: DrawSandbox, wiki: Path, **setting
         return sandbox
 
     return draw_diagram_tool(
-        load_agents(get_settings().agents, get_settings().models)["drawer"],
         lambda: drawer,
         20,
         started,

@@ -343,8 +343,6 @@ async def _prove_in_sothoth(
         grader_model=lambda: ScriptedChatModel(replies=[]),
         experiments=settings.experiments,
         slots=ExperimentSlots(settings.experiments),
-        drawer=load_agents(settings.agents, settings.models)["drawer"],
-        drawer_model=lambda: model,
         diagrams=settings.diagrams,
         visuals=settings.visuals,
         maths=settings.maths,

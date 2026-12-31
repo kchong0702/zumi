@@ -11,10 +11,10 @@ from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from langgraph.errors import GraphBubbleUp
 from pydantic import ConfigDict, Field, create_model
 
-from src.agents.drawer.schemas import DrawerState
-from src.agents.drawer.tools import ask_about_spec_tool, render_diagram_tool
 from src.agents.prompt import read_prompt
-from src.agents.registry import Agent
+from src.agents.sothoth.drawer import DrawerState
+from src.agents.sothoth.tools.ask_about_spec import ask_about_spec_tool
+from src.agents.sothoth.tools.render_diagram import render_diagram_tool
 from src.core.config import DiagramSettings
 from src.infrastructure.diagrams import DiagramSpec, diagram_failures
 from src.infrastructure.diagrams.fallbacks import (
@@ -92,7 +92,6 @@ async def _graphviz_drawing(
 
 
 async def _draw(
-    drawer: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int | None,
     sandbox: Sandbox,
@@ -138,9 +137,9 @@ async def _draw(
                 else []
             ),
         ],
-        system_prompt=read_prompt(drawer.system_prompt),
+        system_prompt=read_prompt(Path(__file__).parents[1] / "drawer.md"),
         state_schema=DrawerState,
-        name=drawer.name,
+        name="drawer",
     ).with_config(recursion_limit=recursion_limit)
     try:
         state = await graph.ainvoke(
@@ -185,7 +184,6 @@ async def _draw(
 
 
 async def _draw_diagram(
-    drawer: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int | None,
     sandbox: Sandbox,
@@ -200,7 +198,6 @@ async def _draw_diagram(
     about the spec first; falls back to Graphviz, then to a Mermaid block"""
     try:
         return await _draw(
-            drawer,
             model,
             recursion_limit,
             sandbox,
@@ -219,7 +216,6 @@ async def _draw_diagram(
 
 
 def draw_diagram_tool(
-    drawer: Agent,
     model: Callable[[], BaseChatModel],
     recursion_limit: int | None,
     sandbox: Sandbox,
@@ -232,7 +228,6 @@ def draw_diagram_tool(
         coroutine=update_wrapper(
             partial(
                 _draw_diagram,
-                drawer,
                 model,
                 recursion_limit,
                 sandbox,
