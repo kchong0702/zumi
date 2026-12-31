@@ -100,7 +100,6 @@ impl ConnectedTools {
         connections: Connections,
         limits: config::Connections,
         hindsight: config::HindsightServer,
-        http: reqwest::Client,
         pool: PgPool,
     ) -> Self {
         tls::install_provider();
@@ -110,7 +109,7 @@ impl ConnectedTools {
             connections,
             limits: Arc::new(limits),
             hindsight: Arc::new(hindsight),
-            http,
+            http: reqwest::Client::new(),
             calls: ToolCallRepository::new(pool),
             listed: Arc::default(),
             failed: Arc::default(),
