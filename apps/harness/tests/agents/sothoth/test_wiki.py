@@ -688,8 +688,12 @@ async def test_sothoth_runs_without_the_wiki_when_the_zumi_api_gives_no_token(
                 "",
                 tool_calls=[
                     {
-                        "name": "write_file",
-                        "args": {"file_path": "/wiki/notes.md", "content": "x"},
+                        "name": "edit_file",
+                        "args": {
+                            "file_path": "/wiki/notes.md",
+                            "old_string": "x",
+                            "new_string": "y",
+                        },
                         "id": "write",
                     }
                 ],
