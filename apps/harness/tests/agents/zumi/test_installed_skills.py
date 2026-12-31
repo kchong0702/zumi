@@ -3,8 +3,9 @@ import json
 from collections.abc import Iterator, Mapping
 
 import pytest
+from fastmcp import FastMCP
+from fastmcp.skills.extension import SkillsExtension
 from langchain_core.messages import AIMessage, ToolMessage
-from mcp.server.fastmcp import FastMCP
 from sqlalchemy import Engine
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -113,6 +114,7 @@ def skill_mcp(
     """An MCP server that serves the user's skills"""
     found = SkillServer()
     server = FastMCP("mcp")
+    server.add_extension(SkillsExtension())
 
     @server.resource("skill://{name}/SKILL.md")
     def skill(name: str) -> str:
@@ -120,9 +122,7 @@ def skill_mcp(
         return found.skills[name]
 
     for url in _serve(
-        _RunTokenCheck(
-            _SkillsList(server.streamable_http_app(), found), api, McpServer()
-        )
+        _RunTokenCheck(_SkillsList(server.http_app(), found), api, McpServer())
     ):
         _use_mcp(url, monkeypatch)
         yield found
