@@ -3,10 +3,11 @@ import hashlib
 import time
 from collections.abc import AsyncGenerator
 from contextlib import suppress
+from contextvars import ContextVar
 from typing import Literal, override
 from uuid import UUID
 
-import httpx
+import httpx2
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
@@ -151,7 +152,7 @@ class ZumiApi:
                         headers={"Authorization": f"Bearer {token}"},
                     )
                 response.raise_for_status()
-            except (httpx.HTTPError, ValidationError) as error:
+            except (httpx2.HTTPError, ValidationError) as error:
                 structlog.stdlib.get_logger().warning(
                     "registering the run failed",
                     run_id=str(run_id),
@@ -159,8 +160,8 @@ class ZumiApi:
                     exc_info=True,
                 )
                 if not (
-                    isinstance(error, httpx.TransportError)
-                    or isinstance(error, httpx.HTTPStatusError)
+                    isinstance(error, httpx2.TransportError)
+                    or isinstance(error, httpx2.HTTPStatusError)
                     and error.response.is_server_error
                 ):
                     return False
@@ -185,7 +186,7 @@ class ZumiApi:
                     )
             response.raise_for_status()
             return RunToken.model_validate_json(response.content)
-        except (httpx.HTTPError, ValidationError) as error:
+        except (httpx2.HTTPError, ValidationError) as error:
             raise RunTokenUnavailable(
                 "This run's token could not be fetched"
             ) from error
@@ -202,7 +203,7 @@ class ZumiApi:
                 )
             response.raise_for_status()
             return WikiAccess.model_validate_json(response.content)
-        except (httpx.HTTPError, ValidationError) as error:
+        except (httpx2.HTTPError, ValidationError) as error:
             raise WikiAccessUnavailable(
                 "This run's wiki token could not be fetched"
             ) from error
@@ -233,7 +234,7 @@ class ZumiApi:
                 )
             response.raise_for_status()
             return StoredSource.model_validate_json(response.content).url
-        except (httpx.HTTPError, ValidationError):
+        except (httpx2.HTTPError, ValidationError):
             structlog.stdlib.get_logger().warning(
                 "the source's raw file was not kept",
                 run_id=str(run_id),
@@ -242,7 +243,7 @@ class ZumiApi:
             return None
 
     async def read_upload(
-        self, run_tokens: httpx.Auth, sha256: str, max_bytes: int
+        self, run_tokens: httpx2.Auth, sha256: str, max_bytes: int
     ) -> tuple[str, bytes]:
         """The media type and bytes of the file with sha256 that the run's user
         uploaded, fetched with the run's token; raises UploadUnreadable when the Zumi
@@ -257,8 +258,8 @@ class ZumiApi:
                 ) as response,
             ):
                 if response.status_code in (
-                    httpx.codes.FORBIDDEN,
-                    httpx.codes.NOT_FOUND,
+                    httpx2.codes.FORBIDDEN,
+                    httpx2.codes.NOT_FOUND,
                 ):
                     raise UploadUnreadable(
                         f"{asset} isn't a file this user uploaded, or it was deleted"
@@ -279,7 +280,7 @@ class ZumiApi:
                 )
         except (RunTokenRefused, RunTokenUnavailable) as error:
             raise UploadUnreadable(f"{asset} could not be fetched: {error}") from error
-        except httpx.HTTPError as error:
+        except httpx2.HTTPError as error:
             raise UploadUnreadable(
                 f"The Zumi API could not hand over {asset}"
             ) from error
@@ -297,7 +298,7 @@ class ZumiApi:
                     self._run_url(run_id), headers=await self._harness_bearer()
                 )
             response.raise_for_status()
-        except (httpx.HTTPError, ValidationError):
+        except (httpx2.HTTPError, ValidationError):
             structlog.stdlib.get_logger().warning(
                 "ending the run at the Zumi API failed",
                 run_id=str(run_id),
@@ -311,7 +312,11 @@ class ZumiApi:
         return RunTokenAuth(self, run_id, user_id, registered)
 
 
-class RunTokenAuth(httpx.Auth):
+TOOL_CALL_ID: ContextVar[str | None] = ContextVar("tool_call_id", default=None)
+"""The tool call an MCP request is made for, which the MCP server stores its result by"""
+
+
+class RunTokenAuth(httpx2.Auth):
     def __init__(
         self, api: ZumiApi, run_id: UUID, user_id: UUID, registered: bool
     ) -> None:
@@ -404,15 +409,17 @@ class RunTokenAuth(httpx.Auth):
 
     @override
     async def async_auth_flow(
-        self, request: httpx.Request
-    ) -> AsyncGenerator[httpx.Request, httpx.Response]:
-        """Sends request with the run's id and token, and once more with a new token
-        when the MCP server answers 401"""
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        """Sends request with the run's id and token and the tool call's id, and once
+        more with a new token when the MCP server answers 401"""
         request.headers["Run-Id"] = str(self._run_id)
+        if (tool_call_id := TOOL_CALL_ID.get()) is not None:
+            request.headers["Idempotency-Key"] = tool_call_id
         token = await self._current(renew=False)
         request.headers["Authorization"] = f"Bearer {token.access_token}"
         response = yield request
-        if response.status_code == httpx.codes.UNAUTHORIZED:
+        if response.status_code == httpx2.codes.UNAUTHORIZED:
             token = await self._current(renew=True)
             request.headers["Authorization"] = f"Bearer {token.access_token}"
             yield request
