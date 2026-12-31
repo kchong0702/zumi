@@ -41,15 +41,13 @@ class ThreadService:
         runner: Runner,
         agents: dict[ThreadKind, Executable],
         checkpointer: Callable[[], BaseCheckpointSaver],
-        max_rounds: int,
     ) -> None:
-        """Holds the sessions, the runner, the agent of each thread kind, the threads'
-        checkpoints and how many rounds deep research takes"""
+        """Holds the sessions, the runner, the agent of each thread kind and the
+        threads' checkpoints"""
         self._sessions = sessions
         self._runner = runner
         self._agents = agents
         self._checkpointer = checkpointer
-        self._max_rounds = max_rounds
 
     async def get(self, user_id: UUID, thread_id: str) -> ThreadRead:
         """One of the user's threads; 404 when they have none by that id"""
@@ -79,7 +77,7 @@ class ThreadService:
 
     async def _progress(self, research: DeepResearchProgress) -> DeepResearchProgress:
         """research with its plan's progress from its thread's latest checkpoint: the
-        started plan, or round 0 for the plan that waits for the user"""
+        started plan's todos, or the plan that waits for the user"""
         latest = await self._checkpointer().aget_tuple(
             {
                 "configurable": {
@@ -92,22 +90,15 @@ class ThreadService:
             return research
         state = latest.checkpoint["channel_values"]
         if state.get("research_plan") is not None:
-            plan = state["research_plan"]
-            marks = state.get("plan_marks", {})
             return research.model_copy(
                 update={
                     "steps": [
                         DeepResearchStep(
-                            question=question,
-                            status=marks[str(number)]["status"]
-                            if str(number) in marks
-                            else "open",
+                            question=todo["content"], status=todo["status"]
                         )
-                        for number, question in enumerate(plan["sub_questions"], 1)
+                        for todo in state.get("todos", [])
                     ],
-                    "round": state["research_round"],
-                    "max_rounds": self._max_rounds,
-                    "note": plan["note"],
+                    "note": state["research_plan"]["note"],
                 }
             )
         proposed = next(
@@ -125,11 +116,9 @@ class ThreadService:
         return research.model_copy(
             update={
                 "steps": [
-                    DeepResearchStep(question=question, status="open")
+                    DeepResearchStep(question=question, status="pending")
                     for question in proposed.value["args"]["sub_questions"]
                 ],
-                "round": 0,
-                "max_rounds": self._max_rounds,
                 "note": proposed.value["args"]["note"],
                 "interrupt_id": proposed.id,
             }
@@ -158,8 +147,6 @@ class ThreadService:
                         question=question,
                         elapsed_s=elapsed_s,
                         steps=None,
-                        round=None,
-                        max_rounds=None,
                         note=None,
                         interrupt_id=None,
                     )

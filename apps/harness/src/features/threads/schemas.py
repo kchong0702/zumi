@@ -76,8 +76,9 @@ class DeepResearchStep(BaseModel):
     question: str
     """The sub-question of the plan"""
 
-    status: Literal["open", "answered", "not_found"]
-    """Whether the research answered it, found no answer or hasn't marked it yet"""
+    status: Literal["pending", "in_progress", "completed"]
+    """Its todo's status: pending until the research starts it, completed once its
+    findings are in"""
 
 
 class DeepResearchProgress(BaseModel):
