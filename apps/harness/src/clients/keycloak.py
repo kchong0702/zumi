@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from src.core.config import AuthSettings
@@ -22,7 +22,7 @@ async def exchange_token(
 ) -> str:
     """The caller's subject_token exchanged, as the harness's client, for an access
     token for audience, through Keycloak's standard token exchange"""
-    async with httpx.AsyncClient(timeout=timeout_s) as client:
+    async with httpx2.AsyncClient(timeout=timeout_s) as client:
         response = await client.post(
             auth.token_url,
             auth=(auth.client_id, client_secret.get_secret_value()),
@@ -55,7 +55,7 @@ async def client_token(
 ) -> IssuedToken:
     """An access token for the harness's own client, through the client credentials
     grant"""
-    async with httpx.AsyncClient(timeout=timeout_s) as client:
+    async with httpx2.AsyncClient(timeout=timeout_s) as client:
         response = await client.post(
             auth.token_url,
             auth=(auth.client_id, client_secret.get_secret_value()),
