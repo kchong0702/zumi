@@ -19,7 +19,7 @@ export type Failure = "not_sent" | "lost" | "too_long" | "timeout" | "failed";
 export type RunState =
   | { status: "sending" | "queued" | "running" }
   | { status: "answered" | "stopped" | "deleted" | "joined" | "waiting" }
-  | { status: "refused" }
+  | { status: "refused"; message: string }
   | { status: "unknown" }
   | { status: "failed"; reason: Failure };
 
@@ -68,7 +68,6 @@ function finished(
   event: Extract<AgentEvent, { type: "RUN_FINISHED" }>,
 ): RunState {
   if (event.result?.steeredInto) return { status: "joined" };
-  if (event.result?.refused) return { status: "refused" };
   if (event.outcome?.type === "interrupt") return { status: "waiting" };
   if (event.outcome?.type !== "cancelled") return { status: "answered" };
   return { status: run.state.status === "queued" ? "deleted" : "stopped" };
@@ -157,6 +156,14 @@ function applyMessage(run: Run, message: RunMessage): Run {
     case "status":
       return { ...run, reconnecting: message.state === "reconnecting" };
     case "error":
+      if (
+        message.code === "daily_limit_reached" ||
+        message.code === "research_off"
+      )
+        return {
+          ...run,
+          state: { status: "refused", message: message.message },
+        };
       if (
         message.code === "not_queued" ||
         (message.code === "harness_error" && run.state.status !== "sending")

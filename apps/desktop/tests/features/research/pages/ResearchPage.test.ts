@@ -120,7 +120,7 @@ test("with Research off nothing can be started, and what runs stays listed", asy
   expect(page.textContent).toContain("How do sync waves work?");
 });
 
-test("a change the daily limit refuses stays typed, with the reply, on a plan that still waits", async () => {
+test("a change the daily limit refuses at its start stays typed, with the reply, on a plan that still waits", async () => {
   const reply =
     "You've reached your daily limit of $5.00. You can raise it in Usage, or carry on after it resets.";
   await show();
@@ -152,39 +152,13 @@ test("a change the daily limit refuses stays typed, with the reply, on a plan th
       },
     ]),
   );
-  await list({
-    ...waiting,
-    runId: "decision",
-    status: "running",
-    interruptId: null,
-  });
-  expect(change()).toBeNull();
-
-  const event = { timestamp: 0, metadata: { agent: "sothoth" } };
   await act(async () =>
-    [
-      { ...event, type: "TEXT_MESSAGE_START", messageId: "m" } as const,
-      {
-        ...event,
-        type: "TEXT_MESSAGE_CONTENT",
-        messageId: "m",
-        delta: reply,
-      } as const,
-      { ...event, type: "TEXT_MESSAGE_END", messageId: "m" } as const,
-      {
-        ...event,
-        type: "RUN_FINISHED",
-        outcome: { type: "interrupt" },
-        result: { refused: "daily_limit" },
-      } as const,
-    ].forEach((sent, index) =>
-      useChatStore.getState().receive({
-        type: "event",
-        runId: "decision",
-        eventId: index + 1,
-        event: sent,
-      }),
-    ),
+    useChatStore.getState().receive({
+      type: "error",
+      runId: "decision",
+      code: "daily_limit_reached",
+      message: reply,
+    }),
   );
   await list(waiting);
 

@@ -57,7 +57,7 @@ export type AgentEvent = EventContext &
     | {
         type: "RUN_FINISHED";
         outcome?: { type: string };
-        result?: { steeredInto?: string; refused?: string };
+        result?: { steeredInto?: string };
       }
     | { type: "RUN_ERROR"; code?: string }
     | { type: "TEXT_MESSAGE_START" | "TEXT_MESSAGE_END"; messageId: string }
