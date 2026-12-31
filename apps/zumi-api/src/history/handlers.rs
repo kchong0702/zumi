@@ -20,7 +20,7 @@ use crate::{
     state::AppState,
 };
 
-use super::domain::{DeepResearch, Message, Preferences};
+use super::domain::{DeepResearch, Message};
 
 #[derive(Serialize, Deserialize)]
 struct ThreadsQuery {

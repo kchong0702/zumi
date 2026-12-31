@@ -74,7 +74,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
 ## Chat history
 
-The harness is the only store of threads, messages, deep research and preferences. The Zumi API keeps no copy: each request is checked, exchanged and sent on.
+The harness is the only store of threads, messages and deep research. The Zumi API keeps no copy: each request is checked, exchanged and sent on.
 
 | Route                                   | Query or body                        | Harness route                       |
 | --------------------------------------- | ------------------------------------ | ----------------------------------- |

@@ -16,8 +16,6 @@ pub(crate) enum ErrorCode {
     InvalidRequest,
     HarnessUnavailable,
     ResearchNotLoaded,
-    SettingsNotLoaded,
-    SettingsNotApplied,
 }
 
 impl ErrorCode {
@@ -28,8 +26,6 @@ impl ErrorCode {
             Self::InvalidRequest => "The request is not valid.",
             Self::HarnessUnavailable => "Chat history is unavailable right now. Try again.",
             Self::ResearchNotLoaded => "Unable to load your research right now. Try again.",
-            Self::SettingsNotLoaded => "Unable to load your settings right now. Try again.",
-            Self::SettingsNotApplied => "Unable to apply your settings right now. Try again.",
         }
     }
 
@@ -59,20 +55,6 @@ impl Error {
         Self::Unavailable {
             error: Box::new(self),
             code: ErrorCode::ResearchNotLoaded,
-        }
-    }
-
-    pub(crate) fn loading_settings(self) -> Self {
-        Self::Unavailable {
-            error: Box::new(self),
-            code: ErrorCode::SettingsNotLoaded,
-        }
-    }
-
-    pub(crate) fn applying_settings(self) -> Self {
-        Self::Unavailable {
-            error: Box::new(self),
-            code: ErrorCode::SettingsNotApplied,
         }
     }
 }
