@@ -10,6 +10,7 @@ from deepagents.backends import (
 )
 from deepagents.graph import DeepAgentState
 from deepagents.middleware.skills import SkillsMiddleware
+from deepagents.middleware.subagents import SubAgent
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
@@ -40,6 +41,7 @@ def build_agent(
     tools: Sequence[BaseTool] = (),
     skill_tools: Sequence[BaseTool] = (),
     middleware: Sequence[AgentMiddleware] = (),
+    subagents: Sequence[SubAgent] = (),
     routes: Mapping[str, BackendProtocol] = {},
     permissions: Sequence[FilesystemPermission] = (),
     context_schema: type | None = None,
@@ -85,6 +87,7 @@ def build_agent(
                 else []
             ),
         ],
+        subagents=list(subagents),
         permissions=rules,
         backend=backend,
         context_schema=context_schema,
