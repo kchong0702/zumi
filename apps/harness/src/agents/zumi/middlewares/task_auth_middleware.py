@@ -1,5 +1,6 @@
 from collections.abc import Awaitable, Callable, Collection
 from typing import Any, override
+from uuid import UUID
 
 from deepagents.middleware.async_subagents import AsyncSubAgent
 from langchain.agents.middleware import AgentMiddleware, AgentState, ToolCallRequest
@@ -16,24 +17,27 @@ class TaskAuthMiddleware(AgentMiddleware):
         self,
         task_agent: AsyncSubAgent,
         run_tokens: RunTokenAuth,
+        run_id: UUID,
         tools: Collection[str],
     ) -> None:
-        """Sends task_agent's calls with the run's latest token, before each check of
-        its tasks and each call of the task tools"""
+        """Sends task_agent's calls with run_id and the run's latest token, before each
+        check of its tasks and each call of the task tools"""
         super().__init__()
         self._task_agent = task_agent
         self._run_tokens = run_tokens
+        self._run_id = run_id
         self._tools = frozenset(tools)
 
     async def _sign(self) -> None:
-        """Puts the run's latest token, none when refused, in the headers"""
+        """Puts the run's id and latest token, none when refused, in the headers"""
         try:
             token = await self._run_tokens.access_token()
         except (RunTokenRefused, RunTokenUnavailable):
             token = None
-        self._task_agent["headers"] = (
-            {} if token is None else {"Authorization": f"Bearer {token}"}
-        )
+        self._task_agent["headers"] = {
+            "Run-Id": str(self._run_id),
+            **({} if token is None else {"Authorization": f"Bearer {token}"}),
+        }
 
     @override
     async def abefore_agent(
