@@ -134,8 +134,7 @@ def _as_update(output: Any) -> Any:
 
 
 async def _with_updates(events: AsyncIterator[Any]) -> AsyncIterator[Any]:
-    """events, with each node's Commands at its end as the state update they make, so
-    the adapter's state follows tools that return them, such as write_todos"""
+    """events, with each node's Commands at its end as the state update they make"""
     async with aclosing(events) as stream:
         async for event in stream:
             output = event["data"].get("output")
