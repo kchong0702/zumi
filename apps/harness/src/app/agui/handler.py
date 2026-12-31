@@ -42,22 +42,6 @@ TOOLS_UNAVAILABLE = (
 """What a user's run the registry didn't register ends with"""
 
 
-def _refused(terminal: RunFinishedEvent | RunErrorEvent) -> bool:
-    """Whether the terminal event ends a run whose decision was refused, so what it was
-    on still waits"""
-    if isinstance(terminal, RunErrorEvent):
-        return terminal.code in REFUSED_DECISION_CODES
-    return (terminal.result or {}).get("refused") in REFUSED_DECISION_CODES
-
-
-def _answered(terminal: RunFinishedEvent | RunErrorEvent | None) -> bool:
-    """Whether the run ending with terminal, none when it was cancelled, answered: it
-    finished, or its decision was refused with a reply"""
-    return isinstance(terminal, RunFinishedEvent) and (
-        terminal.outcome is None or _refused(terminal)
-    )
-
-
 async def _terminal(
     served: Executable,
     registry: RunRegistry | None,
@@ -175,12 +159,17 @@ async def _run(
                     sessions,
                     ctx.run.run_id,
                     tally.first_token_at,
-                    tally.answer if _answered(terminal) else "",
+                    tally.answer
+                    if isinstance(terminal, RunFinishedEvent)
+                    and terminal.outcome is None
+                    else "",
                 )
             )
         span.set_outputs(tally.answer)
     result = terminal.model_dump_json(by_alias=True).encode()
-    if _refused(terminal) or (
+    if (
+        isinstance(terminal, RunErrorEvent) and terminal.code in REFUSED_DECISION_CODES
+    ) or (
         isinstance(terminal, RunFinishedEvent)
         and isinstance(terminal.outcome, RunFinishedInterruptOutcome)
     ):
