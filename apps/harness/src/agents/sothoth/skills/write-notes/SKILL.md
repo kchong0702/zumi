@@ -71,6 +71,6 @@ Name the parts of a diagram in the text; never say where they sit, such as "on t
 - Plan the section the diagram belongs to on the same lines, and have its brief name the same parts.
 - Once that section is written, call `draw_diagram` with the spec and a new path, such as /wiki/k8s/ingress.drawio.svg, and add the embed right after the section with `edit_file`, as ![[k8s/ingress.drawio.svg]].
 - Only `draw_diagram` saves a drawing. `write_file` and `edit_file` refuse any .svg file in the wiki.
-- When the drawer asks about an item, change the spec to answer it and call `draw_diagram` again with the whole spec and the same path. Rewrite, with `edit_file`, only the sentences it lists as citing items you changed, keeping their citations; when one must cite other lines, plan its section again.
+- When the diagrammer asks about an item, change the spec to answer it and call `draw_diagram` again with the whole spec and the same path. Rewrite, with `edit_file`, only the sentences it lists as citing items you changed, keeping their citations; when one must cite other lines, plan its section again.
 - When it gives you a Mermaid diagram instead, put that in the note in place of the embed. When the diagram failed, leave the embed out.
-- When it says what the drawer guessed, say so in the note under the drawing.
+- When it says what the diagrammer guessed, say so in the note under the drawing.

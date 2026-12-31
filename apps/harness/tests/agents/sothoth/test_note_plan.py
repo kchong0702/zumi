@@ -23,10 +23,8 @@ from src.agents.sothoth.middlewares.sources_middleware import (
     SnippetsMiddleware,
     SourcesMiddleware,
 )
-from src.agents.sothoth.subagents.researcher.agent import (
-    FindingsMiddleware,
-    researcher_subagent,
-)
+from src.agents.sothoth.middlewares.tag_evidence_middleware import TagEvidenceMiddleware
+from src.agents.sothoth.subagents import researcher_subagent
 from src.agents.sothoth.tools import fetch_source_tool
 from src.core.config import (
     CompletionGateSettings,
@@ -124,7 +122,7 @@ def _graph(
         ].profile.recursion_limit,
         tools=tools,
         middleware=[
-            FindingsMiddleware(reader, 3),
+            TagEvidenceMiddleware(reader, 3),
             HumanInTheLoopMiddleware(
                 {"write_research_plan": {"allowed_decisions": ["approve"]}},
                 interrupt_mode="per_call",
