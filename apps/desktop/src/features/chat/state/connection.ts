@@ -1,3 +1,4 @@
+import type { ApprovalDecision } from "../api/approvals";
 import type { Message } from "../api/chat";
 import {
   openSocket,
@@ -5,6 +6,7 @@ import {
   type Mode,
   type PlanDecision,
 } from "../api/socket";
+import { partsOf, type ContentPart } from "../lib/attachments";
 import { isOpen, useChatStore, type Run } from "./chatStore";
 
 let socket: ReturnType<typeof openSocket> | null = null;
@@ -16,20 +18,28 @@ const send = (message: AppMessage) => {
 const resume = ({ id, lastEventId }: Pick<Run, "id" | "lastEventId">) =>
   send({ type: "resume", runId: id, lastEventId });
 
-const post = ({ id, text, threadId, mode, openNote, answer }: Run) =>
-  send(
-    answer
-      ? { type: "decide_plan", id, threadId, ...answer }
-      : {
-          type: "message",
-          id,
-          text,
-          threadId,
-          mode: mode ?? "normal",
-          openNote,
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        },
-  );
+function post(run: Run) {
+  const { id, threadId, content, mode, openNote, answer, approval } = run;
+  if (answer) send({ type: "decide_plan", id, threadId, ...answer });
+  else if (approval)
+    send({
+      type: "decide_approval",
+      id,
+      threadId,
+      ...approval,
+    });
+  else
+    send({
+      type: "message",
+      id,
+      content,
+      threadId,
+      mode: mode ?? "normal",
+      openNote,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      interruptId: run.waitingFor,
+    });
+}
 
 const findRun = (runId?: string) =>
   useChatStore.getState().runs.find(({ id }) => id === runId);
@@ -59,7 +69,16 @@ export function connect() {
 }
 
 function start(
-  run: Pick<Run, "threadId" | "text" | "mode" | "openNote" | "answer">,
+  run: Pick<
+    Run,
+    | "threadId"
+    | "content"
+    | "mode"
+    | "openNote"
+    | "answer"
+    | "approval"
+    | "waitingFor"
+  >,
 ) {
   const id = crypto.randomUUID();
   useChatStore.getState().add([
@@ -79,7 +98,20 @@ export const sendMessage = (
   content: ContentPart[],
   mode: Mode,
   openNote?: string,
-) => start({ threadId, text, mode, openNote });
+  waitingFor?: string,
+) => start({ threadId, content, mode, openNote, waitingFor });
+
+export const decideApproval = (
+  threadId: string,
+  interruptId: string,
+  decision: ApprovalDecision,
+) =>
+  start({
+    threadId,
+    content: [],
+    mode: null,
+    approval: { interruptId, decision },
+  });
 
 export const decidePlan = (
   threadId: string,

@@ -2,6 +2,7 @@ import { Fragment, useEffect, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import button from "@/shared/components/button.module.css";
 import StateMessage from "@/shared/components/StateMessage";
+import ApprovalCard from "./ApprovalCard";
 import AskBox from "./AskBox";
 import Bubble from "./Bubble";
 import ExperimentCard from "./ExperimentCard";
@@ -37,6 +38,7 @@ export default function Conversation({
     history,
     experiments,
     quizzes,
+    approvals,
     error,
     retry,
   } = useConversation(subject);
@@ -95,7 +97,7 @@ export default function Conversation({
           {entries.map((entry) =>
             entry.kind === "run" ? (
               <Fragment key={entry.run.id}>
-                <UserMessage run={entry.run} />
+                {!entry.run.approval && <UserMessage run={entry.run} />}
                 <RunReply run={entry.run} Answer={Answer} />
               </Fragment>
             ) : entry.kind === "experiment" ? (
@@ -106,6 +108,8 @@ export default function Conversation({
               />
             ) : entry.kind === "quiz" ? (
               <QuizCard key={entry.quiz.id} quiz={entry.quiz} />
+            ) : entry.kind === "approval" ? (
+              <ApprovalCard key={entry.approval.id} approval={entry.approval} />
             ) : entry.message.scheduled ? (
               <ScheduledMessage
                 key={entry.message.id}
@@ -134,6 +138,18 @@ export default function Conversation({
                 type="button"
                 className={button.quiet}
                 onClick={() => void experiments.refetch()}
+              >
+                {t("common.retry")}
+              </button>
+            </p>
+          )}
+          {approvals.isError && (
+            <p role="alert" className={styles.empty}>
+              {t("chat.approval.loadFailed")}{" "}
+              <button
+                type="button"
+                className={button.quiet}
+                onClick={() => void approvals.refetch()}
               >
                 {t("common.retry")}
               </button>
