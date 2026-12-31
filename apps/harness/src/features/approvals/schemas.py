@@ -33,6 +33,10 @@ class Approval(BaseModel):
     reason: str | None
     """The checker's sentence to the user; none when it wasn't asked or failed"""
 
+    requests: dict[str, dict[str, JsonValue]] | None = None
+    """What the account's provider asks the user about the call, as MCP elicitation
+    requests by key; none for an action the agent asked about"""
+
     status: ApprovalStatus
     """Whether it waits for the user, or how it was settled"""
 

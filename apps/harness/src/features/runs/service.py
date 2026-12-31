@@ -229,7 +229,11 @@ class RunService:
             except ValidationError as error:
                 raise InvalidAnswer(error.errors()) from error
             if isinstance(answer, Allow) and answer.always:
-                if not POLICY.can_always_allow(shown.tool):
+                if (
+                    thread.kind != ThreadKind.general
+                    or shown.requests is not None
+                    or not POLICY.can_always_allow(shown.tool)
+                ):
                     raise InvalidInput(f"{shown.tool} asks every time")
                 always.add(shown.tool)
             resume.append(
