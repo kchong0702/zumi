@@ -1,12 +1,27 @@
-from datetime import timedelta
+import asyncio
+from datetime import UTC, datetime, timedelta
+from threading import Thread
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import Engine, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import Engine, event, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from src.core.config import get_settings
+from src.features.sources.enums import SourceKind
+from src.features.sources.repository import (
+    create_source_read,
+    delete_unread_source,
+    list_unread_sources,
+)
+from src.features.sources.schemas import Snapshot
+from src.infrastructure.sources.lines import source_id, text_sha256
 from src.jobs import delete_unused_sources
-from tests.conftest import DATABASE_URL
+from src.shared.author.enums import Author
+from tests.conftest import DATABASE_URL, USER
+from tests.features.conftest import _rows
+from tests.infrastructure.sources.test_reuse import _run_of
 
 pytestmark = [
     pytest.mark.postgres,
@@ -153,3 +168,75 @@ async def test_the_job_deletes_old_uncited_reads_then_the_sources_and_snapshots_
                 )
                 == kept
             )
+
+
+async def test_a_source_a_run_is_reading_again_is_not_deleted_as_unread(
+    sessions: async_sessionmaker[AsyncSession], database: Engine
+):
+    run = _run_of(database, USER)
+    with database.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO research_sources (id, normalized_address, address)"
+                " VALUES (gen_random_uuid(), 'https://ex.com/a', 'https://ex.com/a')"
+            )
+        )
+    deleting: list[bool] = []
+
+    async def delete_unread() -> bool:
+        database = get_settings().database
+        engine = create_async_engine(
+            database.url.get_secret_value(),
+            connect_args={
+                "options": f"-c search_path={database.schema_name} -c lock_timeout=200"
+            },
+        )
+        try:
+            async with async_sessionmaker(engine).begin() as session:
+                for source in await list_unread_sources(session):
+                    await delete_unread_source(session, source)
+            return True
+        except DBAPIError:
+            return False
+        finally:
+            await engine.dispose()
+
+    @event.listens_for(sessions.kw["bind"].sync_engine, "after_cursor_execute")
+    def delete_after_the_source_is_found(*args: object) -> None:
+        statement = args[2]
+        if not deleting and str(statement).startswith("SELECT research_sources.id"):
+            deleting.append(True)
+            done: list[bool] = []
+            thread = Thread(target=lambda: done.append(asyncio.run(delete_unread())))
+            thread.start()
+            thread.join()
+            deleting[0] = done[0]
+
+    body = "A line."
+    sha = text_sha256(body)
+    read = await create_source_read(
+        sessions,
+        Snapshot(
+            snapshot_id=source_id(sha),
+            hash=sha,
+            kind=SourceKind.page,
+            title="A",
+            author=None,
+            licence=None,
+            doi=None,
+            text=body,
+            page_notes=(),
+            ocr_lines=(),
+        ),
+        run_id=run,
+        address="https://ex.com/a",
+        normalized_address="https://ex.com/a",
+        found_by=Author.agent,
+        read_at=datetime.now(UTC),
+    )
+
+    assert deleting == [False]
+    assert read is not None
+    assert _rows(database, "SELECT address FROM research_sources") == [
+        {"address": "https://ex.com/a"}
+    ]

@@ -292,9 +292,9 @@ async def create_source_read(
             .on_conflict_do_nothing()
             .returning(models.ResearchSource.id)
         ) or await session.scalar(
-            select(models.ResearchSource.id).where(
-                models.ResearchSource.normalized_address == normalized_address
-            )
+            select(models.ResearchSource.id)
+            .where(models.ResearchSource.normalized_address == normalized_address)
+            .with_for_update(read=True, key_share=True)
         )
         version = await _version(
             session, source_id, snapshot.snapshot_id, snapshot.kind
