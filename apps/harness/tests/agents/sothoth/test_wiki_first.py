@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.agents import build_agent, load_agents
 from src.agents.sothoth import graph as graph_module
 from src.agents.sothoth.backend import WikiFilesystemBackend
+from src.agents.sothoth.checks.citation_checker import NOTICE
 from src.clients.zumi_api import RunTokenAuth, WikiAccess
 from src.core.config import BrowserServer, WikiSettings, get_settings
 from src.core.wiki import WIKI_PERMISSIONS
@@ -226,7 +227,8 @@ async def test_a_question_the_wiki_covers_is_answered_without_the_web(
         reused,
     )
     assert "<reuse_source untrusted>" in reused
-    assert [round_["outcome"] for round_ in state["completion_gate"]] == ["passed"]
+    assert state["repairs"] == 0
+    assert not state["messages"][-1].text.startswith(NOTICE)
     with database.connect() as connection:
         read_at = connection.execute(
             text("SELECT read_at FROM research_reads WHERE run_id = :run"),
