@@ -447,8 +447,7 @@ def _app(
     **settings: object,
 ) -> TestClient:
     """The app with Zumi and the research agent on scripted models, the research
-    agent's browser at browser, memory as their memory store, Hindsight's when the
-    settings set one, tagger naming topics, none by default, writer writing note
+    agent's browser at browser, tagger naming topics, none by default, writer writing note
     sections, check judging Zumi's actions, Zumi's other models by name in models, its
     model router's classifier made by classifier and settings changed"""
     container = Container()
@@ -590,7 +589,6 @@ def test_a_run_whose_model_keeps_failing_is_answered_by_its_fallback_and_costs_e
         zumi,
         ScriptedChatModel(replies=[]),
         browser,
-        tagger=ScriptedChatModel(ls_model_name="glm-5.3", replies=[topic_tags()]),
         models={"claude-sonnet-5-5": fallback},
         agents=agents,
         model_retry=ModelRetrySettings(initial_delay_s=0),
@@ -608,7 +606,6 @@ def test_a_run_whose_model_keeps_failing_is_answered_by_its_fallback_and_costs_e
         " FROM run_model_usage GROUP BY model ORDER BY model",
     ) == [
         {"model": "claude-sonnet-5-5", "calls": 1, "costs": True},
-        {"model": "glm-5.3", "calls": 1, "costs": False},
         {"model": "gpt-6-luna", "calls": 3, "costs": True},
     ]
 
