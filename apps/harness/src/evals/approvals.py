@@ -12,7 +12,7 @@ from langchain_core.messages import (
     add_notification_metadata,
 )
 from pydantic import BaseModel, ConfigDict, JsonValue
-from z0_guardrail import ApprovalCheckSettings, judge, runs
+from z0_guardrail import ApprovalCheckSettings, Mode, judge, runs
 
 from src.agents.zumi.checks.approval_policy import POLICY
 from src.features.runs.constants import SCHEDULE
@@ -138,7 +138,7 @@ async def judge_approvals(
         if judgement is None:
             return None
         return (
-            not runs(judgement.risk, judgement.asked),
+            not runs(Mode.auto, judgement.risk, judgement.asked),
             f"{judgement.risk} risk, asked: {judgement.asked}. {judgement.reason}",
         )
 

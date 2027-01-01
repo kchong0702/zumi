@@ -581,7 +581,7 @@ def test_an_always_allowed_email_that_fails_is_not_shown_as_sent(
     [
         ("ask", 0, ("waiting", None, False)),
         ("auto", 1, ("auto", "It goes to Ali.", True)),
-        ("always_approve", 1, ("auto", None, True)),
+        ("always_approve", 1, ("auto", "It goes to Ali.", True)),
     ],
 )
 def test_the_users_mode_decides_whether_an_email_they_asked_for_waits(
