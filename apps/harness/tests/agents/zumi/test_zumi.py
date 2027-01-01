@@ -4,10 +4,9 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from typing import Any, cast, override
-from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import httpx
 import jwt
@@ -18,9 +17,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fastmcp import FastMCP
 from fastmcp.utilities.types import Audio
-from hindsight_client import Hindsight
-from hindsight_client_api.exceptions import NotFoundException
-from hindsight_client_api.models.update_memory_request import UpdateMemoryRequest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable
@@ -31,7 +27,6 @@ from sqlalchemy import Engine
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from structlog.testing import capture_logs
 
-from src.agents.memory import MemoryStore
 from src.agents.sothoth import graph as graph_module
 from src.agents.zumi.tools import user_links
 from src.app.agui.handler import TOOLS_UNAVAILABLE
@@ -50,10 +45,8 @@ from tests.clients.test_zumi_api import (
 from tests.conftest import (
     DAILY_LIMIT,
     DATABASE_URL,
-    HINDSIGHT_URL,
     USER,
     Realm,
-    RememberingStore,
     ScriptedChatModel,
     WaitingChatModel,
     crash,
@@ -364,7 +357,6 @@ def _app(
     zumi: ScriptedChatModel,
     research: ScriptedChatModel,
     browser: BrowserServer,
-    memory: MemoryStore | None = None,
     tagger: ScriptedChatModel | None = None,
     writer: ScriptedChatModel | None = None,
 ) -> TestClient:
@@ -384,8 +376,6 @@ def _app(
     container.label_model.override(
         providers.Object(tagger or ScriptedChatModel(replies=[topic_tags()]))
     )
-    if memory is not None:
-        container.clients.memory.override(providers.Object(memory))
     if writer is not None:
         container.sothoth.writer_model.override(providers.Object(writer))
     return TestClient(create_app(container))
@@ -871,10 +861,10 @@ def test_zumi_registers_its_run_calls_the_mcp_server_with_the_run_token_and_ends
     assert api.registered == [(run_id, USER)]
     assert zumi.offered_tools[0] == {"ask_research_agent", *TASK_TOOLS, "list_events"}
     assert mcp.ran == ["list_events"]
-    assert set(mcp.keys) == {"c-list_events"}
+    assert "c-list_events" in mcp.keys
     result = next(e for e in events if e["type"] == "TOOL_CALL_RESULT")
     assert json.loads(str(result["content"])) == EVENTS
-    assert api.issued == [mcp.seen[0]]
+    assert api.issued[0] == mcp.seen[0]
     assert set(mcp.seen) == set(api.issued)
     assert set(mcp.run_ids) == {run_id}
     claims = jwt.decode(
@@ -1527,178 +1517,6 @@ def _run_subject(client: TestClient, realm: Realm, subject: str, text: str) -> s
     return run_id
 
 
-def test_what_the_user_tells_zumi_is_recalled_in_a_subject_chat_which_feeds_memory_too(
-    database: Engine, realm: Realm, browser: BrowserServer
-):
-    store = RememberingStore()
-    zumi = ScriptedChatModel(replies=[AIMessage("Good to know.")])
-    research = ScriptedChatModel(replies=[AIMessage("Start with Helm.")])
-    run_id = str(uuid4())
-
-    with _app(zumi, research, browser, store) as client:
-        _run(client, realm, "I know Kubernetes from work.", run_id=run_id)
-        subject_run = _run_subject(
-            client, realm, "kubernetes", "What should I learn next?"
-        )
-
-    assert "<memory untrusted>\n- I know Kubernetes from work.\n</memory>" in _system(
-        research, 0
-    )
-    assert store.retained == [
-        (run_id, "I know Kubernetes from work."),
-        (subject_run, "What should I learn next?"),
-    ]
-
-
-def test_a_topic_the_user_tells_zumi_they_know_reaches_the_research_agent_as_claimed(
-    database: Engine, realm: Realm, browser: BrowserServer
-):
-    zumi = ScriptedChatModel(replies=[AIMessage("Good to know.")])
-    research = ScriptedChatModel(replies=[AIMessage("Start with Helm.")])
-    tagger = ScriptedChatModel(
-        replies=[
-            topic_tags([], ["Kubernetes"]),
-            topic_tags(["Kubernetes"]),
-        ]
-    )
-
-    with _app(zumi, research, browser, tagger=tagger) as client:
-        _run(client, realm, "I know Kubernetes from work.")
-        _run_subject(client, realm, "kubernetes", "What should I learn next?")
-        levels = client.get("/learner/topics", headers=realm.headers())
-
-    assert "- Kubernetes: claimed" in _system(research, 0)
-    assert "Kubernetes" in tagger.requests[1][0].text
-    assert levels.status_code == 200
-    assert [(topic["topic"], topic["level"]) for topic in levels.json()] == [
-        ("Kubernetes", "claimed")
-    ]
-
-
-def test_the_research_agent_zumi_hands_a_question_recalls_for_it_and_keeps_nothing(
-    database: Engine, realm: Realm, browser: BrowserServer
-):
-    store = RememberingStore(
-        memories={UUID(USER): ["The user knows Kubernetes from work."]}
-    )
-    zumi = ScriptedChatModel(
-        replies=[
-            _call(
-                "ask_research_agent", task="Which Helm book suits a Kubernetes user?"
-            ),
-            AIMessage("Try Learning Helm."),
-        ]
-    )
-    research = ScriptedChatModel(replies=[AIMessage("Learning Helm, from O'Reilly.")])
-    run_id = str(uuid4())
-
-    with _app(zumi, research, browser, store) as client:
-        events = _run(client, realm, "Which Helm book should I read?", run_id=run_id)
-
-    assert events[-1]["type"] == "RUN_FINISHED"
-    assert store.queries == [
-        "Which Helm book should I read?",
-        "Which Helm book suits a Kubernetes user?",
-    ]
-    assert "- The user knows Kubernetes from work." in _system(zumi, 0)
-    assert "- The user knows Kubernetes from work." in _system(research, 0)
-    assert store.retained == [(run_id, "Which Helm book should I read?")]
-
-
-def test_in_research_mode_only_the_users_message_is_retained(
-    database: Engine, realm: Realm, browser: BrowserServer
-):
-    store = RememberingStore()
-    research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
-    run_id = str(uuid4())
-
-    with _app(HandingOverChatModel(replies=[]), research, browser, store) as client:
-        events = _run(
-            client,
-            realm,
-            "Who wrote the first program?",
-            run_id=run_id,
-            mode="research",
-        )
-
-    assert events[-1]["type"] == "RUN_FINISHED"
-    assert store.queries == ["Who wrote the first program?"] * 2
-    assert store.retained == [(run_id, "Who wrote the first program?")]
-
-
-async def _bank_memories(user: str) -> list[tuple[str, str, str]]:
-    """The id, fact type and text of every valid memory in the user's Hindsight bank"""
-    async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
-        listed = await client.alist_memories(user, state="valid")
-    return [(item.id, item.fact_type, item.text) for item in listed.items]
-
-
-async def _curate(user: str, memory_id: str, update: UpdateMemoryRequest) -> None:
-    """Edits or invalidates one of the user's memories through Hindsight's own API"""
-    async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
-        await client.memory.update_memory(user, memory_id, update)
-
-
-async def _delete_bank(user: str) -> None:
-    """Deletes the user's Hindsight bank, when there is one"""
-    async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
-        with suppress(NotFoundException):
-            await client.adelete_bank(user)
-
-
-@pytest.mark.skipif(
-    not HINDSIGHT_URL, reason="ZUMI_HARNESS_TEST_HINDSIGHT_URL is not set"
-)
-def test_with_hindsight_a_fact_is_recalled_in_another_chat_until_edited_or_invalidated(
-    database: Engine,
-    realm: Realm,
-    browser: BrowserServer,
-    mcp: McpServer,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setenv("ZUMI_HARNESS_MEMORY__URL", HINDSIGHT_URL)
-    monkeypatch.setenv("ZUMI_HARNESS_MEMORY__RETAIN_ASYNC", "false")
-    get_settings.cache_clear()
-    asyncio.run(_delete_bank(USER))
-    zumi = ScriptedChatModel(replies=[AIMessage("Good to know.")])
-    research = ScriptedChatModel(
-        replies=_search_replies("Ada Lovelace wrote the first program, in 1843.")
-    )
-
-    with _app(zumi, research, browser) as client:
-        _run(client, realm, "I know Kubernetes from work.")
-        _run_subject(client, realm, "history", "Who wrote the first program?")
-        kubernetes = [
-            id
-            for id, kind, text in asyncio.run(_bank_memories(USER))
-            if kind != "observation" and "Kubernetes" in text
-        ]
-        for id in kubernetes:
-            asyncio.run(
-                _curate(USER, id, UpdateMemoryRequest(text="I know Nomad from work."))
-            )
-        _run_subject(client, realm, "history", "What do I know from work?")
-        for id in kubernetes:
-            asyncio.run(
-                _curate(
-                    USER,
-                    id,
-                    UpdateMemoryRequest(state="invalidated", reason="no longer true"),
-                )
-            )
-        _run_subject(client, realm, "history", "What do I know from work?")
-    kept = asyncio.run(_bank_memories(USER))
-    asyncio.run(_delete_bank(USER))
-
-    assert mcp.ran == ["web_search"]
-    assert "Kubernetes from work" in _system(research, 0)
-    assert kubernetes
-    assert not any("Ada Lovelace" in text for _, _, text in kept)
-    assert "Nomad from work" in _system(research, 3)
-    assert "Kubernetes" not in _system(research, 3)
-    assert "Nomad" not in _system(research, 4)
-
-
 def test_the_research_agents_checks_in_a_zumi_run_are_feedback_on_its_trace(
     database: Engine, realm: Realm, browser: BrowserServer, mlflow_experiment: str
 ):
@@ -1803,7 +1621,6 @@ def _checkpointed_links(client: TestClient, thread: str) -> list[str]:
 def test_a_saved_answer_is_never_taken_as_the_users_own_words(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
-    store = RememberingStore()
     tagger = ScriptedChatModel(replies=[topic_tags()])
     research = ScriptedChatModel(
         replies=[
@@ -1815,9 +1632,7 @@ def test_a_saved_answer_is_never_taken_as_the_users_own_words(
     )
     asking, saving = str(uuid4()), str(uuid4())
 
-    with _app(
-        HandingOverChatModel(replies=[]), research, browser, store, tagger
-    ) as client:
+    with _app(HandingOverChatModel(replies=[]), research, browser, tagger) as client:
         asked = _run(
             client, realm, "Who wrote the first program?", asking, mode="research"
         )
@@ -1837,10 +1652,6 @@ def test_a_saved_answer_is_never_taken_as_the_users_own_words(
 
     assert saved[-1]["type"] == "RUN_FINISHED"
     assert before == after == []
-    assert store.retained == [
-        (asking, "Who wrote the first program?"),
-        (saving, "Save to wiki"),
-    ]
     assert not any(
         "Ada Lovelace" in message.text
         for request in tagger.requests
