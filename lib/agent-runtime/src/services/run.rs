@@ -14,7 +14,8 @@ use crate::{
     config::Streams,
     db::signals::{self, Channel, Signals},
     domain::{
-        self, CancelReason, Ending, Placement, Refusal, Run, RunId, RunStatus, ThreadStatus, place,
+        self, CancelReason, Ending, NewRunPlacement, Refusal, Run, RunId, RunStatus, ThreadStatus,
+        decide_new_run,
     },
     proto::{
         self,
@@ -176,7 +177,7 @@ async fn create(pool: &PgPool, run: NewRun) -> Result<(Run, bool), ServiceError>
     }
 
     let active = lock_active_run(&mut transaction, run.thread_id).await?;
-    let placement = place(
+    let placement = decide_new_run(
         thread.status,
         thread.interrupted_by,
         active.as_ref().map(|active| active.yields),
@@ -201,13 +202,13 @@ async fn create(pool: &PgPool, run: NewRun) -> Result<(Run, bool), ServiceError>
     }
 
     match (placement, &active) {
-        (Placement::Start, _) => {
+        (NewRunPlacement::Start, _) => {
             start(&mut transaction, run.thread_id, run.id, &run.graph_id).await?;
         }
-        (Placement::Queue { supersede: true }, Some(active)) => {
+        (NewRunPlacement::Queue { supersede: true }, Some(active)) => {
             supersede(&mut transaction, active).await?;
         }
-        (Placement::Queue { .. }, _) => {}
+        (NewRunPlacement::Queue { .. }, _) => {}
     }
 
     let created = read(&mut transaction, run.id).await?;

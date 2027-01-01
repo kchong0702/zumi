@@ -133,7 +133,7 @@ impl Ending {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Placement {
+pub(crate) enum NewRunPlacement {
     Start,
     Queue { supersede: bool },
 }
@@ -145,26 +145,26 @@ pub(crate) enum Refusal {
     NotFound,
 }
 
-pub(crate) fn place(
+pub(crate) fn decide_new_run(
     thread_status: ThreadStatus,
     thread_interrupted_by: Option<RunId>,
     active_yields: Option<bool>,
     multitask_strategy: MultitaskStrategy,
     yields: bool,
     interrupted_by: Option<RunId>,
-) -> Result<Placement, Refusal> {
+) -> Result<NewRunPlacement, Refusal> {
     let reject = multitask_strategy == MultitaskStrategy::Reject;
 
     match (thread_status, interrupted_by) {
         (ThreadStatus::Interrupted, Some(answered)) if thread_interrupted_by == Some(answered) => {
-            Ok(Placement::Start)
+            Ok(NewRunPlacement::Start)
         }
         (_, Some(_)) => Err(Refusal::Changed),
-        (ThreadStatus::Idle, None) => Ok(Placement::Start),
-        (ThreadStatus::Interrupted, None) if !yields => Ok(Placement::Start),
+        (ThreadStatus::Idle, None) => Ok(NewRunPlacement::Start),
+        (ThreadStatus::Interrupted, None) if !yields => Ok(NewRunPlacement::Start),
         (ThreadStatus::Interrupted | ThreadStatus::Busy, None) if reject => Err(Refusal::NotIdle),
-        (ThreadStatus::Interrupted, None) => Ok(Placement::Queue { supersede: false }),
-        (ThreadStatus::Busy, None) => Ok(Placement::Queue {
+        (ThreadStatus::Interrupted, None) => Ok(NewRunPlacement::Queue { supersede: false }),
+        (ThreadStatus::Busy, None) => Ok(NewRunPlacement::Queue {
             supersede: multitask_strategy == MultitaskStrategy::Interrupt
                 || (!yields && active_yields == Some(true)),
         }),
@@ -176,7 +176,7 @@ pub(crate) fn place(
 mod tests {
     use uuid::Uuid;
 
-    use super::{MultitaskStrategy, Placement, Refusal, RunId, ThreadStatus, place};
+    use super::{MultitaskStrategy, NewRunPlacement, Refusal, RunId, ThreadStatus, decide_new_run};
 
     fn run_id(n: u128) -> RunId {
         Uuid::from_u128(n).into()
@@ -223,7 +223,7 @@ mod tests {
     }
 
     fn placed(thread: &Thread, active_yields: Option<bool>, run: &NewRun) -> Placed {
-        match place(
+        match decide_new_run(
             thread.status,
             thread.interrupted_by,
             active_yields,
@@ -231,9 +231,9 @@ mod tests {
             run.yields,
             run.interrupted_by,
         ) {
-            Ok(Placement::Start) => Placed::Start,
-            Ok(Placement::Queue { supersede: false }) => Placed::Queue,
-            Ok(Placement::Queue { supersede: true }) => Placed::QueueAndSupersede,
+            Ok(NewRunPlacement::Start) => Placed::Start,
+            Ok(NewRunPlacement::Queue { supersede: false }) => Placed::Queue,
+            Ok(NewRunPlacement::Queue { supersede: true }) => Placed::QueueAndSupersede,
             Err(Refusal::Changed) => Placed::Changed,
             Err(Refusal::NotIdle) => Placed::NotIdle,
             Err(refusal) => panic!("{refusal:?}"),
