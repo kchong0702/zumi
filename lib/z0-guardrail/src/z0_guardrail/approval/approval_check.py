@@ -1,15 +1,14 @@
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Collection, Sequence
 
-from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AnyMessage, ToolCall
 from pydantic import JsonValue
 
 from z0_guardrail.approval.checker import judge
 from z0_guardrail.approval.enums import Mode, Reason
 from z0_guardrail.approval.judge_policy import judge_assess
-from z0_guardrail.approval.schemas import Policy
+from z0_guardrail.approval.schemas import Action, ChatEntry, Policy
 from z0_guardrail.approval.settings import ApprovalCheckSettings
 from z0_guardrail.core.enums import Decision
+from z0_guardrail.core.model import CheckerModel
 from z0_guardrail.core.schemas import Verdict
 
 
@@ -22,14 +21,14 @@ class ApprovalCheck:
     def __init__(
         self,
         policy: Policy,
-        model: Callable[[], BaseChatModel],
+        model: CheckerModel,
         guarded: Collection[str],
         settings: ApprovalCheckSettings,
         mark: str = "untrusted",
     ) -> None:
-        """Decides by policy on calls of the guarded tools, those that change something,
-        as a new chat model from model judges them within settings' limits; mark marks
-        what calls act on"""
+        """Decides by policy on actions of the guarded tools, those that change
+        something, as model judges them within settings' limits; mark marks what actions
+        act on"""
         self._policy = policy
         self._model = model
         self._guarded = guarded
@@ -38,30 +37,27 @@ class ApprovalCheck:
 
     async def evaluate(
         self,
-        call: ToolCall,
-        messages: Sequence[AnyMessage],
+        action: Action,
+        chat: Sequence[ChatEntry],
         now: str,
         acts_on: dict[str, JsonValue] | None = None,
         mode: Mode = Mode.AUTO,
         always_allowed: Collection[str] = (),
     ) -> Verdict:
-        """Whether the call of the last message may run at the user's time now, given
-        what it changes, deletes or sends, the user's mode and the tools they always
-        allow"""
+        """Whether action may run after chat at the user's time now, given what it
+        changes, deletes or sends, the user's mode and the tools they always allow"""
         if mode == Mode.ASK:
             return _ask(Reason.ASK_MODE)
-        if call["name"] in self._policy.always_ask:
+        if action.name in self._policy.always_ask:
             return _ask(Reason.ALWAYS_ASK)
-        if call["name"] in always_allowed and self._policy.can_always_allow(
-            call["name"]
-        ):
+        if action.name in always_allowed and self._policy.can_always_allow(action.name):
             return Verdict(decision=Decision.ALLOW, reason=Reason.ALWAYS_ALLOWED)
         judgement = await judge(
             self._model,
             self._policy,
-            call,
+            action,
             acts_on or {},
-            messages,
+            chat,
             self._guarded,
             now,
             self._mark,

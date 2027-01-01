@@ -6,7 +6,7 @@ Checks that keep an agent within what its user wants, as a Python package. Today
 
 It also has the trust policy, which says whose text a model may take instructions from and marks the rest as data.
 
-The package never runs, pauses or shows anything: the client that uses it does, in its own way.
+The package never runs, pauses or shows anything: the client that uses it does, in its own way. It depends on no agent framework: it has its own types for the chat and the action, and an interface for the model, and the client builds what fits them.
 
 ## What it doesn't do
 
@@ -108,32 +108,58 @@ fine:
 asks_for_user: [schedule]
 ```
 
-`always_check` names tools the user can't always allow. List each tool that writes what later counts as the user's own request, such as one that schedules a job. `asks_for_user` names the `lc_source` of messages the app writes that carry the user's own request. A misspelled key is refused when the policy loads.
+`always_check` names tools the user can't always allow. List each tool that writes what later counts as the user's own request, such as one that schedules a job. `asks_for_user` names what a message the app sends can be `through` and still be the user's own request. A misspelled key is refused when the policy loads.
+
+The client brings the model, as a class that fits `CheckerModel`:
+
+```python
+class MyModel(CheckerModel):
+    async def answer(
+        self, instructions: str, question: str, schema: type[BaseModel]
+    ) -> object:
+        """An instance of schema, or a dict of its fields"""
+```
+
+An answer that doesn't fit `schema`, or an error, means the action needs approval.
 
 ```python
 approval_check = ApprovalCheck(
     Policy.load(path),
-    model,
+    MyModel(),
     guarded={"mail_send", "mail_draft"},
     settings=ApprovalCheckSettings(max_entries=60),
 )
 verdict = await approval_check.evaluate(
-    call, messages, now, acts_on, mode, always_allowed
+    Action("mail_send", {"to": "ali@example.com", "body": "I'm late"}),
+    [
+        UserMessage("Email Ali that I'm late"),
+        AgentMessage("I'll look up his address."),
+        PastAction(
+            "mail_search", {"name": "Ali"}, Outcome.DONE, "Ali <ali@example.com>"
+        ),
+    ],
+    now="Thursday 24 December 2026, 10:00 UTC",
 )
 ```
 
-`model` makes a new chat model for each check. `guarded` names the tools that change something, so the checker reads what came of their earlier calls. `settings` sets how much of the chat the checker reads: `max_entries` (40), `max_text_chars` of a user's message (8,000), `max_reply_chars` of an agent's reply (1,500) and the `cut` that stands for what it isn't shown. A limit too small to hold anything is refused. `mark` marks the tag around what a call acts on, for a client that keeps such text out of its traces.
+`guarded` names the tools that change something, so the checker reads what came of their earlier calls. `settings` sets how much of the chat the checker reads: `max_entries` (40), `max_text_chars` of a user's message (8,000), `max_reply_chars` of an agent's reply (1,500) and the `cut` that stands for what it isn't shown. A limit too small to hold anything is refused. `mark` marks the tag around what a call acts on, for a client that keeps such text out of its traces.
 
-| Argument         | What it is                                                                   | Without it               |
-| ---------------- | ---------------------------------------------------------------------------- | ------------------------ |
-| `call`           | The LangChain tool call to decide on                                         | Required                 |
-| `messages`       | The chat as LangChain messages, ending with the message that makes the call  | Required                 |
-| `now`            | The user's day and time                                                      | Required                 |
-| `acts_on`        | What the call changes, deletes or sends, when its arguments don't say it all | The arguments say it all |
-| `mode`           | The user's mode: `ask`, `auto` or `always_approve`                           | `auto`                   |
-| `always_allowed` | The tools the user always allows                                             | None                     |
+| Argument         | What it is                                                                     | Without it               |
+| ---------------- | ------------------------------------------------------------------------------ | ------------------------ |
+| `action`         | The `Action` to decide on                                                      | Required                 |
+| `chat`           | What came before the action, oldest first                                      | Required                 |
+| `now`            | The user's day and time                                                        | Required                 |
+| `acts_on`        | What the action changes, deletes or sends, when its arguments don't say it all | The arguments say it all |
+| `mode`           | The user's mode: `ask`, `auto` or `always_approve`                             | `auto`                   |
+| `always_allowed` | The tools the user always allows                                               | None                     |
 
-The outcome of an earlier call is read from its answer: a failed one whose LangChain notification source is `hitl_interrupt_decision` is one the user said no to.
+The chat is made of these:
+
+| Entry          | What the client puts in it                                                                                                                                                                                                                    |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UserMessage`  | What the user typed. For a message the app sent, `through` says what it was for, and only one that `asks_for_user` names counts as the user's. **Never leave `through` out for text the user didn't type**                                    |
+| `AgentMessage` | What the agent said, empty when it only acted                                                                                                                                                                                                 |
+| `PastAction`   | Any tool the agent called, also one that only reads, with its `outcome` (`DONE`, `REFUSED` by the user, `UNKNOWN` or `UNFINISHED`) and `answer`. The checker reads no more of the answer than the names beside the addresses code finds in it |
 
 ## Checks
 
@@ -151,14 +177,15 @@ pnpm exec nx run z0-guardrail:lint
 src/z0_guardrail/
   core/
     enums.py           Origin and Decision
+    model.py           CheckerModel, what the client's model must fit
     schemas.py         Verdict
     trust.py           TrustPolicy, AGENT_TRUST and HELPER_TRUST
   approval/
-    approval_check.py  ApprovalCheck, which decides on a call
+    approval_check.py  ApprovalCheck, which decides on an action
     checker.py         The checker, with its instructions in checker.md
     chat.py            What the checker reads of the chat and where each address came from
     judge_policy.py    The table of risks above
-    schemas.py         Policy and the checker's Judgement
-    enums.py           Mode, Risk, RequestRelation and Reason
+    schemas.py         Policy, what the client says of the chat and the action, and the checker's Judgement
+    enums.py           Mode, Risk, RequestRelation, Outcome and Reason
     settings.py        ApprovalCheckSettings, how much of the chat the checker reads
 ```

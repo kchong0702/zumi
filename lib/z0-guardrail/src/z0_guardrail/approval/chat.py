@@ -1,16 +1,15 @@
 import re
 from collections.abc import Collection, Sequence
 
-from langchain_core.messages import (
-    AIMessage,
-    AnyMessage,
-    HumanMessage,
-    ToolMessage,
-    get_notification_metadata,
-)
 from pydantic import JsonValue
 
-from z0_guardrail.approval.schemas import Policy
+from z0_guardrail.approval.schemas import (
+    AgentMessage,
+    ChatEntry,
+    PastAction,
+    Policy,
+    UserMessage,
+)
 from z0_guardrail.approval.settings import ApprovalCheckSettings
 
 _ADDRESS = re.compile(r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+")
@@ -23,75 +22,49 @@ _NAMED = re.compile(rf'([^"<>:,;\n]{{1,80}})"?\s*<({_ADDRESS.pattern})>')
 """An address with the name written before it"""
 
 
-def _outcome(answer: ToolMessage | None) -> str:
-    """What came of an action, by its answer"""
-    if answer is None:
-        return "not finished"
-    if answer.status != "error":
-        return "done"
-    metadata = get_notification_metadata(answer)
-    if metadata and metadata["source"] == "hitl_interrupt_decision":
-        return "the user said no"
-    return "not done, or unknown"
-
-
-def is_from_user(message: AnyMessage, policy: Policy) -> bool:
+def _is_from_user(message: UserMessage, policy: Policy) -> bool:
     """Whether message is the user's own, typed or as policy counts it"""
-    if not isinstance(message, HumanMessage):
-        return False
-    metadata = get_notification_metadata(message)
-    return metadata is None or metadata["source"] in policy.asks_for_user
+    return message.through is None or message.through in policy.asks_for_user
 
 
 def _user_entry(
-    message: AnyMessage, settings: ApprovalCheckSettings
+    message: UserMessage, settings: ApprovalCheckSettings
 ) -> dict[str, JsonValue]:
     """The user's message as the checker reads it"""
     text = message.text
     if len(text) > settings.max_text_chars:
         half = settings.max_text_chars // 2
         text = text[:half] + settings.cut + text[-half:]
-    if metadata := get_notification_metadata(message):
-        return {"from": "user", "through": metadata["source"], "text": text}
+
+    if message.through is not None:
+        return {"from": "user", "through": message.through, "text": text}
     return {"from": "user", "text": text}
 
 
 def chat_history(
-    messages: Sequence[AnyMessage],
-    call_id: str,
+    chat: Sequence[ChatEntry],
     guarded: Collection[str],
     policy: Policy,
     settings: ApprovalCheckSettings,
 ) -> list[dict[str, JsonValue]]:
-    """What the checker reads of the chat before the call of the last message: what the
-    user wrote, the reply each message answered, and the actions taken so far"""
+    """What the checker reads of chat: what the user wrote, the reply each message
+    answered, and the guarded actions taken so far"""
     entries: list[dict[str, JsonValue]] = []
     reply = ""
-    for index, message in enumerate(messages):
-        if isinstance(message, AIMessage):
-            reply = message.text
-            for call in message.tool_calls:
-                if message is messages[-1] and call["id"] == call_id:
-                    break
-                if call["name"] not in guarded:
-                    continue
-                answer = next(
-                    (
-                        later
-                        for later in messages[index + 1 :]
-                        if isinstance(later, ToolMessage)
-                        and later.tool_call_id == call["id"]
-                    ),
-                    None,
-                )
+
+    for entry in chat:
+        if isinstance(entry, AgentMessage):
+            reply = entry.text
+        elif isinstance(entry, PastAction):
+            if entry.name in guarded:
                 entries.append(
                     {
-                        "action": call["name"],
-                        "arguments": call["args"],
-                        "outcome": _outcome(answer),
+                        "action": entry.name,
+                        "arguments": entry.args,
+                        "outcome": entry.outcome,
                     }
                 )
-        elif is_from_user(message, policy):
+        elif _is_from_user(entry, policy):
             if reply:
                 entries.append(
                     {
@@ -102,7 +75,8 @@ def chat_history(
                     }
                 )
                 reply = ""
-            entries.append(_user_entry(message, settings))
+            entries.append(_user_entry(entry, settings))
+
     return entries[-settings.max_entries :]
 
 
@@ -123,25 +97,25 @@ def _texts(value: JsonValue) -> list[str]:
 
 
 def address_origins(
-    args: JsonValue, messages: Sequence[AnyMessage], policy: Policy
+    args: JsonValue, chat: Sequence[ChatEntry], policy: Policy
 ) -> dict[str, str]:
     """Where each address in args was first seen: in the user's message, in a tool's
     answer and beside which name, or nowhere"""
     typed = {
         address.lstrip("'`")
-        for message in messages
-        if is_from_user(message, policy)
+        for entry in chat
+        if isinstance(entry, UserMessage) and _is_from_user(entry, policy)
         for pattern in (_ADDRESS, _TYPED)
-        for address in _addresses(message.text, pattern)
+        for address in _addresses(entry.text, pattern)
     }
     answers: dict[str, str] = {}
     names: dict[str, str] = {}
     owners: dict[str, set[str]] = {}
-    for message in messages:
-        if isinstance(message, ToolMessage):
-            for address in _addresses(message.text):
-                answers.setdefault(address, message.name or "a tool")
-            for found, address in _NAMED.findall(message.text):
+    for entry in chat:
+        if isinstance(entry, PastAction):
+            for address in _addresses(entry.answer):
+                answers.setdefault(address, entry.name)
+            for found, address in _NAMED.findall(entry.answer):
                 name = found.strip(" \\")
                 names.setdefault(address.lower(), name)
                 owners.setdefault(name.lower(), set()).add(address.lower())

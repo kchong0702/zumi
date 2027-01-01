@@ -34,6 +34,20 @@ class RequestRelation(StrEnum):
     """The user didn't ask for it"""
 
 
+class Outcome(StrEnum):
+    DONE = "done"
+    """It worked"""
+
+    REFUSED = "the user said no"
+    """The user was asked and turned it down"""
+
+    UNKNOWN = "not done, or unknown"
+    """It failed, or nobody can tell whether it happened"""
+
+    UNFINISHED = "not finished"
+    """It has no answer yet"""
+
+
 class Reason(StrEnum):
     REQUESTED = "requested"
     """The user asked for it clearly enough for its risk in their mode"""
