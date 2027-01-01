@@ -9,7 +9,7 @@ from langchain.agents.middleware.internal_call_transformer import (
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, ConfigDict
-from z0_guardrail import untrusted
+from z0_guardrail import HELPER_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 
@@ -46,9 +46,15 @@ async def mark_answer(
             [
                 HumanMessage(
                     _mark_prompt().substitute(
-                        question=untrusted("question", question),
-                        reference=untrusted("reference", reference),
-                        answer=untrusted("answer", answer),
+                        question=HELPER_TRUST.wrap_untrusted(
+                            "question", question, Origin.AI
+                        ),
+                        reference=HELPER_TRUST.wrap_untrusted(
+                            "reference", reference, Origin.AI
+                        ),
+                        answer=HELPER_TRUST.wrap_untrusted(
+                            "answer", answer, Origin.USER
+                        ),
                     )
                 )
             ],

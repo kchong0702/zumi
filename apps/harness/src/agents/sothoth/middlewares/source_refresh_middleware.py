@@ -18,7 +18,7 @@ from langchain.agents.middleware import (
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 from src.agents.sothoth.checks.repairs import repairing
@@ -411,12 +411,13 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
             old=", ".join(refreshed["old"]),
             new=refreshed["new"],
             outdated=OUTDATED,
-            leftovers=untrusted(
+            leftovers=AGENT_TRUST.wrap_untrusted(
                 "leftovers",
                 "\n".join(
                     f"- {leftover['page']}: {leftover['claim']}"
                     for leftover in refreshed["leftovers"]
                 ),
+                Origin.AI,
             ),
         )
         return await handler(
@@ -463,12 +464,13 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
                         max_repairs=self._settings.max_repairs,
                         max_refresh_retries=self._settings.max_refresh_retries,
                         outdated=OUTDATED,
-                        remaining=untrusted(
+                        remaining=AGENT_TRUST.wrap_untrusted(
                             "remaining",
                             "\n".join(
                                 f"- {leftover['page']}: {leftover['claim']}"
                                 for leftover in own
                             ),
+                            Origin.AI,
                         ),
                     )
                 )

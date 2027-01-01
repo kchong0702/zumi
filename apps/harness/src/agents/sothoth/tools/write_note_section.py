@@ -12,7 +12,7 @@ from langchain.agents.middleware.internal_call_transformer import (
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from openai import OpenAIError
-from z0_guardrail import untrusted
+from z0_guardrail import HELPER_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 
@@ -45,13 +45,14 @@ async def write_note_section(
                         plan=plan,
                         heading=heading,
                         brief=brief,
-                        note=untrusted("note", note),
-                        lines=untrusted(
+                        note=HELPER_TRUST.wrap_untrusted("note", note, Origin.OUTSIDE),
+                        lines=HELPER_TRUST.wrap_untrusted(
                             "lines",
                             "\n".join(
                                 f"[{source_id}:{number}] {line}"
                                 for source_id, number, line in lines
                             ),
+                            Origin.OUTSIDE,
                         ),
                         max_cited_lines=max_cited_lines,
                     )

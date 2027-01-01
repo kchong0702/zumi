@@ -3,7 +3,7 @@ from typing import override
 
 from deepagents.backends import FilesystemBackend
 from deepagents.backends.protocol import GrepResult, ReadResult
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.clients.errors import WikiAccessUnavailable
 from src.core.config import WikiSettings
@@ -69,7 +69,9 @@ class WikiFilesystemBackend(FilesystemBackend):
         read = await super().aread(file_path, offset, limit)
         if read.file_data is None or read.file_data.get("encoding") == "base64":
             return read
-        content = untrusted("read_file", read.file_data["content"])
+        content = AGENT_TRUST.wrap_untrusted(
+            "read_file", read.file_data["content"], Origin.OUTSIDE
+        )
         wrote = (
             []
             if page.split("/")[0] == SOURCES
@@ -107,7 +109,12 @@ class WikiFilesystemBackend(FilesystemBackend):
             matches=None
             if found.matches is None
             else [
-                {**match, "text": untrusted("grep", match["text"])}
+                {
+                    **match,
+                    "text": AGENT_TRUST.wrap_untrusted(
+                        "grep", match["text"], Origin.OUTSIDE
+                    ),
+                }
                 for match in found.matches
             ],
         )

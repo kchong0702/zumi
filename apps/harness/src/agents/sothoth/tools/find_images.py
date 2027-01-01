@@ -3,7 +3,7 @@ from typing import Literal
 
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, create_model
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.infrastructure.sources import SourceReader, SourceUnreadable
 
@@ -20,7 +20,7 @@ async def _find_images(
         found = await reader.find_images(library, query, gif)
     except SourceUnreadable as error:
         raise ToolException(str(error)) from error
-    return untrusted(
+    return AGENT_TRUST.wrap_untrusted(
         "find_images",
         "\n\n".join(
             f"image: {image.image}\ntitle: {image.title}\n"
@@ -30,6 +30,7 @@ async def _find_images(
             for image in found
         )
         or "No images found.",
+        Origin.OUTSIDE,
     )
 
 

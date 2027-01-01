@@ -11,7 +11,7 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.sothoth.checks.evidence import (
     EVIDENCE,
@@ -412,7 +412,8 @@ def note_tools(
                 "messages": [
                     ToolMessage(
                         f"Added {heading!r}, section {done + 1} of {len(headings)}, to "
-                        f"/wiki/{path}.{rest}\n" + untrusted("write_section", text),
+                        f"/wiki/{path}.{rest}\n"
+                        + AGENT_TRUST.wrap_untrusted("write_section", text, Origin.AI),
                         tool_call_id=runtime.tool_call_id,
                     )
                 ],

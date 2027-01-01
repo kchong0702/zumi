@@ -12,7 +12,7 @@ from langchain.agents.middleware.internal_call_transformer import (
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from openai import OpenAIError
-from z0_guardrail import untrusted
+from z0_guardrail import HELPER_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 
@@ -30,7 +30,13 @@ async def write_page_note(model: Callable[[], BaseChatModel], page: str) -> str 
     model; none when the model call failed or wrote nothing"""
     try:
         reply = await model().ainvoke(
-            [HumanMessage(_note_prompt().substitute(page=untrusted("page", page)))],
+            [
+                HumanMessage(
+                    _note_prompt().substitute(
+                        page=HELPER_TRUST.wrap_untrusted("page", page, Origin.OUTSIDE)
+                    )
+                )
+            ],
             config={"metadata": {"lc_source": "page_note", **internal_call_metadata()}},
         )
     except (ValueError, OpenAIError, AnthropicError, httpx.HTTPError):

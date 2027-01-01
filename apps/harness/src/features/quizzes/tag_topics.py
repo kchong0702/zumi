@@ -9,7 +9,7 @@ from langchain.agents.middleware.internal_call_transformer import (
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, ConfigDict
-from z0_guardrail import untrusted
+from z0_guardrail import HELPER_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 
@@ -45,8 +45,12 @@ async def tag_topics(
                 HumanMessage(
                     _tag_prompt().substitute(
                         max_topics=max_topics,
-                        message=untrusted("message", message),
-                        topics=untrusted("topics", "\n".join(known)),
+                        message=HELPER_TRUST.wrap_untrusted(
+                            "message", message, Origin.USER
+                        ),
+                        topics=HELPER_TRUST.wrap_untrusted(
+                            "topics", "\n".join(known), Origin.AI
+                        ),
                     )
                 )
             ],

@@ -11,7 +11,7 @@ from langchain.agents.middleware import (
     wrap_model_call,
 )
 from langchain_core.messages import SystemMessage
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 
@@ -43,7 +43,9 @@ async def tell_earlier_answer(
     answer = request.state.get("answer_to_save")
     if answer is None:
         return await handler(request)
-    told = _save_prompt().substitute(answer=untrusted("answer", answer))
+    told = _save_prompt().substitute(
+        answer=AGENT_TRUST.wrap_untrusted("answer", answer, Origin.AI)
+    )
     return await handler(
         request.override(
             system_message=SystemMessage(

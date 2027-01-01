@@ -7,7 +7,7 @@ from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import ConfigDict, Field, SecretStr, create_model
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.clients.sandbox import open_sandbox
 from src.core.config import ExperimentSettings, SandboxSettings, WikiSettings
@@ -192,7 +192,7 @@ async def _run_experiment(
             for metric, value in card.result.items()
         )
         + "\n"
-        + untrusted("run_experiment", run.output)
+        + AGENT_TRUST.wrap_untrusted("run_experiment", run.output, Origin.OUTSIDE)
     )
 
 
