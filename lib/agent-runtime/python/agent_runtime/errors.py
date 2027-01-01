@@ -48,7 +48,7 @@ class RunNotQueued(Exception):
     pass
 
 
-class LeaseLost(Exception):
+class RunLost(Exception):
     pass
 
 

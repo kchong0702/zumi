@@ -12,15 +12,16 @@ from google.protobuf.duration_pb2 import Duration
 
 from agent_runtime.enums import CancelReason
 from agent_runtime.errors import (
-    LeaseLost,
     PayloadTooLarge,
     RunDrained,
     RunFailed,
     RunInterrupted,
+    RunLost,
 )
 from agent_runtime.generated.checkpoint.v1 import checkpoint_pb2, write_pb2
 from agent_runtime.generated.run.v1 import event_pb2, run_pb2
 from agent_runtime.generated.worker.v1 import (
+    dispatch_pb2,
     worker_service_pb2,
     worker_service_pb2_grpc,
 )
@@ -28,95 +29,101 @@ from agent_runtime.schemas import RunRead, TakenRunRead
 
 logger = logging.getLogger(__name__)
 
-type LeaseCall = grpc.aio.StreamStreamCall[
-    worker_service_pb2.LeaseRequest, worker_service_pb2.LeaseResponse
+type DispatchCall = grpc.aio.StreamStreamCall[
+    worker_service_pb2.DispatchRequest, worker_service_pb2.DispatchResponse
 ]
 
 
-class _Lease:
+class _Dispatch:
     def __init__(self, max_message_size: int) -> None:
-        """Queue a leased run's frames for its writer and match the core's answers to them"""
+        """Queue a run's messages for its writer and match the core's answers to them"""
         self.max_message_size = max_message_size
-        self.frames: asyncio.Queue[worker_service_pb2.LeaseRequest] = asyncio.Queue(64)
-        self.answers: deque[asyncio.Future[worker_service_pb2.LeaseResponse]] = deque()
+        self.requests: asyncio.Queue[worker_service_pb2.DispatchRequest] = (
+            asyncio.Queue(64)
+        )
+        self.answers: deque[asyncio.Future[worker_service_pb2.DispatchResponse]] = (
+            deque()
+        )
         self.lost = False
         self.cancel_reason: CancelReason | None = None
 
-    async def send(self, request: worker_service_pb2.LeaseRequest) -> None:
-        """Queue the frame after every frame sent before it"""
+    async def send(self, request: worker_service_pb2.DispatchRequest) -> None:
+        """Queue the message after every message sent before it"""
         self._check(request)
-        await self.frames.put(request)
+        await self.requests.put(request)
 
     async def ask(
-        self, request: worker_service_pb2.LeaseRequest
-    ) -> worker_service_pb2.LeaseResponse:
-        """Queue the frame and wait for the core's answer to it"""
+        self, request: worker_service_pb2.DispatchRequest
+    ) -> worker_service_pb2.DispatchResponse:
+        """Queue the message and wait for the core's answer to it"""
         self._check(request)
-        await self.frames.put(request)
+        await self.requests.put(request)
         if self.lost:
-            raise LeaseLost("the run's lease is gone")
+            raise RunLost("the run is no longer on this worker")
         answer = asyncio.get_running_loop().create_future()
         self.answers.append(answer)
         return await answer
 
-    def _check(self, request: worker_service_pb2.LeaseRequest) -> None:
-        """Refuse the frame when it is too large or the lease is gone"""
+    def _check(self, request: worker_service_pb2.DispatchRequest) -> None:
+        """Refuse the message when it is too large or the run is lost"""
         if request.ByteSize() > self.max_message_size:
             raise PayloadTooLarge(
-                f"the frame is {request.ByteSize()} bytes, over the limit of "
+                f"the message is {request.ByteSize()} bytes, over the limit of "
                 f"{self.max_message_size}"
             )
         if self.lost:
-            raise LeaseLost("the run's lease is gone")
+            raise RunLost("the run is no longer on this worker")
 
 
 class RunContext:
     def __init__(
         self,
-        leased: worker_service_pb2.LeaseResponse.Leased,
-        lease: _Lease,
+        acquired: dispatch_pb2.RunAcquired,
+        dispatch: _Dispatch,
         draining: asyncio.Event,
     ) -> None:
-        """Give a handler its leased run"""
-        self.run = RunRead.from_proto(leased.run)
-        self.input = leased.input
-        self.resuming = leased.resuming
-        self.steered = [TakenRunRead.from_proto(run) for run in leased.steered]
+        """Give a handler its run"""
+        self.run = RunRead.from_proto(acquired.run)
+        self.input = acquired.input
+        self.resuming = acquired.resuming
+        self.steered = [TakenRunRead.from_proto(run) for run in acquired.steered]
         self.draining = draining
-        self._lease = lease
+        self._dispatch = dispatch
 
     async def emit(self, type: str, payload: bytes) -> None:
         """Add an event to the run's stream"""
         event = event_pb2.Event(type=type, payload=payload)
-        await self._lease.send(
-            worker_service_pb2.LeaseRequest(
-                events=worker_service_pb2.LeaseRequest.Events(events=[event])
+        await self._dispatch.send(
+            worker_service_pb2.DispatchRequest(
+                publish_events=dispatch_pb2.PublishEvents(events=[event])
             )
         )
 
     async def take_steers(self) -> list[TakenRunRead]:
         """Take the input of the steer runs queued on the run's thread"""
-        response = await self._lease.ask(
-            worker_service_pb2.LeaseRequest(
-                take_steers=worker_service_pb2.LeaseRequest.TakeSteers()
-            )
+        response = await self._dispatch.ask(
+            worker_service_pb2.DispatchRequest(take_steers=dispatch_pb2.TakeSteers())
         )
-        return [TakenRunRead.from_proto(run) for run in response.steers.runs]
+        return [TakenRunRead.from_proto(run) for run in response.steers_taken.runs]
 
     async def save(
-        self, frame: checkpoint_pb2.PutCheckpoint | write_pb2.PutWrites
+        self, message: checkpoint_pb2.PutCheckpoint | write_pb2.PutWrites
     ) -> None:
         """Save a checkpoint or its writes with the events emitted before it"""
-        if isinstance(frame, checkpoint_pb2.PutCheckpoint):
-            await self._lease.ask(worker_service_pb2.LeaseRequest(put_checkpoint=frame))
+        if isinstance(message, checkpoint_pb2.PutCheckpoint):
+            await self._dispatch.ask(
+                worker_service_pb2.DispatchRequest(put_checkpoint=message)
+            )
         else:
-            await self._lease.ask(worker_service_pb2.LeaseRequest(put_writes=frame))
+            await self._dispatch.ask(
+                worker_service_pb2.DispatchRequest(put_writes=message)
+            )
 
 
 @dataclass(frozen=True)
 class RunHandler:
     run: Callable[[RunContext], Awaitable[bytes | None]]
-    """Runs a leased run and returns its result"""
+    """Runs a run and returns its result"""
 
     _: KW_ONLY
 
@@ -124,12 +131,12 @@ class RunHandler:
     """How long one attempt may run before it ends as an error with code timeout"""
 
 
-_leases: dict[UUID, RunContext] = {}
+_contexts: dict[UUID, RunContext] = {}
 
 
-def find_lease(run_id: UUID) -> RunContext | None:
-    """The context of the run if this process holds its lease"""
-    return _leases.get(run_id)
+def find_run(run_id: UUID) -> RunContext | None:
+    """The context of the run if this process is running it"""
+    return _contexts.get(run_id)
 
 
 def _finish(
@@ -138,17 +145,17 @@ def _finish(
     error_code: str | None = None,
     error: str | None = None,
     result: bytes | None = None,
-) -> worker_service_pb2.LeaseRequest:
-    """The frame that ends the lease with the status"""
-    return worker_service_pb2.LeaseRequest(
-        finish=worker_service_pb2.LeaseRequest.Finish(
+) -> dispatch_pb2.ReleaseRun:
+    """The release that ends the run with the status"""
+    return dispatch_pb2.ReleaseRun(
+        finish=dispatch_pb2.Finish(
             status=status, error_code=error_code, error=error, result=result
         )
     )
 
 
-async def _run(handler: RunHandler, ctx: RunContext) -> worker_service_pb2.LeaseRequest:
-    """Run the handler and return the frame that ends the lease"""
+async def _run(handler: RunHandler, ctx: RunContext) -> dispatch_pb2.ReleaseRun:
+    """Run the handler and return the release its end calls for"""
     timeout = asyncio.timeout(handler.timeout.total_seconds())
     try:
         async with timeout:
@@ -163,9 +170,7 @@ async def _run(handler: RunHandler, ctx: RunContext) -> worker_service_pb2.Lease
             result=failed.result,
         )
     except RunDrained:
-        return worker_service_pb2.LeaseRequest(
-            requeue=worker_service_pb2.LeaseRequest.Requeue()
-        )
+        return dispatch_pb2.ReleaseRun(requeue=dispatch_pb2.Requeue())
     except Exception:
         if timeout.expired():
             return _finish(run_pb2.RUN_STATUS_ERROR, error_code="timeout")
@@ -174,70 +179,72 @@ async def _run(handler: RunHandler, ctx: RunContext) -> worker_service_pb2.Lease
     return _finish(run_pb2.RUN_STATUS_SUCCESS, result=result)
 
 
-async def _write(call: LeaseCall, lease: _Lease) -> None:
-    """Write the lease's queued frames in order until its stream is gone"""
+async def _write(call: DispatchCall, dispatch: _Dispatch) -> None:
+    """Write the run's queued messages in order until its stream is gone"""
     try:
         while True:
-            await call.write(await lease.frames.get())
+            await call.write(await dispatch.requests.get())
     except (grpc.aio.AioRpcError, asyncio.InvalidStateError):
         pass
 
 
 async def _read(
-    responses: AsyncIterator[worker_service_pb2.LeaseResponse],
-    lease: _Lease,
-    task: asyncio.Task[worker_service_pb2.LeaseRequest],
+    responses: AsyncIterator[worker_service_pb2.DispatchResponse],
+    dispatch: _Dispatch,
+    task: asyncio.Task[dispatch_pb2.ReleaseRun],
 ) -> None:
-    """Answer the lease's saves and steers, cancel its handler, and return at Done"""
+    """Answer the run's saves and steers, cancel its handler, and return at RunReleased"""
     try:
         async for response in responses:
-            match response.WhichOneof("frame"):
-                case "saved" | "steers":
-                    answer = lease.answers.popleft()
+            match response.WhichOneof("message"):
+                case "checkpoint_saved" | "writes_saved" | "steers_taken":
+                    answer = dispatch.answers.popleft()
                     if not answer.done():
                         answer.set_result(response)
-                case "cancel":
-                    lease.cancel_reason = CancelReason(
-                        run_pb2.CancelReason.Name(response.cancel.reason)
+                case "cancel_requested":
+                    dispatch.cancel_reason = CancelReason(
+                        run_pb2.CancelReason.Name(response.cancel_requested.reason)
                         .removeprefix("CANCEL_REASON_")
                         .lower()
                     )
                     task.cancel()
-                case "done":
+                case "run_released":
                     return
                 case _:
                     break
     except grpc.aio.AioRpcError as error:
-        logger.warning("a lease stream broke: %s", error.details())
+        logger.warning("a dispatch stream broke: %s", error.details())
     finally:
-        lease.lost = True
-        for answer in lease.answers:
+        dispatch.lost = True
+        for answer in dispatch.answers:
             if not answer.done():
-                answer.set_exception(LeaseLost("the run's lease is gone"))
+                answer.set_exception(RunLost("the run is no longer on this worker"))
         task.cancel()
 
 
 async def _end(
-    task: asyncio.Task[worker_service_pb2.LeaseRequest], lease: _Lease
-) -> worker_service_pb2.LeaseRequest | None:
-    """The frame that ends the lease once the handler is done, or None when it is lost"""
+    task: asyncio.Task[dispatch_pb2.ReleaseRun], dispatch: _Dispatch
+) -> dispatch_pb2.ReleaseRun | None:
+    """The run's release once its handler is done, or None when the run is lost"""
     await asyncio.wait([task])
-    if lease.lost:
+    if dispatch.lost:
         return None
     if not task.cancelled():
         return task.result()
-    if lease.cancel_reason is not None:
+    if dispatch.cancel_reason is not None:
         return _finish(run_pb2.RUN_STATUS_CANCELLED)
-    logger.error("a run's handler was cancelled without a Cancel from the runtime")
+    logger.error(
+        "a run's handler was cancelled without a CancelRequested from the runtime"
+    )
     return _finish(run_pb2.RUN_STATUS_ERROR, error_code="unhandled")
 
 
 async def _acknowledge(
     stub: "worker_service_pb2_grpc.WorkerServiceAsyncStub", run_ids: Sequence[UUID]
 ) -> None:
-    """Tell the runtime the runs' ends are handled"""
-    await stub.AcknowledgeRunEnds(
-        worker_service_pb2.AcknowledgeRunEndsRequest(
+    """Tell the runtime the ended runs are handled"""
+    await stub.AcknowledgeEndedRuns(
+        worker_service_pb2.AcknowledgeEndedRunsRequest(
             run_ids=[str(run_id) for run_id in run_ids]
         )
     )
@@ -283,8 +290,8 @@ class Worker:
 
     @asynccontextmanager
     async def serve(self) -> AsyncIterator[None]:
-        """Lease and run runs and deliver their ends while the block runs, then drain"""
-        ends = asyncio.create_task(self._pull_run_ends())
+        """Run runs and deliver their ends while the block runs, then drain"""
+        ends = asyncio.create_task(self._pull_ended_runs())
         try:
             slots = [
                 asyncio.create_task(self._slot()) for _ in range(self._concurrency)
@@ -303,7 +310,7 @@ class Worker:
             ends.cancel()
             await asyncio.wait([ends])
 
-    async def _pull_run_ends(self) -> None:
+    async def _pull_ended_runs(self) -> None:
         """Pull the ends of the handlers' runs and run on_end for each"""
         running: set[asyncio.Task[None]] = set()
         try:
@@ -312,8 +319,8 @@ class Worker:
                     await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
                     continue
                 try:
-                    response = await self._stub.PullRunEnds(
-                        worker_service_pb2.PullRunEndsRequest(
+                    response = await self._stub.PullEndedRuns(
+                        worker_service_pb2.PullEndedRunsRequest(
                             graph_ids=list(self._handlers),
                             limit=self._end_concurrency - len(running),
                             wait=Duration(seconds=30),
@@ -323,7 +330,7 @@ class Worker:
                     if runs and self._on_end is None:
                         await _acknowledge(self._stub, [run.run_id for run in runs])
                 except grpc.aio.AioRpcError as error:
-                    logger.warning("pulling run ends failed: %s", error.details())
+                    logger.warning("pulling ended runs failed: %s", error.details())
                     await asyncio.sleep(1)
                     continue
                 if self._on_end is None:
@@ -344,56 +351,56 @@ class Worker:
                 task.cancel()
 
     async def _slot(self) -> None:
-        """Hold one lease at a time until the worker drains"""
+        """Hold one run at a time until the worker drains"""
         while not self._draining.is_set():
             try:
-                await self._lease()
+                await self._dispatch()
             except Exception:
-                logger.exception("a lease stream failed")
+                logger.exception("a dispatch stream failed")
                 await asyncio.sleep(1)
 
-    async def _lease(self) -> None:
-        """Open a lease stream, wait for a run and hold its lease to the end"""
-        call = self._stub.Lease()
+    async def _dispatch(self) -> None:
+        """Open a dispatch stream, wait for a run and hold it to the end"""
+        call = self._stub.Dispatch()
         responses = aiter(call)
         try:
             await call.write(
-                worker_service_pb2.LeaseRequest(
-                    acquire=worker_service_pb2.LeaseRequest.Acquire(
-                        graph_ids=list(self._handlers)
-                    )
+                worker_service_pb2.DispatchRequest(
+                    acquire_run=dispatch_pb2.AcquireRun(graph_ids=list(self._handlers))
                 )
             )
-            response = await self._wait_for_lease(call, responses)
-            if response is None or response.WhichOneof("frame") != "leased":
+            response = await self._wait_for_run(call, responses)
+            if response is None or response.WhichOneof("message") != "run_acquired":
                 return
             if self._draining.is_set():
                 await call.write(
-                    worker_service_pb2.LeaseRequest(
-                        requeue=worker_service_pb2.LeaseRequest.Requeue()
+                    worker_service_pb2.DispatchRequest(
+                        release_run=dispatch_pb2.ReleaseRun(
+                            requeue=dispatch_pb2.Requeue()
+                        )
                     )
                 )
                 async for _ in responses:
                     pass
                 return
-            await self._hold(call, responses, response.leased)
+            await self._hold(call, responses, response.run_acquired)
         finally:
             call.cancel()
 
-    async def _wait_for_lease(
+    async def _wait_for_run(
         self,
-        call: LeaseCall,
-        responses: AsyncIterator[worker_service_pb2.LeaseResponse],
-    ) -> worker_service_pb2.LeaseResponse | None:
-        """The core's first answer, Leased or Stopped, asking it to stop once draining"""
+        call: DispatchCall,
+        responses: AsyncIterator[worker_service_pb2.DispatchResponse],
+    ) -> worker_service_pb2.DispatchResponse | None:
+        """The core's first answer, sending StopWaiting once draining"""
         read = asyncio.ensure_future(anext(responses, None))
         draining = asyncio.ensure_future(self._draining.wait())
         try:
             await asyncio.wait([read, draining], return_when=asyncio.FIRST_COMPLETED)
             if not read.done():
                 await call.write(
-                    worker_service_pb2.LeaseRequest(
-                        stop=worker_service_pb2.LeaseRequest.Stop()
+                    worker_service_pb2.DispatchRequest(
+                        stop_waiting=dispatch_pb2.StopWaiting()
                     )
                 )
             return await read
@@ -403,27 +410,29 @@ class Worker:
 
     async def _hold(
         self,
-        call: LeaseCall,
-        responses: AsyncIterator[worker_service_pb2.LeaseResponse],
-        leased: worker_service_pb2.LeaseResponse.Leased,
+        call: DispatchCall,
+        responses: AsyncIterator[worker_service_pb2.DispatchResponse],
+        acquired: dispatch_pb2.RunAcquired,
     ) -> None:
-        """Run the leased run's handler and end its lease"""
-        lease = _Lease(self._max_message_size)
-        ctx = RunContext(leased, lease, self._draining)
-        _leases[ctx.run.run_id] = ctx
+        """Run the acquired run's handler and release the run"""
+        dispatch = _Dispatch(self._max_message_size)
+        ctx = RunContext(acquired, dispatch, self._draining)
+        _contexts[ctx.run.run_id] = ctx
         task = asyncio.create_task(_run(self._handlers[ctx.run.graph_id], ctx))
-        writer = asyncio.create_task(_write(call, lease))
-        reader = asyncio.create_task(_read(responses, lease, task))
+        writer = asyncio.create_task(_write(call, dispatch))
+        reader = asyncio.create_task(_read(responses, dispatch, task))
         try:
-            end = await _end(task, lease)
-            if end is not None:
-                await lease.send(end)
+            release = await _end(task, dispatch)
+            if release is not None:
+                await dispatch.send(
+                    worker_service_pb2.DispatchRequest(release_run=release)
+                )
                 await reader
-        except LeaseLost:
+        except RunLost:
             pass
         finally:
             task.cancel()
             writer.cancel()
             reader.cancel()
-            if _leases.get(ctx.run.run_id) is ctx:
-                del _leases[ctx.run.run_id]
+            if _contexts.get(ctx.run.run_id) is ctx:
+                del _contexts[ctx.run.run_id]

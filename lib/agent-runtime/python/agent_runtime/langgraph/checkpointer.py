@@ -20,7 +20,7 @@ from langgraph.checkpoint.base import (
 from langgraph.checkpoint.serde.base import SerializerProtocol
 
 from agent_runtime.bridge.rpc import refusals, traceparent
-from agent_runtime.errors import LeaseLost
+from agent_runtime.errors import RunLost
 from agent_runtime.generated.checkpoint.v1 import (
     checkpoint_pb2,
     checkpoint_service_pb2,
@@ -28,7 +28,7 @@ from agent_runtime.generated.checkpoint.v1 import (
     write_pb2,
 )
 from agent_runtime.runtime import AgentRuntime
-from agent_runtime.worker.worker import RunContext, find_lease
+from agent_runtime.worker.worker import RunContext, find_run
 
 
 async def _collect[T](items: AsyncIterator[T]) -> list[T]:
@@ -40,7 +40,7 @@ class GrpcCheckpointer(BaseCheckpointSaver[str]):
     def __init__(
         self, runtime: AgentRuntime, *, serde: SerializerProtocol | None = None
     ) -> None:
-        """Keep LangGraph checkpoints in the runtime, through a run's lease when it has one"""
+        """Keep LangGraph checkpoints in the runtime, over the run's dispatch stream inside a run"""
         super().__init__(serde=serde)
         self._stub = checkpoint_service_pb2_grpc.CheckpointServiceStub(runtime.channel)
         self._loop = asyncio.get_running_loop()
@@ -99,15 +99,15 @@ class GrpcCheckpointer(BaseCheckpointSaver[str]):
             channel=channel, version=str(version), type=kind, value=value
         )
 
-    def _lease(self, config: RunnableConfig) -> RunContext | None:
-        """The lease a save on the config goes through, or None for a save outside a run"""
+    def _context(self, config: RunnableConfig) -> RunContext | None:
+        """The context of the run a save on the config belongs to, or None outside a run"""
         configurable = config.get("configurable", {})
         run_id = configurable.get("run_id")
         if run_id is None:
             return None
-        ctx = find_lease(UUID(str(run_id)))
+        ctx = find_run(UUID(str(run_id)))
         if ctx is None:
-            raise LeaseLost(f"this process holds no lease on run {run_id}")
+            raise RunLost(f"this process is not running run {run_id}")
         return ctx if ctx.run.thread_id == UUID(configurable["thread_id"]) else None
 
     def _on_loop[T](self, coroutine: Coroutine[Any, Any, T]) -> T:
@@ -174,7 +174,7 @@ class GrpcCheckpointer(BaseCheckpointSaver[str]):
         metadata: CheckpointMetadata,
         new_versions: ChannelVersions,
     ) -> RunnableConfig:
-        """Save the checkpoint with its new blobs, through the run's lease when it has one"""
+        """Save the checkpoint with its new blobs, over the run's dispatch stream inside a run"""
         configurable = config.get("configurable", {})
         kind, value = self.serde.dumps_typed({**checkpoint, "channel_values": {}})
         put = checkpoint_pb2.PutCheckpoint(
@@ -191,7 +191,7 @@ class GrpcCheckpointer(BaseCheckpointSaver[str]):
                 for channel, version in new_versions.items()
             ],
         )
-        ctx = self._lease(config)
+        ctx = self._context(config)
         if ctx:
             await ctx.save(put)
         else:
@@ -218,7 +218,7 @@ class GrpcCheckpointer(BaseCheckpointSaver[str]):
         task_id: str,
         task_path: str = "",
     ) -> None:
-        """Save a task's writes, through the run's lease when it has one"""
+        """Save a task's writes, over the run's dispatch stream inside a run"""
         configurable = config.get("configurable", {})
         put = write_pb2.PutWrites(
             checkpoint_ns=configurable.get("checkpoint_ns", ""),
@@ -237,7 +237,7 @@ class GrpcCheckpointer(BaseCheckpointSaver[str]):
             ],
             replace=all(channel in WRITES_IDX_MAP for channel, _ in writes),
         )
-        ctx = self._lease(config)
+        ctx = self._context(config)
         if ctx:
             await ctx.save(put)
         else:

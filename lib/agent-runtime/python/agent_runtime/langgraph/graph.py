@@ -9,11 +9,11 @@ from langgraph.pregel import Pregel
 from langgraph.types import StreamMode
 
 from agent_runtime.errors import RunDrained, RunInterrupted
-from agent_runtime.worker.worker import RunContext, find_lease
+from agent_runtime.worker.worker import RunContext, find_run
 
 
 def graph_config(ctx: RunContext) -> RunnableConfig:
-    """The config that runs a graph on the leased run's thread"""
+    """The config that runs a graph on the run's thread"""
     return {
         "configurable": {
             "thread_id": str(ctx.run.thread_id),
@@ -23,12 +23,12 @@ def graph_config(ctx: RunContext) -> RunnableConfig:
 
 
 def current_run() -> RunContext | None:
-    """The leased run whose graph is running, read from LangGraph's current config"""
+    """The run whose graph is running, read from LangGraph's current config"""
     try:
         run_id = get_config().get("configurable", {}).get("run_id")
     except RuntimeError:
         return None
-    return find_lease(UUID(str(run_id))) if run_id else None
+    return find_run(UUID(str(run_id))) if run_id else None
 
 
 async def run_graph(

@@ -38,10 +38,10 @@ class RunRead(BaseModel):
     """Whether a person's run replaces it, sending it back to the queue"""
 
     attempt: int
-    """How many times a worker leased it"""
+    """How many times a worker acquired it"""
 
     drains: int
-    """How many of those leases handed it back at a shutdown"""
+    """How many of those times it was handed back at a shutdown"""
 
     cancel_reason: CancelReason | None
     """Why the run was asked to stop or ended cancelled"""
@@ -65,7 +65,7 @@ class RunRead(BaseModel):
     """When it was created"""
 
     started_at: datetime | None
-    """When a worker first leased it"""
+    """When a worker first acquired it"""
 
     ended_at: datetime | None
     """When it ended"""

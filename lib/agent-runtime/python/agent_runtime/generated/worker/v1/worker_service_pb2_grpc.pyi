@@ -31,37 +31,37 @@ class WorkerServiceStub:
     def __new__(cls, channel: _grpc.Channel) -> _Self: ...
     @_typing.overload
     def __new__(cls, channel: _aio.Channel) -> WorkerServiceAsyncStub: ...
-    Lease: _grpc.StreamStreamMultiCallable[_worker_service_pb2.LeaseRequest, _worker_service_pb2.LeaseResponse]
-    PullRunEnds: _grpc.UnaryUnaryMultiCallable[_worker_service_pb2.PullRunEndsRequest, _worker_service_pb2.PullRunEndsResponse]
-    AcknowledgeRunEnds: _grpc.UnaryUnaryMultiCallable[_worker_service_pb2.AcknowledgeRunEndsRequest, _worker_service_pb2.AcknowledgeRunEndsResponse]
+    Dispatch: _grpc.StreamStreamMultiCallable[_worker_service_pb2.DispatchRequest, _worker_service_pb2.DispatchResponse]
+    PullEndedRuns: _grpc.UnaryUnaryMultiCallable[_worker_service_pb2.PullEndedRunsRequest, _worker_service_pb2.PullEndedRunsResponse]
+    AcknowledgeEndedRuns: _grpc.UnaryUnaryMultiCallable[_worker_service_pb2.AcknowledgeEndedRunsRequest, _worker_service_pb2.AcknowledgeEndedRunsResponse]
 
 @_typing.type_check_only
 class WorkerServiceAsyncStub(WorkerServiceStub):
     def __init__(self, channel: _aio.Channel) -> None: ...
-    Lease: _aio.StreamStreamMultiCallable[_worker_service_pb2.LeaseRequest, _worker_service_pb2.LeaseResponse]  # type: ignore[assignment]
-    PullRunEnds: _aio.UnaryUnaryMultiCallable[_worker_service_pb2.PullRunEndsRequest, _worker_service_pb2.PullRunEndsResponse]  # type: ignore[assignment]
-    AcknowledgeRunEnds: _aio.UnaryUnaryMultiCallable[_worker_service_pb2.AcknowledgeRunEndsRequest, _worker_service_pb2.AcknowledgeRunEndsResponse]  # type: ignore[assignment]
+    Dispatch: _aio.StreamStreamMultiCallable[_worker_service_pb2.DispatchRequest, _worker_service_pb2.DispatchResponse]  # type: ignore[assignment]
+    PullEndedRuns: _aio.UnaryUnaryMultiCallable[_worker_service_pb2.PullEndedRunsRequest, _worker_service_pb2.PullEndedRunsResponse]  # type: ignore[assignment]
+    AcknowledgeEndedRuns: _aio.UnaryUnaryMultiCallable[_worker_service_pb2.AcknowledgeEndedRunsRequest, _worker_service_pb2.AcknowledgeEndedRunsResponse]  # type: ignore[assignment]
 
 class WorkerServiceServicer(metaclass=_abc_1.ABCMeta):
     @_abc_1.abstractmethod
-    def Lease(
+    def Dispatch(
         self,
-        request_iterator: _MaybeAsyncIterator[_worker_service_pb2.LeaseRequest],
+        request_iterator: _MaybeAsyncIterator[_worker_service_pb2.DispatchRequest],
         context: _ServicerContext,
-    ) -> _typing.Union[_abc.Iterator[_worker_service_pb2.LeaseResponse], _abc.AsyncIterator[_worker_service_pb2.LeaseResponse]]: ...
+    ) -> _typing.Union[_abc.Iterator[_worker_service_pb2.DispatchResponse], _abc.AsyncIterator[_worker_service_pb2.DispatchResponse]]: ...
 
     @_abc_1.abstractmethod
-    def PullRunEnds(
+    def PullEndedRuns(
         self,
-        request: _worker_service_pb2.PullRunEndsRequest,
+        request: _worker_service_pb2.PullEndedRunsRequest,
         context: _ServicerContext,
-    ) -> _typing.Union[_worker_service_pb2.PullRunEndsResponse, _abc.Awaitable[_worker_service_pb2.PullRunEndsResponse]]: ...
+    ) -> _typing.Union[_worker_service_pb2.PullEndedRunsResponse, _abc.Awaitable[_worker_service_pb2.PullEndedRunsResponse]]: ...
 
     @_abc_1.abstractmethod
-    def AcknowledgeRunEnds(
+    def AcknowledgeEndedRuns(
         self,
-        request: _worker_service_pb2.AcknowledgeRunEndsRequest,
+        request: _worker_service_pb2.AcknowledgeEndedRunsRequest,
         context: _ServicerContext,
-    ) -> _typing.Union[_worker_service_pb2.AcknowledgeRunEndsResponse, _abc.Awaitable[_worker_service_pb2.AcknowledgeRunEndsResponse]]: ...
+    ) -> _typing.Union[_worker_service_pb2.AcknowledgeEndedRunsResponse, _abc.Awaitable[_worker_service_pb2.AcknowledgeEndedRunsResponse]]: ...
 
 def add_WorkerServiceServicer_to_server(servicer: WorkerServiceServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...

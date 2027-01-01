@@ -9,7 +9,7 @@ class RunStatus(StrEnum):
     """The thread's active run, waiting for a worker"""
 
     running = "running"
-    """Leased by a worker"""
+    """Running on a worker"""
 
     success = "success"
     """Ended with the result its handler returned"""

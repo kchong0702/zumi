@@ -1,11 +1,11 @@
 from agent_runtime.config import RuntimeObservabilitySettings, RuntimeSettings
 from agent_runtime.enums import CancelReason, MultitaskStrategy, RunStatus, ThreadStatus
 from agent_runtime.errors import (
-    LeaseLost,
     PayloadTooLarge,
     RunDrained,
     RunFailed,
     RunInterrupted,
+    RunLost,
     RunNotFound,
     RunNotQueued,
     RunOnOtherThread,
@@ -32,7 +32,6 @@ __all__ = [
     "AgentRuntime",
     "CancelReason",
     "CreatedRunRead",
-    "LeaseLost",
     "MultitaskStrategy",
     "PayloadTooLarge",
     "RunContext",
@@ -42,6 +41,7 @@ __all__ = [
     "RunFailed",
     "RunHandler",
     "RunInterrupted",
+    "RunLost",
     "RunNotFound",
     "RunNotQueued",
     "RunOnOtherThread",
