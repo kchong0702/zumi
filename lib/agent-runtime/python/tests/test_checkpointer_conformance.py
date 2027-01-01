@@ -3,15 +3,15 @@ from collections.abc import AsyncIterator
 from langgraph.checkpoint.conformance import checkpointer_test, validate
 
 from agent_runtime import AgentRuntime
-from agent_runtime.langgraph import RuntimeCheckpointer
+from agent_runtime.langgraph import GrpcCheckpointer
 
 
 async def test_the_checkpointer_passes_langgraph_conformance(
     runtime: AgentRuntime,
 ) -> None:
-    @checkpointer_test(name="RuntimeCheckpointer")
-    async def checkpointer() -> AsyncIterator[RuntimeCheckpointer]:
-        yield RuntimeCheckpointer(runtime)
+    @checkpointer_test(name="GrpcCheckpointer")
+    async def checkpointer() -> AsyncIterator[GrpcCheckpointer]:
+        yield GrpcCheckpointer(runtime)
 
     report = await validate(checkpointer)
 

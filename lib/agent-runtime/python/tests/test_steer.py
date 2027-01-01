@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from uuid_utils.compat import uuid7
 
 from agent_runtime import AgentRuntime, MultitaskStrategy, RunContext, RunHandler
-from agent_runtime.langgraph import RuntimeCheckpointer, SteerMiddleware, run_graph
+from agent_runtime.langgraph import GrpcCheckpointer, SteerMiddleware, run_graph
 
 
 def read_messages(input: bytes) -> Sequence[AnyMessage]:
@@ -21,7 +21,7 @@ async def test_a_run_adds_the_messages_of_the_steer_runs_queued_on_its_thread(
     graph = create_agent(
         GenericFakeChatModel(messages=iter([AIMessage("Both noted.")])),
         middleware=[SteerMiddleware(read_messages)],
-        checkpointer=RuntimeCheckpointer(runtime),
+        checkpointer=GrpcCheckpointer(runtime),
     )
 
     async def chat(ctx: RunContext) -> bytes | None:

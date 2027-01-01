@@ -10,7 +10,7 @@ The `agent-runtime` wheel holds the binary and the `agent_runtime` Python packag
 from contextlib import aclosing
 
 from agent_runtime import AgentRuntime, RunHandler, RunContext
-from agent_runtime.langgraph import RuntimeCheckpointer, run_graph
+from agent_runtime.langgraph import GrpcCheckpointer, run_graph
 
 
 async def chat(ctx: RunContext) -> bytes | None:
@@ -21,7 +21,7 @@ async def chat(ctx: RunContext) -> bytes | None:
 
 
 async with AgentRuntime.start(settings) as runtime:
-    graph = builder.compile(checkpointer=RuntimeCheckpointer(runtime))
+    graph = builder.compile(checkpointer=GrpcCheckpointer(runtime))
     async with runtime.worker({"chat": RunHandler(chat)}):
         await runtime.runs.create(thread_id, "chat", run_id=run_id, input=body)
         async for frame in runtime.runs.join_stream(run_id):

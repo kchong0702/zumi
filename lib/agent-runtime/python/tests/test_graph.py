@@ -17,7 +17,7 @@ from agent_runtime import (
     RunStatus,
     ThreadStatus,
 )
-from agent_runtime.langgraph import RuntimeCheckpointer, current_run, run_graph
+from agent_runtime.langgraph import GrpcCheckpointer, current_run, run_graph
 
 
 class Steps(TypedDict):
@@ -34,7 +34,7 @@ async def test_run_graph_runs_a_graph_on_the_runs_thread(runtime: AgentRuntime) 
     builder.add_node("greet", lambda state: {"steps": ["greet"]})
     builder.add_edge(START, "greet")
     builder.add_edge("greet", END)
-    graph = builder.compile(checkpointer=RuntimeCheckpointer(runtime))
+    graph = builder.compile(checkpointer=GrpcCheckpointer(runtime))
 
     async def chat(ctx: RunContext) -> bytes | None:
         async with aclosing(
@@ -72,7 +72,7 @@ async def test_an_interrupted_graph_resumes_with_the_answer(
     builder.add_node("ask", ask)
     builder.add_edge(START, "ask")
     builder.add_edge("ask", END)
-    graph = builder.compile(checkpointer=RuntimeCheckpointer(runtime))
+    graph = builder.compile(checkpointer=GrpcCheckpointer(runtime))
 
     async def chat(ctx: RunContext) -> bytes | None:
         async for _ in run_graph(ctx, graph, run_input(ctx)):
@@ -126,7 +126,7 @@ async def test_a_drained_graph_resumes_from_its_checkpoint(
     builder.add_edge(START, "first")
     builder.add_edge("first", "second")
     builder.add_edge("second", END)
-    graph = builder.compile(checkpointer=RuntimeCheckpointer(runtime))
+    graph = builder.compile(checkpointer=GrpcCheckpointer(runtime))
 
     async def chat(ctx: RunContext) -> bytes | None:
         async for _ in run_graph(ctx, graph, run_input(ctx)):
@@ -174,7 +174,7 @@ async def test_delta_channels_rebuild_from_parallel_writes(
     builder.add_edge(START, "right")
     builder.add_edge(["left", "right"], "join")
     builder.add_edge("join", END)
-    graph = builder.compile(checkpointer=RuntimeCheckpointer(runtime))
+    graph = builder.compile(checkpointer=GrpcCheckpointer(runtime))
 
     async def chat(ctx: RunContext) -> bytes | None:
         async for _ in run_graph(ctx, graph, run_input(ctx)):

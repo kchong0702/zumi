@@ -36,7 +36,7 @@ async def _collect[T](items: AsyncIterator[T]) -> list[T]:
     return [item async for item in items]
 
 
-class RuntimeCheckpointer(BaseCheckpointSaver[str]):
+class GrpcCheckpointer(BaseCheckpointSaver[str]):
     def __init__(
         self, runtime: AgentRuntime, *, serde: SerializerProtocol | None = None
     ) -> None:
