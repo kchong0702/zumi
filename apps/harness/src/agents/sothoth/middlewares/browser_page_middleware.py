@@ -5,7 +5,7 @@ from typing import override
 from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.sothoth.tools.browser import BROWSER_TOOLS
 
@@ -57,12 +57,17 @@ class BrowserPageMiddleware(AgentMiddleware):
         return result.model_copy(
             update={
                 "content": [
-                    {**block, "text": untrusted("page", block["text"])}
+                    {
+                        **block,
+                        "text": AGENT_TRUST.wrap_untrusted(
+                            "page", block["text"], Origin.OUTSIDE
+                        ),
+                    }
                     if isinstance(block, dict) and block.get("type") == "text"
                     else block
                     for block in result.content
                 ]
                 if isinstance(result.content, list)
-                else untrusted("page", result.content)
+                else AGENT_TRUST.wrap_untrusted("page", result.content, Origin.OUTSIDE)
             }
         )
