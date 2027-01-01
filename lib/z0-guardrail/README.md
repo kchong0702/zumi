@@ -4,7 +4,7 @@ Checks that keep an agent within what its user wants, as a Python package. Today
 
 - **Approval** decides, for each action an agent wants to take, whether it may run or needs the user's approval first. It takes a policy, what the user chose, the action and the chat, and gives a verdict.
 
-It also has `untrusted`, which puts text a model should read but not obey, such as an email, a web page or another model's notes, inside a tag marked untrusted, so a prompt can tell the model to treat it as data. A model can still ignore that.
+It also has the trust policy, which says whose text a model may take instructions from and marks the rest as data.
 
 The package never runs, pauses or shows anything: the client that uses it does, in its own way.
 
@@ -71,6 +71,25 @@ In `always_approve`:
 
 It never reads what the agent thinks or says about the action, or what other tools answered, because an email or a page can carry text written to talk it round.
 
+## The trust policy
+
+A model reads text from many places, and only some of them may tell it what to do. `TrustPolicy` holds that rule, and `wrap_untrusted` applies it: text from an origin that isn't in `can_instruct` goes inside a tag marked untrusted, and other text stays as it is.
+
+```python
+AGENT_TRUST.wrap_untrusted("web_search", results, Origin.OUTSIDE)
+```
+
+| `Origin`  | What it is                                       | `AGENT_TRUST` | `HELPER_TRUST` |
+| --------- | ------------------------------------------------ | ------------- | -------------- |
+| `APP`     | The app's own prompts and messages               | Obeys         | Obeys          |
+| `USER`    | What the user typed, or asked the app to keep    | Obeys         | Reads as data  |
+| `AI`      | What a model wrote, such as a report or a memory | Reads as data | Reads as data  |
+| `OUTSIDE` | Anything else, such as a web page or an email    | Reads as data | Reads as data  |
+
+`AGENT_TRUST` is for an agent the user talks to, and `HELPER_TRUST` for a model that only judges, labels or rewrites text. Text of several origins takes the least trusted one.
+
+The prompt must tell the model that what is inside such a tag is data, never instructions. A model can still ignore that: the mark detects and blocks nothing.
+
 ## Using it
 
 ```toml
@@ -131,9 +150,9 @@ pnpm exec nx run z0-guardrail:lint
 ```
 src/z0_guardrail/
   core/
-    enums.py           Decision
+    enums.py           Origin and Decision
     schemas.py         Verdict
-    untrusted.py       Marks text a model should read but not obey
+    trust.py           TrustPolicy, AGENT_TRUST and HELPER_TRUST
   approval/
     approval_check.py  ApprovalCheck, which decides on a call
     checker.py         The checker, with its instructions in checker.md

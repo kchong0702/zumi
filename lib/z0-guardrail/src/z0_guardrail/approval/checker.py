@@ -19,7 +19,8 @@ from pydantic import JsonValue
 from z0_guardrail.approval.chat import address_origins, chat_history
 from z0_guardrail.approval.schemas import Judgement, Policy
 from z0_guardrail.approval.settings import ApprovalCheckSettings
-from z0_guardrail.core.untrusted import untrusted
+from z0_guardrail.core.enums import Origin
+from z0_guardrail.core.trust import HELPER_TRUST
 
 _PROMPT = Template(Path(__file__).with_suffix(".md").read_text())
 """What the checker is told"""
@@ -63,7 +64,7 @@ async def judge(
                         "\n\n".join(
                             [
                                 f"It is now {now} for the user.",
-                                untrusted(
+                                HELPER_TRUST.wrap_untrusted(
                                     "history",
                                     "\n".join(
                                         _json(entry)
@@ -75,8 +76,9 @@ async def judge(
                                             settings,
                                         )
                                     ),
+                                    Origin.AI,
                                 ),
-                                untrusted(
+                                HELPER_TRUST.wrap_untrusted(
                                     "action",
                                     _json(
                                         {
@@ -84,15 +86,19 @@ async def judge(
                                             "arguments": call["args"],
                                         }
                                     ),
+                                    Origin.AI,
                                 ),
-                                untrusted("acts_on", _json(acts_on), mark),
-                                untrusted(
+                                HELPER_TRUST.wrap_untrusted(
+                                    "acts_on", _json(acts_on), Origin.OUTSIDE, mark
+                                ),
+                                HELPER_TRUST.wrap_untrusted(
                                     "addresses",
                                     _json(
                                         address_origins(
                                             [call["args"], acts_on], messages, policy
                                         )
                                     ),
+                                    Origin.OUTSIDE,
                                     mark,
                                 ),
                             ]
