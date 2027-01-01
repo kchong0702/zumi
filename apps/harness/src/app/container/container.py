@@ -1,5 +1,5 @@
 from agent_runtime import AgentRuntime, RuntimeObservabilitySettings, RuntimeSettings
-from agent_runtime.langgraph import RuntimeCheckpointer
+from agent_runtime.langgraph import GrpcCheckpointer
 from dependency_injector import containers, providers
 from jwt import PyJWKClient
 from pydantic import SecretStr
@@ -48,9 +48,9 @@ class Container(containers.DeclarativeContainer):
     their checkpoints; the app's lifespan starts it in its own task, which the runtime
     cancels when it dies, and provides it"""
 
-    checkpointer = providers.Singleton(RuntimeCheckpointer, runtime)
+    checkpointer = providers.Singleton(GrpcCheckpointer, runtime)
     """Where agents keep each user's lifelong conversation, in the agent runtime; made
-    inside the running event loop, as RuntimeCheckpointer must be"""
+    inside the running event loop, as GrpcCheckpointer must be"""
 
     jwks = providers.Singleton(PyJWKClient, settings.provided.auth.jwks_url)
     """The realm's signing keys, fetched once and again only for an unknown key or
