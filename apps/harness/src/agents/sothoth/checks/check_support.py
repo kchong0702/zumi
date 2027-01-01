@@ -1,5 +1,4 @@
 from collections.abc import Callable, Sequence
-from functools import cache
 from pathlib import Path
 from string import Template
 from typing import Literal
@@ -28,7 +27,6 @@ class SupportVerdict(BaseModel):
     sentence states no fact"""
 
 
-@cache
 def _support_prompt() -> Template:
     """What the model is asked to check a sentence with"""
     return Template(

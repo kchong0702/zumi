@@ -227,6 +227,7 @@ def mlflow_experiment(
     )
     monkeypatch.setenv("MLFLOW_TRACKING_URI", mlflow_store)
     monkeypatch.setenv("ZUMI_HARNESS_EVALS__EXPERIMENT", experiment)
+    monkeypatch.setenv("ZUMI_HARNESS_PROMPTS__SOURCE", "files")
     get_settings.cache_clear()
     return experiment
 

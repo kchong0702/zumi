@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from functools import cache
 from pathlib import Path
 from string import Template
 
@@ -17,7 +16,6 @@ from z0_guardrail import HELPER_TRUST, Origin
 from src.agents.prompt import read_prompt
 
 
-@cache
 def _note_prompt() -> Template:
     """What the model is asked to note a page with"""
     return Template(

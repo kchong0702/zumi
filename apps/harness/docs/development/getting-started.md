@@ -221,6 +221,12 @@ To see how often the checker of [approvals](../architecture/overview.md#approval
 uv run python -m src.evals approvals
 ```
 
+### Prompts
+
+`.env.example` sets `ZUMI_HARNESS_PROMPTS__SOURCE=files`, so your harness reads the prompt files and a change shows on the next run. Without it the harness reads the prompts marked `production` in MLflow (see [Prompts in MLflow](../architecture/overview.md#prompts-in-mlflow)).
+
+`publish-prompts.yml` copies new prompt versions to MLflow after a merge to `main`. It uses the secrets `MLFLOW_TRACKING_URI` and `MLFLOW_TRACKING_TOKEN` and the variable `EVALS_RUNNER` below, and does nothing until `MLFLOW_TRACKING_URI` is set. To publish by hand, run `uv run python -m src.agents.prompt_registry <prompt files>` with `MLFLOW_TRACKING_URI` set.
+
 ### Eval workflows
 
 `evals-gate.yml` runs the release gate when started by hand. Add these repository secrets:

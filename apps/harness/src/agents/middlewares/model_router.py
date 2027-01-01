@@ -1,5 +1,4 @@
 from collections.abc import Callable, Mapping
-from functools import cache
 from pathlib import Path
 from typing import Any, override
 
@@ -17,7 +16,6 @@ from src.agents.registry import Agent
 from src.core.config import ModelRouterSettings, ModelSettings
 
 
-@cache
 def _route_question() -> str:
     """What the model router's classifier is asked to pick a model by"""
     return read_prompt(Path(__file__).parents[1] / "prompts/model_router.md")

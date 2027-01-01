@@ -255,6 +255,10 @@ daily_repair_tokens = 200000
 max_repairs = 2
 max_refresh_retries = 3
 
+[prompts]
+source = "mlflow"
+refresh_s = 60
+
 [evals]
 experiment = "zumi"
 review_queue = "failures"

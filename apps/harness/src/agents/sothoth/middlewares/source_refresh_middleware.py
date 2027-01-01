@@ -2,7 +2,6 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, time
 from enum import StrEnum
-from functools import cache
 from pathlib import Path
 from string import Template
 from typing import Any, NotRequired, TypedDict, override
@@ -113,7 +112,6 @@ class SourceRefreshState(AgentState):
     checked"""
 
 
-@cache
 def _repair_prompt() -> Template:
     """What the model is told about the claims a changed source left"""
     return Template(
@@ -124,7 +122,6 @@ def _repair_prompt() -> Template:
     )
 
 
-@cache
 def _resend_prompt() -> Template:
     """What the model is told when it ends with claims still citing an old snapshot"""
     return Template(

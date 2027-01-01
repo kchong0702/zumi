@@ -9,6 +9,7 @@ from agent_runtime import AgentRuntime, RuntimeExited
 from dependency_injector import providers
 from fastapi import FastAPI
 
+from src.agents.prompt_registry import follow_prompts
 from src.app.approvals import router as approvals_router
 from src.app.container import Container
 from src.app.experiments import router as experiments_router
@@ -81,6 +82,16 @@ def create_app(container: Container | None = None) -> FastAPI:
                         *(
                             [asyncio.create_task(container.relay().run())]
                             if message_queue.connected
+                            else []
+                        ),
+                        *(
+                            [
+                                asyncio.create_task(
+                                    follow_prompts(settings.prompts.refresh_s)
+                                )
+                            ]
+                            if settings.prompts.source == "mlflow"
+                            and settings.mlflow_tracking_uri
                             else []
                         ),
                     ]

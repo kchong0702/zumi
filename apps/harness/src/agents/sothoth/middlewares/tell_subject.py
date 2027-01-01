@@ -1,5 +1,4 @@
 from collections.abc import Awaitable, Callable
-from functools import cache
 from pathlib import Path
 from string import Template
 from typing import NotRequired
@@ -23,7 +22,6 @@ class SubjectState(AgentState):
     """The wiki page the user has open beside the chat, none when there is none"""
 
 
-@cache
 def _subject_prompt() -> Template:
     """What the model is told in a chat about one wiki subject"""
     return Template(
@@ -31,7 +29,6 @@ def _subject_prompt() -> Template:
     )
 
 
-@cache
 def _open_note_prompt() -> Template:
     """What the model is told when the user has a note open beside the chat"""
     return Template(

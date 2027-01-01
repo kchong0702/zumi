@@ -1,11 +1,9 @@
-from functools import cache
 from pathlib import Path
 from string import Template
 
 from src.agents.prompt import read_prompt
 
 
-@cache
 def _job_prompt() -> Template:
     """What a due job's message says around the job"""
     return Template(read_prompt(Path(__file__).parent / "prompts/scheduled_job.md"))
