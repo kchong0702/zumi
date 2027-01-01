@@ -1,7 +1,7 @@
 use sqlx::{PgConnection, PgPool};
 
 use crate::{
-    models::{CancelReason, RunId, RunStatus, Thread, ThreadId, ThreadStatus},
+    domain::{CancelReason, RunId, RunStatus, Thread, ThreadId, ThreadStatus},
     signals::{self, Channel},
 };
 

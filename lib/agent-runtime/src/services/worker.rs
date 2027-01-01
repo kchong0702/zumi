@@ -15,7 +15,7 @@ use tracing::{error, warn};
 
 use crate::{
     config::{self, Streams},
-    models::{Lease, Run, RunId, ThreadId},
+    domain::{Lease, Run, RunId, ThreadId},
     proto::{
         self,
         run::v1::Event,

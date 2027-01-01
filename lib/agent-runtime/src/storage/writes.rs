@@ -1,6 +1,6 @@
 use sqlx::{PgConnection, PgPool};
 
-use crate::{models::ThreadId, proto::checkpoint::v1::PutWrites};
+use crate::{domain::ThreadId, proto::checkpoint::v1::PutWrites};
 
 use super::{StorageError, checkpoints::begin_unleased};
 

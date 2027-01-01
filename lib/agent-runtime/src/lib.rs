@@ -1,6 +1,6 @@
 pub mod cli;
 pub mod config;
-mod models;
+mod domain;
 pub mod proto;
 pub mod server;
 mod services;

@@ -4,7 +4,7 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 
 use crate::{
-    models::{
+    domain::{
         CancelReason, Lease, MultitaskStrategy, Placement, Refusal, Run, RunId, RunStatus,
         ThreadId, ThreadStatus, place,
     },

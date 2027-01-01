@@ -4,7 +4,7 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 
 use crate::{
-    models::{Lease, RunId, RunStatus, ThreadId},
+    domain::{Lease, RunId, RunStatus, ThreadId},
     proto::{
         checkpoint::v1::{PutCheckpoint, PutWrites},
         run::v1::{Event, StoredEvent},

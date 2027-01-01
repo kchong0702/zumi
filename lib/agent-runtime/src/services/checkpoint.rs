@@ -5,7 +5,7 @@ use tokio_stream::{Stream, StreamExt, iter};
 use tonic::{Request, Response, Status};
 
 use crate::{
-    models::ThreadId,
+    domain::ThreadId,
     proto::checkpoint::v1::{
         DeleteThreadCheckpointsRequest, DeleteThreadCheckpointsResponse, GetCheckpointTupleRequest,
         GetCheckpointTupleResponse, GetDeltaChannelHistoryRequest, GetDeltaChannelHistoryResponse,

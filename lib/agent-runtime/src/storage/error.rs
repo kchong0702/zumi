@@ -1,4 +1,4 @@
-use crate::models::{RunId, ThreadStatus};
+use crate::domain::{RunId, ThreadStatus};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StorageError {

@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::{
-    models::{RunId, ThreadId, ThreadStatus},
+    domain::{RunId, ThreadId, ThreadStatus},
     proto::checkpoint::v1::{
         Blob, ChannelHistory, CheckpointTuple, PendingWrite, PutCheckpoint, TypedValue,
     },

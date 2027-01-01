@@ -4,7 +4,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::{
-    models::{CancelReason, Lease, RunStatus},
+    domain::{CancelReason, Lease, RunStatus},
     signals::{Channel, Signal, Signals},
     storage::runs::{CancelState, cancel_state},
 };

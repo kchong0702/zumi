@@ -12,7 +12,7 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     config::Streams,
-    models::{self, RunId},
+    domain::{self, RunId},
     proto::{
         self,
         run::v1::{
@@ -38,7 +38,7 @@ const MAX_PAGE_SIZE: u16 = 1000;
 const STREAM_FRAMES_BUFFER: usize = 64;
 
 fn new_run(request: CreateRunRequest, traceparent: Option<String>) -> Result<NewRun, Status> {
-    let multitask_strategy = models::MultitaskStrategy::from(request.multitask_strategy());
+    let multitask_strategy = domain::MultitaskStrategy::from(request.multitask_strategy());
 
     if request.graph_id.is_empty() {
         return Err(Status::invalid_argument("graph_id must not be empty"));
@@ -47,7 +47,7 @@ fn new_run(request: CreateRunRequest, traceparent: Option<String>) -> Result<New
     if request.yields
         && matches!(
             multitask_strategy,
-            models::MultitaskStrategy::Steer | models::MultitaskStrategy::Interrupt
+            domain::MultitaskStrategy::Steer | domain::MultitaskStrategy::Interrupt
         )
     {
         return Err(Status::invalid_argument(
@@ -113,7 +113,7 @@ fn filter(request: &ListRunsRequest) -> Result<Filter, Status> {
             .collect::<Result<_, _>>()?,
         statuses: request
             .statuses()
-            .map(models::RunStatus::try_from)
+            .map(domain::RunStatus::try_from)
             .collect::<Result<_, _>>()?,
         graph_ids: request.graph_ids.clone(),
         created_before,

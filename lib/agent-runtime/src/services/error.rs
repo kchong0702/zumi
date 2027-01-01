@@ -5,7 +5,7 @@ use tonic_types::{ErrorDetails, StatusExt};
 use tracing::error;
 
 use crate::{
-    models::{RunId, ThreadStatus},
+    domain::{RunId, ThreadStatus},
     storage::StorageError,
     worker::WorkerError,
 };

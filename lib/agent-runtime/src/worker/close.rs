@@ -2,7 +2,7 @@ use sqlx::PgPool;
 
 use crate::{
     config,
-    models::{CancelReason, Lease, Run, RunStatus},
+    domain::{CancelReason, Lease, Run, RunStatus},
     proto::{run::v1::Event, worker::v1::lease_request::Finish},
     storage::{
         events::insert_events,
@@ -160,7 +160,7 @@ mod tests {
 
     use crate::{
         config,
-        models::{CancelReason, RunStatus},
+        domain::{CancelReason, RunStatus},
         storage::runs::{Ending, LockedRun, RunningRun},
         worker::WorkerError,
     };

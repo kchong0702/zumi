@@ -8,7 +8,7 @@ use self::{
     run::v1::{CancelReason, MultitaskStrategy, Run, RunStatus},
     thread::v1::{Thread, ThreadStatus},
 };
-use crate::models;
+use crate::domain;
 
 #[allow(clippy::all, clippy::pedantic)]
 pub mod checkpoint {
@@ -42,7 +42,7 @@ pub(crate) fn timestamp(time: OffsetDateTime) -> Timestamp {
     Timestamp::from(SystemTime::from(time))
 }
 
-impl From<MultitaskStrategy> for models::MultitaskStrategy {
+impl From<MultitaskStrategy> for domain::MultitaskStrategy {
     fn from(strategy: MultitaskStrategy) -> Self {
         match strategy {
             MultitaskStrategy::Unspecified | MultitaskStrategy::Enqueue => Self::Enqueue,
@@ -53,7 +53,7 @@ impl From<MultitaskStrategy> for models::MultitaskStrategy {
     }
 }
 
-impl TryFrom<RunStatus> for models::RunStatus {
+impl TryFrom<RunStatus> for domain::RunStatus {
     type Error = Status;
 
     fn try_from(status: RunStatus) -> Result<Self, Status> {
@@ -70,54 +70,54 @@ impl TryFrom<RunStatus> for models::RunStatus {
     }
 }
 
-impl From<models::RunStatus> for RunStatus {
-    fn from(status: models::RunStatus) -> Self {
+impl From<domain::RunStatus> for RunStatus {
+    fn from(status: domain::RunStatus) -> Self {
         match status {
-            models::RunStatus::Queued => Self::Queued,
-            models::RunStatus::Pending => Self::Pending,
-            models::RunStatus::Running => Self::Running,
-            models::RunStatus::Success => Self::Success,
-            models::RunStatus::Error => Self::Error,
-            models::RunStatus::Interrupted => Self::Interrupted,
-            models::RunStatus::Cancelled => Self::Cancelled,
+            domain::RunStatus::Queued => Self::Queued,
+            domain::RunStatus::Pending => Self::Pending,
+            domain::RunStatus::Running => Self::Running,
+            domain::RunStatus::Success => Self::Success,
+            domain::RunStatus::Error => Self::Error,
+            domain::RunStatus::Interrupted => Self::Interrupted,
+            domain::RunStatus::Cancelled => Self::Cancelled,
         }
     }
 }
 
-impl From<models::MultitaskStrategy> for MultitaskStrategy {
-    fn from(strategy: models::MultitaskStrategy) -> Self {
+impl From<domain::MultitaskStrategy> for MultitaskStrategy {
+    fn from(strategy: domain::MultitaskStrategy) -> Self {
         match strategy {
-            models::MultitaskStrategy::Reject => Self::Reject,
-            models::MultitaskStrategy::Enqueue => Self::Enqueue,
-            models::MultitaskStrategy::Steer => Self::Steer,
-            models::MultitaskStrategy::Interrupt => Self::Interrupt,
+            domain::MultitaskStrategy::Reject => Self::Reject,
+            domain::MultitaskStrategy::Enqueue => Self::Enqueue,
+            domain::MultitaskStrategy::Steer => Self::Steer,
+            domain::MultitaskStrategy::Interrupt => Self::Interrupt,
         }
     }
 }
 
-impl From<models::CancelReason> for CancelReason {
-    fn from(reason: models::CancelReason) -> Self {
+impl From<domain::CancelReason> for CancelReason {
+    fn from(reason: domain::CancelReason) -> Self {
         match reason {
-            models::CancelReason::Requested => Self::Requested,
-            models::CancelReason::Superseded => Self::Superseded,
-            models::CancelReason::Taken => Self::Taken,
+            domain::CancelReason::Requested => Self::Requested,
+            domain::CancelReason::Superseded => Self::Superseded,
+            domain::CancelReason::Taken => Self::Taken,
         }
     }
 }
 
-impl From<models::ThreadStatus> for ThreadStatus {
-    fn from(status: models::ThreadStatus) -> Self {
+impl From<domain::ThreadStatus> for ThreadStatus {
+    fn from(status: domain::ThreadStatus) -> Self {
         match status {
-            models::ThreadStatus::Idle => Self::Idle,
-            models::ThreadStatus::Busy => Self::Busy,
-            models::ThreadStatus::Interrupted => Self::Interrupted,
-            models::ThreadStatus::Deleted => Self::Unspecified,
+            domain::ThreadStatus::Idle => Self::Idle,
+            domain::ThreadStatus::Busy => Self::Busy,
+            domain::ThreadStatus::Interrupted => Self::Interrupted,
+            domain::ThreadStatus::Deleted => Self::Unspecified,
         }
     }
 }
 
-impl From<models::Thread> for Thread {
-    fn from(thread: models::Thread) -> Self {
+impl From<domain::Thread> for Thread {
+    fn from(thread: domain::Thread) -> Self {
         Self {
             thread_id: thread.id.to_string(),
             status: ThreadStatus::from(thread.status).into(),
@@ -127,8 +127,8 @@ impl From<models::Thread> for Thread {
     }
 }
 
-impl From<models::Run> for Run {
-    fn from(run: models::Run) -> Self {
+impl From<domain::Run> for Run {
+    fn from(run: domain::Run) -> Self {
         Self {
             run_id: run.id.to_string(),
             thread_id: run.thread_id.to_string(),

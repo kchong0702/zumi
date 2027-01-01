@@ -8,7 +8,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    models::{CancelReason, Lease, RunId, ThreadId},
+    domain::{CancelReason, Lease, RunId, ThreadId},
     proto::worker::v1::lease_response::Leased,
     storage::runs,
 };

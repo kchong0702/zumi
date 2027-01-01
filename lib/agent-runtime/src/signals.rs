@@ -8,7 +8,7 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tracing::warn;
 
-use crate::models::RunId;
+use crate::domain::RunId;
 
 const SIGNAL_BUFFER: usize = 1024;
 
