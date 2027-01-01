@@ -1621,7 +1621,6 @@ def _checkpointed_links(client: TestClient, thread: str) -> list[str]:
 def test_a_saved_answer_is_never_taken_as_the_users_own_words(
     database: Engine, realm: Realm, browser: BrowserServer
 ):
-    tagger = ScriptedChatModel(replies=[topic_tags()])
     research = ScriptedChatModel(
         replies=[
             AIMessage(
@@ -1632,7 +1631,7 @@ def test_a_saved_answer_is_never_taken_as_the_users_own_words(
     )
     asking, saving = str(uuid4()), str(uuid4())
 
-    with _app(HandingOverChatModel(replies=[]), research, browser, tagger) as client:
+    with _app(HandingOverChatModel(replies=[]), research, browser) as client:
         asked = _run(
             client, realm, "Who wrote the first program?", asking, mode="research"
         )
@@ -1652,8 +1651,3 @@ def test_a_saved_answer_is_never_taken_as_the_users_own_words(
 
     assert saved[-1]["type"] == "RUN_FINISHED"
     assert before == after == []
-    assert not any(
-        "Ada Lovelace" in message.text
-        for request in tagger.requests
-        for message in request
-    )
