@@ -7,7 +7,6 @@ from langgraph.store.base import BaseStore
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.agents.memory import MemoryStore
 from src.core.config import LearnerSettings
 from src.features.quizzes.enums import QuestionFormat
 from src.features.quizzes.errors import (
@@ -179,7 +178,6 @@ async def record_marks(
     at: datetime,
     pass_share: float,
     settings: LearnerSettings,
-    memory: MemoryStore | None,
 ) -> bool:
     """Keeps the quiz's answers, in question order, with their marks and records it in
     the learner model as passed when at least pass_share of its answers were right;
@@ -207,5 +205,5 @@ async def record_marks(
     if right is None:
         raise QuizAlreadyMarked(quiz.id.hex)
     passed = right >= pass_share * len(marks)
-    await record_quiz(store, user_id, quiz.topic, passed, at, settings, memory)
+    await record_quiz(store, user_id, quiz.topic, passed, at, settings)
     return passed
