@@ -53,7 +53,7 @@ From the root, `pnpm exec nx run-many -t lint format:check typecheck test check-
 DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi cargo test -p agent-runtime
 ```
 
-The pytest tests start the built binary with `agent_runtime.testing.start_test_runtime`, which migrates a new `agent_runtime_<uuid>` schema in the database and drops it afterwards. They run fake graphs only, never a model, and LangGraph's checkpointer conformance suite. Run them in `lib/agent-runtime`, where their pytest settings are:
+The pytest tests start the built binary with `start_test_runtime` from `python/tests/conftest.py`, which migrates a new `agent_runtime_<uuid>` schema in the database and drops it afterwards. They run fake graphs only, never a model, and LangGraph's checkpointer conformance suite. Run them in `lib/agent-runtime`, where their pytest settings are:
 
 ```bash
 cd lib/agent-runtime && DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi uv run pytest

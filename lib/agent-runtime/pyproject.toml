@@ -14,7 +14,6 @@ dependencies = [
 
 [project.optional-dependencies]
 langgraph = ["langchain>=1.5.0", "langgraph>=1.2.25", "langgraph-checkpoint>=4.4.0"]
-testing = ["psycopg>=3.3.9", "uuid-utils>=0.19.0"]
 
 [build-system]
 requires = ["maturin>=1.17,<2"]
@@ -44,6 +43,7 @@ cache-keys = [
 
 [tool.pytest.ini_options]
 testpaths = ["python/tests"]
+pythonpath = ["python"]
 addopts = "-ra --strict-markers --strict-config --import-mode=importlib"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
@@ -53,11 +53,11 @@ asyncio_default_test_loop_scope = "session"
 extend-exclude = ["python/agent_runtime/generated"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["agent_runtime"]
+known-first-party = ["agent_runtime", "tests"]
 
 [dependency-groups]
 dev = [
-    "agent-runtime[langgraph,testing]",
+    "agent-runtime[langgraph]",
     "grpcio-tools>=1.86.1",
     "langgraph-checkpoint-conformance>=0.0.3",
     "mypy-protobuf>=5.1.0",
@@ -68,6 +68,7 @@ dev = [
     "ruff>=0.16.10",
     "types-grpcio>=1.0.0",
     "types-protobuf>=7.35.0",
+    "uuid-utils>=0.19.0",
 ]
 
 [tool.pyright]

@@ -12,7 +12,7 @@ from agent_runtime import (
     RuntimeStartError,
 )
 from agent_runtime.bridge.process import runtime_environment
-from agent_runtime.testing import start_test_runtime
+from tests.conftest import start_test_runtime
 
 
 def test_settings_become_runtime_variables() -> None:

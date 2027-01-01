@@ -73,14 +73,10 @@ langgraph = [
     { name = "langgraph" },
     { name = "langgraph-checkpoint" },
 ]
-testing = [
-    { name = "psycopg" },
-    { name = "uuid-utils" },
-]
 
 [package.dev-dependencies]
 dev = [
-    { name = "agent-runtime", extra = ["langgraph", "testing"] },
+    { name = "agent-runtime", extra = ["langgraph"] },
     { name = "grpcio-tools" },
     { name = "langgraph-checkpoint-conformance" },
     { name = "mypy-protobuf" },
@@ -91,6 +87,7 @@ dev = [
     { name = "ruff" },
     { name = "types-grpcio" },
     { name = "types-protobuf" },
+    { name = "uuid-utils" },
 ]
 
 [package.metadata]
@@ -103,15 +100,13 @@ requires-dist = [
     { name = "langgraph-checkpoint", marker = "extra == 'langgraph'", specifier = ">=4.4.0" },
     { name = "opentelemetry-api", specifier = ">=1.45.2" },
     { name = "protobuf", specifier = ">=7.35.1" },
-    { name = "psycopg", marker = "extra == 'testing'", specifier = ">=3.3.9" },
     { name = "pydantic", specifier = ">=2.14.4" },
-    { name = "uuid-utils", marker = "extra == 'testing'", specifier = ">=0.19.0" },
 ]
-provides-extras = ["langgraph", "testing"]
+provides-extras = ["langgraph"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "agent-runtime", extras = ["langgraph", "testing"] },
+    { name = "agent-runtime", extras = ["langgraph"] },
     { name = "grpcio-tools", specifier = ">=1.86.1" },
     { name = "langgraph-checkpoint-conformance", specifier = ">=0.0.3" },
     { name = "mypy-protobuf", specifier = ">=5.1.0" },
@@ -122,6 +117,7 @@ dev = [
     { name = "ruff", specifier = ">=0.16.10" },
     { name = "types-grpcio", specifier = ">=1.0.0" },
     { name = "types-protobuf", specifier = ">=7.35.0" },
+    { name = "uuid-utils", specifier = ">=0.19.0" },
 ]
 
 [[package]]
