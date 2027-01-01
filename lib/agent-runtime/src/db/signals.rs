@@ -154,7 +154,7 @@ impl Signals {
         self.sender.subscribe()
     }
 
-    pub(crate) fn wake(&self, run_id: RunId) {
+    pub(crate) fn publish(&self, run_id: RunId) {
         self.sender
             .send(Signal::Notified {
                 channel: Channel::Events,

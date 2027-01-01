@@ -217,7 +217,7 @@ async fn close(
         return Ok(Held::Lost);
     };
 
-    worker.signals.wake(lease.run_id);
+    worker.signals.publish(lease.run_id);
 
     send(
         outbound,
@@ -408,7 +408,7 @@ async fn handle(
         }
     };
 
-    worker.signals.wake(lease.run_id);
+    worker.signals.publish(lease.run_id);
 
     if let Some(message) = reply
         && !send(outbound, message).await
@@ -472,7 +472,7 @@ async fn messages(
                     return Ok(Held::Lost);
                 }
 
-                worker.signals.wake(lease.run_id);
+                worker.signals.publish(lease.run_id);
             }
             () = sleep_until(cancel_due.unwrap_or_else(Instant::now)), if cancel_due.is_some() => {
                 return Ok(Held::Abandoned);
@@ -492,7 +492,7 @@ async fn abandon(worker: &WorkerService, lease: Lease, events: &[Event]) {
     )
     .await
     {
-        Ok(_) => worker.signals.wake(lease.run_id),
+        Ok(_) => worker.signals.publish(lease.run_id),
         Err(error) => {
             warn!(%error, run_id = %lease.run_id, "failed to abandon a lease; the sweep will take the run back");
         }
