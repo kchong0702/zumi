@@ -82,10 +82,9 @@ def _task_run(run: RunRead, kept: RuntimeRunRead) -> TaskRunRead:
         updated_at=kept.ended_at or kept.started_at or kept.created_at,
         status=status,
         metadata={},
-        multitask_strategy={
-            MultitaskStrategy.reject: "reject",
-            MultitaskStrategy.now: "interrupt",
-        }.get(kept.multitask_strategy, "enqueue"),
+        multitask_strategy="enqueue"
+        if kept.multitask_strategy == MultitaskStrategy.steer
+        else kept.multitask_strategy,
     )
 
 
@@ -235,11 +234,7 @@ class TaskService:
                     user_content=content,
                     registered=False,
                 ),
-                multitask_strategy={
-                    "reject": MultitaskStrategy.reject,
-                    "interrupt": MultitaskStrategy.now,
-                    "enqueue": MultitaskStrategy.enqueue,
-                }[run.multitask_strategy],
+                multitask_strategy=MultitaskStrategy(run.multitask_strategy),
             )
         except ThreadNotIdle as error:
             raise Conflict(f"Thread {thread_id} has a run") from error
