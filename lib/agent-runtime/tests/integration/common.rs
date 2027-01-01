@@ -15,9 +15,8 @@ use agent_runtime::{
         },
         thread::v1::{GetThreadRequest, Thread, thread_service_client::ThreadServiceClient},
         worker::v1::{
-            LeaseRequest, LeaseResponse,
-            lease_request::{self, Acquire, Events, Finish},
-            lease_response::{self, Leased},
+            AcquireRun, DispatchRequest, DispatchResponse, Finish, PublishEvents, ReleaseRun,
+            RunAcquired, dispatch_request, dispatch_response, release_run,
             worker_service_client::WorkerServiceClient,
         },
     },
@@ -131,11 +130,17 @@ pub fn event(payload: &str) -> Event {
     }
 }
 
-pub fn finish(status: RunStatus) -> lease_request::Frame {
-    lease_request::Frame::Finish(Finish {
+pub fn release(outcome: release_run::Outcome) -> dispatch_request::Message {
+    dispatch_request::Message::ReleaseRun(ReleaseRun {
+        outcome: Some(outcome),
+    })
+}
+
+pub fn finish(status: RunStatus) -> dispatch_request::Message {
+    release(release_run::Outcome::Finish(Finish {
         status: status.into(),
         ..Finish::default()
-    })
+    }))
 }
 
 pub async fn database(options: &PgConnectOptions) -> PgConnection {
@@ -184,23 +189,25 @@ async fn connect(socket: &Path) -> Channel {
 }
 
 pub struct Lessee {
-    requests: mpsc::Sender<LeaseRequest>,
-    responses: Streaming<LeaseResponse>,
+    requests: mpsc::Sender<DispatchRequest>,
+    responses: Streaming<DispatchResponse>,
 }
 
 impl Lessee {
-    pub async fn open(runtime: &Runtime, first: lease_request::Frame) -> Self {
+    pub async fn open(runtime: &Runtime, first: dispatch_request::Message) -> Self {
         let (requests, outbound) = mpsc::channel(64);
 
         requests
-            .send(LeaseRequest { frame: Some(first) })
+            .send(DispatchRequest {
+                message: Some(first),
+            })
             .await
             .unwrap();
 
         let responses = runtime
             .worker
             .clone()
-            .lease(ReceiverStream::new(outbound))
+            .dispatch(ReceiverStream::new(outbound))
             .await
             .unwrap()
             .into_inner();
@@ -214,60 +221,65 @@ impl Lessee {
     pub async fn acquire(runtime: &Runtime) -> Self {
         Self::open(
             runtime,
-            lease_request::Frame::Acquire(Acquire {
+            dispatch_request::Message::AcquireRun(AcquireRun {
                 graph_ids: vec![GRAPH.into()],
             }),
         )
         .await
     }
 
-    pub async fn send(&self, frame: lease_request::Frame) {
+    pub async fn send(&self, message: dispatch_request::Message) {
         self.requests
-            .send(LeaseRequest { frame: Some(frame) })
+            .send(DispatchRequest {
+                message: Some(message),
+            })
             .await
             .unwrap();
     }
 
     pub async fn send_events(&self, payloads: &[&str]) {
-        self.send(lease_request::Frame::Events(Events {
+        self.send(dispatch_request::Message::PublishEvents(PublishEvents {
             events: payloads.iter().map(|payload| event(payload)).collect(),
         }))
         .await;
     }
 
-    pub async fn next(&mut self) -> Result<Option<lease_response::Frame>, Status> {
+    pub async fn next(&mut self) -> Result<Option<dispatch_response::Message>, Status> {
         timeout(WAIT, self.responses.message())
             .await
-            .expect("no lease frame arrived in time")
-            .map(|response| response.and_then(|response| response.frame))
+            .expect("no dispatch message arrived in time")
+            .map(|response| response.and_then(|response| response.message))
     }
 
-    pub async fn frame(&mut self) -> lease_response::Frame {
-        self.next().await.unwrap().expect("the lease stream ended")
+    pub async fn message(&mut self) -> dispatch_response::Message {
+        self.next()
+            .await
+            .unwrap()
+            .expect("the dispatch stream ended")
     }
 
     pub async fn quiet(&mut self, period: Duration) -> bool {
         timeout(period, self.responses.message()).await.is_err()
     }
 
-    pub async fn leased(&mut self) -> Leased {
-        match self.frame().await {
-            lease_response::Frame::Leased(leased) => leased,
-            frame => panic!("expected Leased, got {frame:?}"),
+    pub async fn acquired(&mut self) -> RunAcquired {
+        match self.message().await {
+            dispatch_response::Message::RunAcquired(acquired) => acquired,
+            message => panic!("expected RunAcquired, got {message:?}"),
         }
     }
 
-    pub async fn done(&mut self) -> Run {
-        match self.frame().await {
-            lease_response::Frame::Done(done) => done.run.unwrap(),
-            frame => panic!("expected Done, got {frame:?}"),
+    pub async fn released(&mut self) -> Run {
+        match self.message().await {
+            dispatch_response::Message::RunReleased(released) => released.run.unwrap(),
+            message => panic!("expected RunReleased, got {message:?}"),
         }
     }
 
     pub async fn finish(&mut self, status: RunStatus) -> Run {
         self.send(finish(status)).await;
 
-        self.done().await
+        self.released().await
     }
 }
 

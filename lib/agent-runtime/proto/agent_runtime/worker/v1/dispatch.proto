@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+package agent_runtime.worker.v1;
+
+import "agent_runtime/run/v1/event.proto";
+import "agent_runtime/run/v1/run.proto";
+
+message AcquireRun {
+  repeated string graph_ids = 1;
+}
+
+message RunAcquired {
+  agent_runtime.run.v1.Run run = 1;
+  bytes input = 2;
+  bool resuming = 3;
+  repeated agent_runtime.run.v1.TakenRun steered = 4;
+}
+
+message StopWaiting {}
+
+message WaitingStopped {}
+
+message PublishEvents {
+  repeated agent_runtime.run.v1.Event events = 1;
+}
+
+message CheckpointSaved {}
+
+message WritesSaved {}
+
+message TakeSteers {}
+
+message SteersTaken {
+  repeated agent_runtime.run.v1.TakenRun runs = 1;
+}
+
+message Finish {
+  agent_runtime.run.v1.RunStatus status = 1;
+  optional string error_code = 2;
+  optional string error = 3;
+  optional bytes result = 4;
+}
+
+message Requeue {}
+
+message ReleaseRun {
+  oneof outcome {
+    Finish finish = 1;
+    Requeue requeue = 2;
+  }
+}
+
+message RunReleased {
+  agent_runtime.run.v1.Run run = 1;
+}
+
+message CancelRequested {
+  agent_runtime.run.v1.CancelReason reason = 1;
+}
+
+message RunLost {}

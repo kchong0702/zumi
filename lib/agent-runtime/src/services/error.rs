@@ -127,7 +127,7 @@ impl From<ServiceError> for Status {
 impl From<WorkerError> for Status {
     fn from(error: WorkerError) -> Self {
         match error {
-            WorkerError::InvalidFrame(message) => Status::invalid_argument(message),
+            WorkerError::InvalidMessage(message) => Status::invalid_argument(message),
             WorkerError::Database(error) => database_failure(&error),
         }
     }

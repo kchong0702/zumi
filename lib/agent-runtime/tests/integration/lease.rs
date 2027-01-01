@@ -1,14 +1,17 @@
 use std::time::Duration;
 
 use agent_runtime::proto::{
-    CancelRunRequest, CreateRunRequest, MultitaskStrategy, RunStatus, ThreadStatus,
-    lease_request::{self, Acquire, Finish, Requeue, Stop},
-    lease_response,
+    run::v1::{CancelRunRequest, CreateRunRequest, MultitaskStrategy, RunStatus},
+    thread::v1::ThreadStatus,
+    worker::v1::{
+        AcquireRun, Finish, PublishEvents, ReleaseRun, Requeue, StopWaiting, dispatch_request,
+        dispatch_response, release_run,
+    },
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tonic::Code;
 
-use crate::common::{GRAPH, Lessee, Runtime, event, finish, id, new_run};
+use crate::common::{GRAPH, Lessee, Runtime, event, finish, id, new_run, release};
 
 fn run_of(graph_id: &str) -> CreateRunRequest {
     CreateRunRequest {
@@ -33,30 +36,30 @@ async fn a_worker_leases_a_pending_run_and_finishes_it(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    let leased = worker.leased().await;
-    let run = leased.run.unwrap();
+    let acquired = worker.acquired().await;
+    let run = acquired.run.unwrap();
 
     assert_eq!(run.run_id, created.run_id);
     assert_eq!(run.status(), RunStatus::Running);
     assert_eq!(run.attempt, 1);
     assert!(run.started_at.is_some());
-    assert_eq!(leased.input, b"hello");
-    assert!(!leased.resuming);
-    assert_eq!(leased.steered, Vec::new());
+    assert_eq!(acquired.input, b"hello");
+    assert!(!acquired.resuming);
+    assert_eq!(acquired.steered, Vec::new());
 
     worker
-        .send(lease_request::Frame::Finish(Finish {
+        .send(release(release_run::Outcome::Finish(Finish {
             status: RunStatus::Success.into(),
             result: Some(b"reply".to_vec()),
             ..Finish::default()
-        }))
+        })))
         .await;
 
-    let done = worker.done().await;
+    let released = worker.released().await;
 
-    assert_eq!(done.status(), RunStatus::Success);
-    assert_eq!(done.result.as_deref(), Some(&b"reply"[..]));
-    assert!(done.ended_at.is_some());
+    assert_eq!(released.status(), RunStatus::Success);
+    assert_eq!(released.result.as_deref(), Some(&b"reply"[..]));
+    assert!(released.ended_at.is_some());
     assert_eq!(worker.next().await.unwrap(), None);
     assert_eq!(
         runtime.thread(&thread_id).await.status(),
@@ -80,21 +83,23 @@ async fn a_waiting_worker_is_handed_the_next_run_of_its_graphs(
 
     let created = runtime.create(run_of(GRAPH)).await.unwrap();
 
-    assert_eq!(worker.leased().await.run.unwrap().run_id, created.run_id);
+    assert_eq!(worker.acquired().await.run.unwrap().run_id, created.run_id);
 
     runtime.stop().await;
 }
 
 #[sqlx::test(migrations = false)]
-async fn stop_before_a_lease_ends_the_stream(_: PgPoolOptions, options: PgConnectOptions) {
+async fn a_worker_that_stops_waiting_ends_the_stream(_: PgPoolOptions, options: PgConnectOptions) {
     let runtime = Runtime::start(options).await;
     let mut worker = Lessee::acquire(&runtime).await;
 
-    worker.send(lease_request::Frame::Stop(Stop {})).await;
+    worker
+        .send(dispatch_request::Message::StopWaiting(StopWaiting {}))
+        .await;
 
     assert!(matches!(
-        worker.frame().await,
-        lease_response::Frame::Stopped(_)
+        worker.message().await,
+        dispatch_response::Message::WaitingStopped(_)
     ));
     assert_eq!(worker.next().await.unwrap(), None);
 
@@ -102,18 +107,18 @@ async fn stop_before_a_lease_ends_the_stream(_: PgPoolOptions, options: PgConnec
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_lease_stream_must_start_with_acquire_naming_a_graph(
+async fn a_dispatch_stream_must_start_with_acquire_run_naming_a_graph(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
     let runtime = Runtime::start(options).await;
 
     for first in [
-        lease_request::Frame::Acquire(Acquire { graph_ids: vec![] }),
-        lease_request::Frame::Events(lease_request::Events {
+        dispatch_request::Message::AcquireRun(AcquireRun { graph_ids: vec![] }),
+        dispatch_request::Message::PublishEvents(PublishEvents {
             events: vec![event("early")],
         }),
-        lease_request::Frame::Requeue(Requeue {}),
+        release(release_run::Outcome::Requeue(Requeue {})),
     ] {
         let mut worker = Lessee::open(&runtime, first.clone()).await;
 
@@ -134,16 +139,18 @@ async fn a_requeue_hands_the_run_back_as_a_drain(_: PgPoolOptions, options: PgCo
         .unwrap();
 
     let mut first = Lessee::acquire(&runtime).await;
-    first.leased().await;
-    first.send(lease_request::Frame::Requeue(Requeue {})).await;
+    first.acquired().await;
+    first
+        .send(release(release_run::Outcome::Requeue(Requeue {})))
+        .await;
 
-    let requeued = first.done().await;
+    let requeued = first.released().await;
 
     assert_eq!(requeued.status(), RunStatus::Pending);
     assert_eq!((requeued.attempt, requeued.drains), (1, 1));
 
     let mut second = Lessee::acquire(&runtime).await;
-    let run = second.leased().await.run.unwrap();
+    let run = second.acquired().await.run.unwrap();
 
     assert_eq!(run.run_id, created.run_id);
     assert_eq!((run.attempt, run.drains), (2, 1));
@@ -160,15 +167,19 @@ async fn a_run_handed_back_too_often_ends_in_error(_: PgPoolOptions, options: Pg
         .unwrap();
 
     let mut first = Lessee::acquire(&runtime).await;
-    first.leased().await;
-    first.send(lease_request::Frame::Requeue(Requeue {})).await;
-    first.done().await;
+    first.acquired().await;
+    first
+        .send(release(release_run::Outcome::Requeue(Requeue {})))
+        .await;
+    first.released().await;
 
     let mut second = Lessee::acquire(&runtime).await;
-    second.leased().await;
-    second.send(lease_request::Frame::Requeue(Requeue {})).await;
+    second.acquired().await;
+    second
+        .send(release(release_run::Outcome::Requeue(Requeue {})))
+        .await;
 
-    let exhausted = second.done().await;
+    let exhausted = second.released().await;
 
     assert_eq!(exhausted.status(), RunStatus::Error);
     assert_eq!(exhausted.error_code.as_deref(), Some("drains_exhausted"));
@@ -190,7 +201,7 @@ async fn a_worker_that_goes_away_costs_the_run_an_attempt(
 
     for attempt in 1..=2 {
         let mut worker = Lessee::acquire(&runtime).await;
-        worker.leased().await;
+        worker.acquired().await;
         drop(worker);
 
         let abandoned = runtime
@@ -201,7 +212,7 @@ async fn a_worker_that_goes_away_costs_the_run_an_attempt(
     }
 
     let mut last = Lessee::acquire(&runtime).await;
-    last.leased().await;
+    last.acquired().await;
     drop(last);
 
     let exhausted = runtime
@@ -218,22 +229,23 @@ async fn a_worker_that_goes_away_costs_the_run_an_attempt(
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_bad_finish_is_refused_and_costs_the_run_an_attempt(
+async fn a_bad_release_is_refused_and_costs_the_run_an_attempt(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
     let runtime = Runtime::start(options).await;
 
     for bad in [
+        dispatch_request::Message::ReleaseRun(ReleaseRun { outcome: None }),
         finish(RunStatus::Unspecified),
         finish(RunStatus::Running),
         finish(RunStatus::Cancelled),
-        lease_request::Frame::Finish(Finish {
+        release(release_run::Outcome::Finish(Finish {
             status: RunStatus::Error.into(),
             error_code: Some("attempts_exhausted".into()),
             ..Finish::default()
-        }),
-        lease_request::Frame::Acquire(Acquire {
+        })),
+        dispatch_request::Message::AcquireRun(AcquireRun {
             graph_ids: vec![GRAPH.into()],
         }),
     ] {
@@ -243,7 +255,7 @@ async fn a_bad_finish_is_refused_and_costs_the_run_an_attempt(
             .unwrap();
 
         let mut worker = Lessee::acquire(&runtime).await;
-        worker.leased().await;
+        worker.acquired().await;
         worker.send(bad.clone()).await;
 
         assert_eq!(
@@ -285,7 +297,7 @@ async fn an_interrupted_finish_pauses_the_thread_until_it_is_answered(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    let asking = worker.leased().await.run.unwrap();
+    let asking = worker.acquired().await.run.unwrap();
     let paused = worker.finish(RunStatus::Interrupted).await;
 
     assert_eq!(paused.status(), RunStatus::Interrupted);
@@ -305,7 +317,10 @@ async fn an_interrupted_finish_pauses_the_thread_until_it_is_answered(
 
     let mut answering = Lessee::acquire(&runtime).await;
 
-    assert_eq!(answering.leased().await.run.unwrap().run_id, answer.run_id);
+    assert_eq!(
+        answering.acquired().await.run.unwrap().run_id,
+        answer.run_id
+    );
 
     runtime.stop().await;
 }
@@ -322,16 +337,19 @@ async fn stopping_the_runtime_stops_waiting_workers_and_takes_back_leases(
         .unwrap();
 
     let mut holding = Lessee::acquire(&runtime).await;
-    holding.leased().await;
+    holding.acquired().await;
     let mut waiting = Lessee::acquire(&runtime).await;
 
-    let (frames, ()) = tokio::join!(
-        async { (holding.frame().await, waiting.frame().await) },
+    let ((lost, stopped), ()) = tokio::join!(
+        async { (holding.message().await, waiting.message().await) },
         runtime.stop()
     );
 
-    assert!(matches!(frames.0, lease_response::Frame::Lost(_)));
-    assert!(matches!(frames.1, lease_response::Frame::Stopped(_)));
+    assert!(matches!(lost, dispatch_response::Message::RunLost(_)));
+    assert!(matches!(
+        stopped,
+        dispatch_response::Message::WaitingStopped(_)
+    ));
 
     let restarted = Runtime::start(options).await;
     let run = restarted.run(&created.run_id).await;

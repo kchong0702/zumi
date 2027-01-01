@@ -4,83 +4,59 @@ package agent_runtime.worker.v1;
 
 import "agent_runtime/checkpoint/v1/checkpoint.proto";
 import "agent_runtime/checkpoint/v1/write.proto";
-import "agent_runtime/run/v1/event.proto";
 import "agent_runtime/run/v1/run.proto";
+import "agent_runtime/worker/v1/dispatch.proto";
+import "google/protobuf/duration.proto";
 
-message LeaseRequest {
-  message Acquire {
-    repeated string graph_ids = 1;
-  }
+message DispatchRequest {
+  oneof message {
+    AcquireRun acquire_run = 1;
+    StopWaiting stop_waiting = 2;
 
-  message Stop {}
-
-  message Events {
-    repeated agent_runtime.run.v1.Event events = 1;
-  }
-
-  message TakeSteers {}
-
-  message Finish {
-    agent_runtime.run.v1.RunStatus status = 1;
-    optional string error_code = 2;
-    optional string error = 3;
-    optional bytes result = 4;
-  }
-
-  message Requeue {}
-
-  message Retry {}
-
-  oneof frame {
-    Acquire acquire = 1;
-    Stop stop = 2;
-    Events events = 3;
+    PublishEvents publish_events = 3;
     agent_runtime.checkpoint.v1.PutCheckpoint put_checkpoint = 4;
     agent_runtime.checkpoint.v1.PutWrites put_writes = 5;
     TakeSteers take_steers = 6;
-    Finish finish = 7;
-    Requeue requeue = 8;
-    Retry retry = 9;
+
+    ReleaseRun release_run = 7;
   }
 }
 
-message LeaseResponse {
-  message Leased {
-    agent_runtime.run.v1.Run run = 1;
-    bytes input = 2;
-    bool resuming = 3;
-    repeated agent_runtime.run.v1.TakenRun steered = 4;
-  }
+message DispatchResponse {
+  oneof message {
+    RunAcquired run_acquired = 1;
+    WaitingStopped waiting_stopped = 2;
 
-  message Stopped {}
+    CheckpointSaved checkpoint_saved = 3;
+    WritesSaved writes_saved = 4;
+    SteersTaken steers_taken = 5;
 
-  message Saved {}
+    RunReleased run_released = 6;
 
-  message Steers {
-    repeated agent_runtime.run.v1.TakenRun runs = 1;
-  }
-
-  message Cancel {
-    agent_runtime.run.v1.CancelReason reason = 1;
-  }
-
-  message Lost {}
-
-  message Done {
-    agent_runtime.run.v1.Run run = 1;
-  }
-
-  oneof frame {
-    Leased leased = 1;
-    Stopped stopped = 2;
-    Saved saved = 3;
-    Steers steers = 4;
-    Cancel cancel = 5;
-    Lost lost = 6;
-    Done done = 7;
+    CancelRequested cancel_requested = 7;
+    RunLost run_lost = 8;
   }
 }
+
+message PullEndedRunsRequest {
+  repeated string graph_ids = 1;
+  int32 limit = 2;
+  google.protobuf.Duration wait = 3;
+}
+
+message PullEndedRunsResponse {
+  repeated agent_runtime.run.v1.Run runs = 1;
+  google.protobuf.Duration ack_deadline = 2;
+}
+
+message AcknowledgeEndedRunsRequest {
+  repeated string run_ids = 1;
+}
+
+message AcknowledgeEndedRunsResponse {}
 
 service WorkerService {
-  rpc Lease(stream LeaseRequest) returns (stream LeaseResponse);
+  rpc Dispatch(stream DispatchRequest) returns (stream DispatchResponse);
+  rpc PullEndedRuns(PullEndedRunsRequest) returns (PullEndedRunsResponse);
+  rpc AcknowledgeEndedRuns(AcknowledgeEndedRunsRequest) returns (AcknowledgeEndedRunsResponse);
 }

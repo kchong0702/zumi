@@ -5,14 +5,11 @@ use agent_runtime::proto::{
         CancelReason, CancelRunRequest, CreateRunRequest, MultitaskStrategy, Run, RunStatus,
     },
     thread::v1::{CancelThreadRequest, DeleteThreadRequest, ThreadStatus},
-    worker::v1::{
-        lease_request::{self, Requeue},
-        lease_response,
-    },
+    worker::v1::{Requeue, dispatch_response, release_run},
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
-use crate::common::{Lessee, Runtime, id, new_run};
+use crate::common::{Lessee, Runtime, id, new_run, release};
 
 async fn cancel(runtime: &Runtime, run_id: &str) {
     runtime
@@ -27,9 +24,9 @@ async fn cancel(runtime: &Runtime, run_id: &str) {
 }
 
 async fn told_to_cancel(worker: &mut Lessee) -> CancelReason {
-    match worker.frame().await {
-        lease_response::Frame::Cancel(cancel) => cancel.reason(),
-        frame => panic!("expected Cancel, got {frame:?}"),
+    match worker.message().await {
+        dispatch_response::Message::CancelRequested(cancel) => cancel.reason(),
+        message => panic!("expected CancelRequested, got {message:?}"),
     }
 }
 
@@ -43,7 +40,7 @@ async fn superseded_while_it_yields(runtime: &Runtime, thread_id: &str) -> (Run,
         .unwrap();
 
     let mut worker = Lessee::acquire(runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     runtime
         .create(new_run(thread_id, MultitaskStrategy::Enqueue))
@@ -64,7 +61,7 @@ async fn cancelling_a_running_run_tells_its_worker(_: PgPoolOptions, options: Pg
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     cancel(&runtime, &created.run_id).await;
 
@@ -91,15 +88,15 @@ async fn a_worker_that_ignores_a_cancel_loses_the_run_after_the_grace(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     cancel(&runtime, &created.run_id).await;
     told_to_cancel(&mut worker).await;
 
     assert!(worker.quiet(Duration::from_millis(500)).await);
     assert!(matches!(
-        worker.frame().await,
-        lease_response::Frame::Lost(_)
+        worker.message().await,
+        dispatch_response::Message::RunLost(_)
     ));
 
     let run = runtime.run(&created.run_id).await;
@@ -123,13 +120,15 @@ async fn a_requeue_after_a_cancel_ends_the_run(_: PgPoolOptions, options: PgConn
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     cancel(&runtime, &created.run_id).await;
     told_to_cancel(&mut worker).await;
-    worker.send(lease_request::Frame::Requeue(Requeue {})).await;
+    worker
+        .send(release(release_run::Outcome::Requeue(Requeue {})))
+        .await;
 
-    assert_eq!(worker.done().await.status(), RunStatus::Cancelled);
+    assert_eq!(worker.released().await.status(), RunStatus::Cancelled);
 
     runtime.stop().await;
 }
@@ -144,7 +143,7 @@ async fn deleting_the_thread_takes_the_lease_away(_: PgPoolOptions, options: PgC
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     runtime
         .threads
@@ -156,8 +155,8 @@ async fn deleting_the_thread_takes_the_lease_away(_: PgPoolOptions, options: PgC
         .unwrap();
 
     assert!(matches!(
-        worker.frame().await,
-        lease_response::Frame::Lost(_)
+        worker.message().await,
+        dispatch_response::Message::RunLost(_)
     ));
     assert_eq!(worker.next().await.unwrap(), None);
 
@@ -177,7 +176,7 @@ async fn now_stops_the_running_run_and_starts_after_it(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     let now = runtime
         .create(new_run(&thread_id, MultitaskStrategy::Interrupt))
@@ -211,7 +210,7 @@ async fn a_running_run_that_yields_steps_aside_for_a_person_and_runs_after(
         .unwrap();
 
     let mut waking = Lessee::acquire(&runtime).await;
-    waking.leased().await;
+    waking.acquired().await;
 
     let person = runtime
         .create(new_run(&thread_id, MultitaskStrategy::Enqueue))
@@ -228,12 +227,15 @@ async fn a_running_run_that_yields_steps_aside_for_a_person_and_runs_after(
 
     let mut answering = Lessee::acquire(&runtime).await;
 
-    assert_eq!(answering.leased().await.run.unwrap().run_id, person.run_id);
+    assert_eq!(
+        answering.acquired().await.run.unwrap().run_id,
+        person.run_id
+    );
 
     answering.finish(RunStatus::Success).await;
 
     let mut rewaking = Lessee::acquire(&runtime).await;
-    let resumed = rewaking.leased().await.run.unwrap();
+    let resumed = rewaking.acquired().await.run.unwrap();
 
     assert_eq!(resumed.run_id, wake.run_id);
     assert_eq!((resumed.attempt, resumed.drains), (2, 1));

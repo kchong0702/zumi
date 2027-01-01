@@ -2,10 +2,7 @@ use agent_runtime::proto::{
     run::v1::{
         CancelReason, CancelRunRequest, CreateRunRequest, MultitaskStrategy, RunStatus, TakenRun,
     },
-    worker::v1::{
-        lease_request::{self, TakeSteers},
-        lease_response,
-    },
+    worker::v1::{TakeSteers, dispatch_request, dispatch_response},
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
@@ -20,12 +17,12 @@ fn run_with(thread_id: &str, strategy: MultitaskStrategy, input: &str) -> Create
 
 async fn take_steers(worker: &mut Lessee) -> Vec<TakenRun> {
     worker
-        .send(lease_request::Frame::TakeSteers(TakeSteers {}))
+        .send(dispatch_request::Message::TakeSteers(TakeSteers {}))
         .await;
 
-    match worker.frame().await {
-        lease_response::Frame::Steers(steers) => steers.runs,
-        frame => panic!("expected Steers, got {frame:?}"),
+    match worker.message().await {
+        dispatch_response::Message::SteersTaken(taken) => taken.runs,
+        message => panic!("expected SteersTaken, got {message:?}"),
     }
 }
 
@@ -42,7 +39,7 @@ async fn a_running_run_takes_the_queued_steer_runs_in_order(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     let first = runtime
         .create(run_with(&thread_id, MultitaskStrategy::Steer, "first"))
@@ -100,7 +97,7 @@ async fn a_resumed_attempt_is_given_the_runs_it_took(_: PgPoolOptions, options: 
         .unwrap();
 
     let mut first = Lessee::acquire(&runtime).await;
-    first.leased().await;
+    first.acquired().await;
 
     let steer = runtime
         .create(run_with(&thread_id, MultitaskStrategy::Steer, "steer"))
@@ -115,11 +112,11 @@ async fn a_resumed_attempt_is_given_the_runs_it_took(_: PgPoolOptions, options: 
         .await;
 
     let mut second = Lessee::acquire(&runtime).await;
-    let leased = second.leased().await;
+    let acquired = second.acquired().await;
 
-    assert_eq!(leased.run.unwrap().attempt, 2);
+    assert_eq!(acquired.run.unwrap().attempt, 2);
     assert_eq!(
-        leased.steered,
+        acquired.steered,
         vec![TakenRun {
             run_id: steer.run_id,
             input: b"steer".to_vec(),
@@ -139,7 +136,7 @@ async fn a_run_asked_to_stop_takes_no_steer_runs(_: PgPoolOptions, options: PgCo
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     runtime
         .runs
@@ -152,8 +149,8 @@ async fn a_run_asked_to_stop_takes_no_steer_runs(_: PgPoolOptions, options: PgCo
         .unwrap();
 
     assert!(matches!(
-        worker.frame().await,
-        lease_response::Frame::Cancel(_)
+        worker.message().await,
+        dispatch_response::Message::CancelRequested(_)
     ));
 
     let steer = runtime

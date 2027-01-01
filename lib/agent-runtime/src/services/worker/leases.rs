@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     domain::{CancelReason, Lease, RunId, ThreadId},
-    proto::worker::v1::lease_response::Leased,
+    proto::worker::v1::RunAcquired,
     repositories::{
         checkpoints::find_latest_writer,
         runs::{self, ClaimedRun, find, steered},
@@ -35,11 +35,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct Claim {
     pub lease: Lease,
     pub thread_id: ThreadId,
-    pub leased: Leased,
+    pub acquired: RunAcquired,
     pub control: UnboundedReceiver<Control>,
 }
 
-async fn leased(connection: &mut PgConnection, claimed: ClaimedRun) -> Result<Leased, sqlx::Error> {
+async fn acquired(
+    connection: &mut PgConnection,
+    claimed: ClaimedRun,
+) -> Result<RunAcquired, sqlx::Error> {
     let ClaimedRun {
         lease,
         thread_id,
@@ -56,7 +59,7 @@ async fn leased(connection: &mut PgConnection, claimed: ClaimedRun) -> Result<Le
         Vec::new()
     };
 
-    Ok(Leased {
+    Ok(RunAcquired {
         run: Some(run.into()),
         input,
         resuming,
@@ -184,7 +187,7 @@ impl Leases {
 
         let lease = claimed.lease;
         let thread_id = claimed.thread_id;
-        let leased = leased(&mut transaction, claimed).await?;
+        let acquired = acquired(&mut transaction, claimed).await?;
 
         let control = self.hold(lease);
 
@@ -198,7 +201,7 @@ impl Leases {
         Ok(Some(Claim {
             lease,
             thread_id,
-            leased,
+            acquired,
             control,
         }))
     }

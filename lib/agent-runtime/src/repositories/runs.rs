@@ -262,7 +262,7 @@ pub(crate) async fn set_ended(
         return Ok(false);
     }
 
-    signals::notify(connection, Channel::RunEnds, &run.graph_id).await?;
+    signals::notify(connection, Channel::EndedRuns, &run.graph_id).await?;
     signals::notify(connection, Channel::Events, &run.id.to_string()).await?;
 
     Ok(true)
@@ -676,7 +676,7 @@ pub(crate) async fn expired(
         .collect())
 }
 
-pub(crate) async fn pull_ends(
+pub(crate) async fn pull_ended_runs(
     pool: &PgPool,
     graph_ids: &[String],
     limit: i64,

@@ -6,7 +6,7 @@ use agent_runtime::{
         checkpoint::v1::{Blob, GetCheckpointTupleRequest, PutCheckpoint, TypedValue},
         run::v1::{CancelReason, CancelRunRequest, CreateRunRequest, MultitaskStrategy, RunStatus},
         thread::v1::{DeleteThreadRequest, ThreadStatus},
-        worker::v1::{lease_request, lease_response},
+        worker::v1::{dispatch_request, dispatch_response},
     },
 };
 use serde_json::json;
@@ -52,10 +52,10 @@ async fn has_checkpoint(runtime: &Runtime, thread_id: &str) -> bool {
         .is_ok_and(|tuple| tuple.into_inner().tuple.is_some())
 }
 
-async fn during_a_checkpoint_frame<F>(
+async fn during_a_checkpoint<F>(
     options: PgConnectOptions,
     act: impl FnOnce(Runtime, String) -> F,
-) -> (Runtime, Lessee, String, lease_response::Frame)
+) -> (Runtime, Lessee, String, dispatch_response::Message)
 where
     F: Future<Output = Runtime> + Send + 'static,
 {
@@ -68,7 +68,7 @@ where
         .unwrap();
 
     let mut worker = Lessee::acquire(&leasing).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     let mut blocker = database(&options).await;
     let mut watcher = database(&options).await;
@@ -84,7 +84,7 @@ where
     .unwrap();
 
     worker
-        .send(lease_request::Frame::PutCheckpoint(checkpoint()))
+        .send(dispatch_request::Message::PutCheckpoint(checkpoint()))
         .await;
     wait_for_lock_waits(&mut watcher, 1).await;
 
@@ -93,15 +93,15 @@ where
     wait_for_lock_waits(&mut watcher, 2).await;
     transaction.rollback().await.unwrap();
 
-    let saved = worker.frame().await;
+    let saved = worker.message().await;
     let acting = action.await.unwrap();
 
     assert!(
-        matches!(saved, lease_response::Frame::Saved(_)),
-        "expected Saved, got {saved:?}"
+        matches!(saved, dispatch_response::Message::CheckpointSaved(_)),
+        "expected CheckpointSaved, got {saved:?}"
     );
 
-    let after = worker.frame().await;
+    let after = worker.message().await;
 
     acting.stop().await;
 
@@ -109,12 +109,12 @@ where
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_cancel_during_a_checkpoint_frame_waits_for_it_then_reaches_the_worker(
+async fn a_cancel_during_a_checkpoint_waits_for_it_then_reaches_the_worker(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
     let (leasing, mut worker, thread_id, after) =
-        during_a_checkpoint_frame(options, |acting, thread_id| async move {
+        during_a_checkpoint(options, |acting, thread_id| async move {
             let run_id = acting.thread(&thread_id).await.active_run_id.unwrap();
             acting
                 .runs
@@ -129,8 +129,8 @@ async fn a_cancel_during_a_checkpoint_frame_waits_for_it_then_reaches_the_worker
         })
         .await;
 
-    let lease_response::Frame::Cancel(cancel) = after else {
-        panic!("expected Cancel, got {after:?}");
+    let dispatch_response::Message::CancelRequested(cancel) = after else {
+        panic!("expected CancelRequested, got {after:?}");
     };
 
     assert_eq!(cancel.reason(), CancelReason::Requested);
@@ -144,12 +144,12 @@ async fn a_cancel_during_a_checkpoint_frame_waits_for_it_then_reaches_the_worker
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_delete_during_a_checkpoint_frame_removes_the_checkpoint_it_saved(
+async fn a_delete_during_a_checkpoint_removes_the_checkpoint_it_saved(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
     let (leasing, mut worker, thread_id, after) =
-        during_a_checkpoint_frame(options, |acting, thread_id| async move {
+        during_a_checkpoint(options, |acting, thread_id| async move {
             acting
                 .threads
                 .clone()
@@ -160,7 +160,10 @@ async fn a_delete_during_a_checkpoint_frame_removes_the_checkpoint_it_saved(
         })
         .await;
 
-    assert!(matches!(after, lease_response::Frame::Lost(_)), "{after:?}");
+    assert!(
+        matches!(after, dispatch_response::Message::RunLost(_)),
+        "{after:?}"
+    );
     assert_eq!(worker.next().await.unwrap(), None);
     assert!(!has_checkpoint(&leasing, &thread_id).await);
 
@@ -177,12 +180,12 @@ async fn a_delete_during_a_checkpoint_frame_removes_the_checkpoint_it_saved(
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_superseding_run_during_a_checkpoint_frame_stops_the_run_after_it(
+async fn a_superseding_run_during_a_checkpoint_stops_the_run_after_it(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
     let (leasing, mut worker, thread_id, after) =
-        during_a_checkpoint_frame(options, |acting, thread_id| async move {
+        during_a_checkpoint(options, |acting, thread_id| async move {
             acting
                 .create(new_run(&thread_id, MultitaskStrategy::Interrupt))
                 .await
@@ -191,8 +194,8 @@ async fn a_superseding_run_during_a_checkpoint_frame_stops_the_run_after_it(
         })
         .await;
 
-    let lease_response::Frame::Cancel(cancel) = after else {
-        panic!("expected Cancel, got {after:?}");
+    let dispatch_response::Message::CancelRequested(cancel) = after else {
+        panic!("expected CancelRequested, got {after:?}");
     };
 
     assert_eq!(cancel.reason(), CancelReason::Superseded);
@@ -204,7 +207,7 @@ async fn a_superseding_run_during_a_checkpoint_frame_stops_the_run_after_it(
 
     let mut next = Lessee::acquire(&leasing).await;
 
-    assert!(!next.leased().await.resuming);
+    assert!(!next.acquired().await.resuming);
 
     leasing.stop().await;
 }
@@ -228,7 +231,7 @@ async fn the_sweep_spares_a_lease_renewed_while_it_waited(
         .unwrap();
 
     let mut worker = Lessee::acquire(&leasing).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     let mut blocker = database(&options).await;
     let mut watcher = database(&options).await;
@@ -382,15 +385,15 @@ async fn a_cancel_committed_right_after_the_lease_reaches_the_worker(
     wait_for_lock_waits(&mut watcher, 2).await;
     transaction.rollback().await.unwrap();
 
-    let leased = worker.leased().await.run.unwrap();
+    let run = worker.acquired().await.run.unwrap();
 
     cancel.await.unwrap().unwrap();
 
-    let lease_response::Frame::Cancel(told) = worker.frame().await else {
-        panic!("expected Cancel");
+    let dispatch_response::Message::CancelRequested(told) = worker.message().await else {
+        panic!("expected CancelRequested");
     };
 
-    assert_eq!(leased.run_id, created.run_id);
+    assert_eq!(run.run_id, created.run_id);
     assert_eq!(told.reason(), CancelReason::Requested);
 
     cancelling.stop().await;
@@ -441,7 +444,7 @@ async fn a_heartbeat_while_a_claim_commits_keeps_the_lease(
     sleep(Duration::from_millis(400)).await;
     transaction.rollback().await.unwrap();
 
-    worker.leased().await;
+    worker.acquired().await;
 
     assert!(worker.quiet(Duration::from_millis(500)).await);
     assert_eq!(

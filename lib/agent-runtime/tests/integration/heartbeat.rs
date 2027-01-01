@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use agent_runtime::proto::{
     run::v1::{CancelReason, MultitaskStrategy, RunStatus},
-    worker::v1::lease_response,
+    worker::v1::dispatch_response,
 };
 use sqlx::{
     Connection,
@@ -21,7 +21,7 @@ async fn a_held_lease_outlives_dead_after(_: PgPoolOptions, options: PgConnectOp
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     assert!(worker.quiet(Duration::from_secs(2)).await);
 
@@ -47,7 +47,7 @@ async fn a_lease_whose_run_was_taken_back_is_lost(_: PgPoolOptions, options: PgC
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     sqlx::query("UPDATE runs SET status = 'pending', heartbeat_at = NULL WHERE id = $1::uuid")
         .bind(&created.run_id)
@@ -56,8 +56,8 @@ async fn a_lease_whose_run_was_taken_back_is_lost(_: PgPoolOptions, options: PgC
         .unwrap();
 
     assert!(matches!(
-        worker.frame().await,
-        lease_response::Frame::Lost(_)
+        worker.message().await,
+        dispatch_response::Message::RunLost(_)
     ));
 
     let run = runtime.run(&created.run_id).await;
@@ -80,7 +80,7 @@ async fn a_cancel_without_a_notice_reaches_the_worker_on_the_next_heartbeat(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     sqlx::query("UPDATE runs SET cancel_reason = 'requested' WHERE id = $1::uuid")
         .bind(&created.run_id)
@@ -88,8 +88,8 @@ async fn a_cancel_without_a_notice_reaches_the_worker_on_the_next_heartbeat(
         .await
         .unwrap();
 
-    let lease_response::Frame::Cancel(cancel) = worker.frame().await else {
-        panic!("expected Cancel");
+    let dispatch_response::Message::CancelRequested(cancel) = worker.message().await else {
+        panic!("expected CancelRequested");
     };
 
     assert_eq!(cancel.reason(), CancelReason::Requested);
@@ -109,7 +109,7 @@ async fn leases_that_cannot_be_renewed_are_dropped_then_handed_back(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     let mut blocker = database(&options).await;
     let mut watcher = database(&options).await;
@@ -126,8 +126,8 @@ async fn leases_that_cannot_be_renewed_are_dropped_then_handed_back(
     wait_for_lock_waits(&mut watcher, 1).await;
 
     assert!(matches!(
-        worker.frame().await,
-        lease_response::Frame::Lost(_)
+        worker.message().await,
+        dispatch_response::Message::RunLost(_)
     ));
     assert!(blocked.elapsed() < Duration::from_secs(2));
     assert_eq!(
@@ -148,7 +148,7 @@ async fn leases_that_cannot_be_renewed_are_dropped_then_handed_back(
 
     let mut next = Lessee::acquire(&runtime).await;
 
-    assert_eq!(next.leased().await.run.unwrap().attempt, 2);
+    assert_eq!(next.acquired().await.run.unwrap().attempt, 2);
 
     runtime.stop().await;
 }

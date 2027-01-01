@@ -46,7 +46,7 @@ async fn finished_run(runtime: &Runtime, events: &[&str]) -> (String, Vec<Stored
         .unwrap();
 
     let mut worker = Lessee::acquire(runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
     worker.send_events(events).await;
     worker.finish(RunStatus::Success).await;
 
@@ -102,7 +102,7 @@ async fn a_stream_follows_a_run_from_the_queue_to_its_end(
     );
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     assert_eq!(
         status(&next(&mut stream).await),
@@ -217,7 +217,7 @@ async fn a_stream_on_another_runtime_follows_the_run_live(
         .unwrap();
 
     let mut worker = Lessee::acquire(&writing).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     let mut stream = reading.stream(&created.run_id, 0).await;
 

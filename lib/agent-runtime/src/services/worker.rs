@@ -29,10 +29,10 @@ use crate::{
         checkpoint::v1::{PutCheckpoint, PutWrites},
         run::v1::{Event, TakenRun},
         worker::v1::{
-            AcknowledgeRunEndsRequest, AcknowledgeRunEndsResponse, LeaseRequest, LeaseResponse,
-            PullRunEndsRequest, PullRunEndsResponse, lease_request,
-            lease_response::{self, Cancel, Done, Lost, Saved, Steers, Stopped},
-            worker_service_server,
+            AcknowledgeEndedRunsRequest, AcknowledgeEndedRunsResponse, CancelRequested,
+            CheckpointSaved, DispatchRequest, DispatchResponse, PullEndedRunsRequest,
+            PullEndedRunsResponse, RunLost, RunReleased, SteersTaken, WaitingStopped, WritesSaved,
+            dispatch_request, dispatch_response, worker_service_server,
         },
     },
     repositories::{
@@ -51,14 +51,14 @@ use super::{
 };
 
 use cancels::listen_for_cancels;
-use close::{Closing, close_lease, ending};
+use close::{Closing, close_lease, closing};
 use heartbeat::{fail_stop, renew_leases};
 use leases::{Claim, Control, Leases};
 use sweep::sweep;
 
 pub(crate) use error::WorkerError;
 
-const LEASE_FRAMES_BUFFER: usize = 16;
+const DISPATCH_BUFFER: usize = 16;
 
 #[derive(Debug, Default)]
 struct Batch {
@@ -93,49 +93,51 @@ impl Batch {
     }
 }
 
-type Outbound = Sender<Result<LeaseResponse, Status>>;
+type Outbound = Sender<Result<DispatchResponse, Status>>;
 
 enum Held {
-    Done,
+    Released,
     Lost,
     Abandoned,
 }
 
-async fn send(outbound: &Outbound, frame: lease_response::Frame) -> bool {
+async fn send(outbound: &Outbound, message: dispatch_response::Message) -> bool {
     outbound
-        .send(Ok(LeaseResponse { frame: Some(frame) }))
+        .send(Ok(DispatchResponse {
+            message: Some(message),
+        }))
         .await
         .is_ok()
 }
 
-async fn refuse(outbound: &Outbound, message: &str) {
+async fn refuse(outbound: &Outbound, reason: &str) {
     outbound
-        .send(Err(Status::invalid_argument(message)))
+        .send(Err(Status::invalid_argument(reason)))
         .await
         .ok();
 }
 
 async fn acquire(
     worker: &WorkerService,
-    inbound: &mut Streaming<LeaseRequest>,
+    inbound: &mut Streaming<DispatchRequest>,
     outbound: &Outbound,
 ) -> Option<Vec<String>> {
-    let message = tokio::select! {
-        message = inbound.message() => message,
+    let request = tokio::select! {
+        request = inbound.message() => request,
         () = worker.stopping.cancelled() => {
-            send(outbound, lease_response::Frame::Stopped(Stopped {})).await;
+            send(outbound, dispatch_response::Message::WaitingStopped(WaitingStopped {})).await;
             return None;
         }
     };
 
-    match message {
-        Ok(Some(LeaseRequest {
-            frame: Some(lease_request::Frame::Acquire(acquire)),
+    match request {
+        Ok(Some(DispatchRequest {
+            message: Some(dispatch_request::Message::AcquireRun(acquire)),
         })) if !acquire.graph_ids.is_empty() => Some(acquire.graph_ids),
         Ok(Some(_)) => {
             refuse(
                 outbound,
-                "a lease stream starts with Acquire naming at least one graph",
+                "a dispatch stream starts with AcquireRun naming at least one graph",
             )
             .await;
             None
@@ -147,14 +149,18 @@ async fn acquire(
 async fn wait_for_claim(
     worker: &WorkerService,
     graph_ids: &[String],
-    inbound: &mut Streaming<LeaseRequest>,
+    inbound: &mut Streaming<DispatchRequest>,
     outbound: &Outbound,
 ) -> Option<Claim> {
     let mut receiver = worker.signals.subscribe();
 
     loop {
         if worker.stopping.is_cancelled() {
-            send(outbound, lease_response::Frame::Stopped(Stopped {})).await;
+            send(
+                outbound,
+                dispatch_response::Message::WaitingStopped(WaitingStopped {}),
+            )
+            .await;
             return None;
         }
 
@@ -174,14 +180,20 @@ async fn wait_for_claim(
             }) => {}
             () = sleep(worker.streams.poll_interval) => {}
             () = worker.stopping.cancelled() => {}
-            message = inbound.message() => {
-                match message {
-                    Ok(Some(LeaseRequest {
-                        frame: Some(lease_request::Frame::Stop(_)),
+            request = inbound.message() => {
+                match request {
+                    Ok(Some(DispatchRequest {
+                        message: Some(dispatch_request::Message::StopWaiting(_)),
                     })) => {
-                        send(outbound, lease_response::Frame::Stopped(Stopped {})).await;
+                        send(
+                            outbound,
+                            dispatch_response::Message::WaitingStopped(WaitingStopped {}),
+                        )
+                        .await;
                     }
-                    Ok(Some(_)) => refuse(outbound, "only Stop may come before Leased").await,
+                    Ok(Some(_)) => {
+                        refuse(outbound, "only StopWaiting may come before RunAcquired").await;
+                    }
                     Ok(None) | Err(_) => {}
                 }
 
@@ -209,13 +221,13 @@ async fn close(
 
     send(
         outbound,
-        lease_response::Frame::Done(Done {
+        dispatch_response::Message::RunReleased(RunReleased {
             run: Some(run.into()),
         }),
     )
     .await;
 
-    Ok(Held::Done)
+    Ok(Held::Released)
 }
 
 enum Save<'a> {
@@ -321,13 +333,13 @@ async fn handle(
     worker: &WorkerService,
     lease: Lease,
     thread_id: ThreadId,
-    frame: lease_request::Frame,
+    message: dispatch_request::Message,
     batch: &mut Batch,
     outbound: &Outbound,
 ) -> Result<Option<Held>, WorkerError> {
-    let reply = match frame {
-        lease_request::Frame::Events(events) => {
-            batch.push(events.events);
+    let reply = match message {
+        dispatch_request::Message::PublishEvents(published) => {
+            batch.push(published.events);
 
             if !batch.is_full(&worker.streams) {
                 return Ok(None);
@@ -339,7 +351,7 @@ async fn handle(
 
             None
         }
-        lease_request::Frame::PutCheckpoint(checkpoint) => {
+        dispatch_request::Message::PutCheckpoint(checkpoint) => {
             let saved = save(
                 &worker.pool,
                 lease,
@@ -353,9 +365,11 @@ async fn handle(
                 return Ok(Some(Held::Lost));
             }
 
-            Some(lease_response::Frame::Saved(Saved {}))
+            Some(dispatch_response::Message::CheckpointSaved(
+                CheckpointSaved {},
+            ))
         }
-        lease_request::Frame::PutWrites(writes) => {
+        dispatch_request::Message::PutWrites(writes) => {
             let saved = save(
                 &worker.pool,
                 lease,
@@ -369,40 +383,35 @@ async fn handle(
                 return Ok(Some(Held::Lost));
             }
 
-            Some(lease_response::Frame::Saved(Saved {}))
+            Some(dispatch_response::Message::WritesSaved(WritesSaved {}))
         }
-        lease_request::Frame::TakeSteers(_) => {
+        dispatch_request::Message::TakeSteers(_) => {
             let Some(runs) = take_steers(&worker.pool, lease, thread_id, &batch.take()).await?
             else {
                 return Ok(Some(Held::Lost));
             };
 
-            Some(lease_response::Frame::Steers(Steers { runs }))
+            Some(dispatch_response::Message::SteersTaken(SteersTaken {
+                runs,
+            }))
         }
-        lease_request::Frame::Finish(finish) => {
-            let closing = Closing::Finish(ending(finish)?);
-
-            return close(worker, lease, closing, batch, outbound)
+        dispatch_request::Message::ReleaseRun(release) => {
+            return close(worker, lease, closing(release)?, batch, outbound)
                 .await
                 .map(Some);
         }
-        lease_request::Frame::Requeue(_) => {
-            return close(worker, lease, Closing::Requeue, batch, outbound)
-                .await
-                .map(Some);
-        }
-        lease_request::Frame::Stop(_) => return Ok(None),
-        lease_request::Frame::Acquire(_) => {
-            return Err(WorkerError::InvalidFrame(
-                "Acquire comes once, before Leased".to_owned(),
+        dispatch_request::Message::StopWaiting(_) => return Ok(None),
+        dispatch_request::Message::AcquireRun(_) => {
+            return Err(WorkerError::InvalidMessage(
+                "AcquireRun comes once, before RunAcquired".to_owned(),
             ));
         }
     };
 
     worker.signals.wake(lease.run_id);
 
-    if let Some(frame) = reply
-        && !send(outbound, frame).await
+    if let Some(message) = reply
+        && !send(outbound, message).await
     {
         return Ok(Some(Held::Abandoned));
     }
@@ -410,12 +419,12 @@ async fn handle(
     Ok(None)
 }
 
-async fn frames(
+async fn messages(
     worker: &WorkerService,
     lease: Lease,
     thread_id: ThreadId,
     control: &mut UnboundedReceiver<Control>,
-    inbound: &mut Streaming<LeaseRequest>,
+    inbound: &mut Streaming<DispatchRequest>,
     outbound: &Outbound,
     batch: &mut Batch,
 ) -> Result<Held, WorkerError> {
@@ -433,26 +442,28 @@ async fn frames(
 
                     cancel_due = Some(Instant::now() + worker.settings.cancel_grace);
 
-                    let cancel = Cancel {
+                    let cancel = CancelRequested {
                         reason: proto::run::v1::CancelReason::from(reason).into(),
                     };
 
-                    if !send(outbound, lease_response::Frame::Cancel(cancel)).await {
+                    if !send(outbound, dispatch_response::Message::CancelRequested(cancel)).await {
                         return Ok(Held::Abandoned);
                     }
                 }
                 Some(Control::Lost) | None => return Ok(Held::Lost),
             },
-            message = inbound.message() => {
-                let frame = match message {
-                    Ok(Some(LeaseRequest { frame: Some(frame) })) => frame,
-                    Ok(Some(LeaseRequest { frame: None })) => {
-                        return Err(WorkerError::InvalidFrame("a frame is empty".to_owned()));
+            request = inbound.message() => {
+                let message = match request {
+                    Ok(Some(DispatchRequest { message: Some(message) })) => message,
+                    Ok(Some(DispatchRequest { message: None })) => {
+                        return Err(WorkerError::InvalidMessage("a message is empty".to_owned()));
                     }
                     Ok(None) | Err(_) => return Ok(Held::Abandoned),
                 };
 
-                if let Some(held) = handle(worker, lease, thread_id, frame, batch, outbound).await? {
+                if let Some(held) =
+                    handle(worker, lease, thread_id, message, batch, outbound).await?
+                {
                     return Ok(held);
                 }
             }
@@ -491,19 +502,19 @@ async fn abandon(worker: &WorkerService, lease: Lease, events: &[Event]) {
 async fn hold(
     worker: &WorkerService,
     claim: Claim,
-    inbound: &mut Streaming<LeaseRequest>,
+    inbound: &mut Streaming<DispatchRequest>,
     outbound: &Outbound,
 ) {
     let Claim {
         lease,
         thread_id,
-        leased,
+        acquired,
         mut control,
     } = claim;
     let mut batch = Batch::default();
 
-    let held = if send(outbound, lease_response::Frame::Leased(leased)).await {
-        frames(
+    let held = if send(outbound, dispatch_response::Message::RunAcquired(acquired)).await {
+        messages(
             worker,
             lease,
             thread_id,
@@ -518,17 +529,17 @@ async fn hold(
     };
 
     match held {
-        Ok(Held::Done) => {}
+        Ok(Held::Released) => {}
         Ok(Held::Lost) => {
-            send(outbound, lease_response::Frame::Lost(Lost {})).await;
+            send(outbound, dispatch_response::Message::RunLost(RunLost {})).await;
         }
         Ok(Held::Abandoned) => {
             abandon(worker, lease, &batch.take()).await;
-            send(outbound, lease_response::Frame::Lost(Lost {})).await;
+            send(outbound, dispatch_response::Message::RunLost(RunLost {})).await;
         }
         Err(WorkerError::Database(error)) => {
             error!(%error, run_id = %lease.run_id, "a lease's database call failed; the sweep will take the run back");
-            send(outbound, lease_response::Frame::Lost(Lost {})).await;
+            send(outbound, dispatch_response::Message::RunLost(RunLost {})).await;
         }
         Err(error) => {
             abandon(worker, lease, &batch.take()).await;
@@ -537,7 +548,11 @@ async fn hold(
     }
 }
 
-async fn lease(worker: WorkerService, mut inbound: Streaming<LeaseRequest>, outbound: Outbound) {
+async fn dispatch(
+    worker: WorkerService,
+    mut inbound: Streaming<DispatchRequest>,
+    outbound: Outbound,
+) {
     let Some(graph_ids) = acquire(&worker, &mut inbound, &outbound).await else {
         return;
     };
@@ -563,7 +578,8 @@ async fn pull(
     let mut receiver = worker.signals.subscribe();
 
     loop {
-        let runs = runs::pull_ends(&worker.pool, graph_ids, limit, worker.ack_deadline).await?;
+        let runs =
+            runs::pull_ended_runs(&worker.pool, graph_ids, limit, worker.ack_deadline).await?;
         let remaining = deadline.saturating_duration_since(Instant::now());
 
         if !runs.is_empty() || remaining.is_zero() || worker.stopping.is_cancelled() {
@@ -571,7 +587,7 @@ async fn pull(
         }
 
         tokio::select! {
-            () = signals::next(&mut receiver, Channel::RunEnds, |graph_id| {
+            () = signals::next(&mut receiver, Channel::EndedRuns, |graph_id| {
                 graph_ids.iter().any(|id| id == graph_id)
             }) => {}
             () = sleep(remaining.min(worker.streams.poll_interval)) => {}
@@ -580,7 +596,7 @@ async fn pull(
     }
 }
 
-async fn acknowledge_ends(pool: &PgPool, run_ids: &[RunId]) -> Result<(), ServiceError> {
+async fn acknowledge_ended_runs(pool: &PgPool, run_ids: &[RunId]) -> Result<(), ServiceError> {
     let mut transaction = pool.begin().await?;
 
     let deleted_threads = lock_deleted_threads(&mut transaction, run_ids).await?;
@@ -661,24 +677,24 @@ impl WorkerService {
 
 #[tonic::async_trait]
 impl worker_service_server::WorkerService for WorkerService {
-    type LeaseStream = ReceiverStream<Result<LeaseResponse, Status>>;
+    type DispatchStream = ReceiverStream<Result<DispatchResponse, Status>>;
 
-    async fn lease(
+    async fn dispatch(
         &self,
-        request: Request<Streaming<LeaseRequest>>,
-    ) -> Result<Response<Self::LeaseStream>, Status> {
-        let (outbound, frames) = mpsc::channel(LEASE_FRAMES_BUFFER);
+        request: Request<Streaming<DispatchRequest>>,
+    ) -> Result<Response<Self::DispatchStream>, Status> {
+        let (outbound, responses) = mpsc::channel(DISPATCH_BUFFER);
 
         self.tasks
-            .spawn(lease(self.clone(), request.into_inner(), outbound));
+            .spawn(dispatch(self.clone(), request.into_inner(), outbound));
 
-        Ok(Response::new(ReceiverStream::new(frames)))
+        Ok(Response::new(ReceiverStream::new(responses)))
     }
 
-    async fn pull_run_ends(
+    async fn pull_ended_runs(
         &self,
-        request: Request<PullRunEndsRequest>,
-    ) -> Result<Response<PullRunEndsResponse>, Status> {
+        request: Request<PullEndedRunsRequest>,
+    ) -> Result<Response<PullEndedRunsResponse>, Status> {
         let request = request.into_inner();
 
         if request.graph_ids.is_empty() {
@@ -703,16 +719,16 @@ impl worker_service_server::WorkerService for WorkerService {
         let ack_deadline = prost_types::Duration::try_from(self.ack_deadline)
             .map_err(|_| Status::internal("worker.ack_deadline is too long to send"))?;
 
-        Ok(Response::new(PullRunEndsResponse {
+        Ok(Response::new(PullEndedRunsResponse {
             runs: runs.into_iter().map(proto::run::v1::Run::from).collect(),
             ack_deadline: Some(ack_deadline),
         }))
     }
 
-    async fn acknowledge_run_ends(
+    async fn acknowledge_ended_runs(
         &self,
-        request: Request<AcknowledgeRunEndsRequest>,
-    ) -> Result<Response<AcknowledgeRunEndsResponse>, Status> {
+        request: Request<AcknowledgeEndedRunsRequest>,
+    ) -> Result<Response<AcknowledgeEndedRunsResponse>, Status> {
         let run_ids: Vec<RunId> = request
             .get_ref()
             .run_ids
@@ -720,9 +736,9 @@ impl worker_service_server::WorkerService for WorkerService {
             .map(|id| parse_id("run_ids", id))
             .collect::<Result<_, _>>()?;
 
-        acknowledge_ends(&self.pool, &run_ids).await?;
+        acknowledge_ended_runs(&self.pool, &run_ids).await?;
 
-        Ok(Response::new(AcknowledgeRunEndsResponse {}))
+        Ok(Response::new(AcknowledgeEndedRunsResponse {}))
     }
 }
 

@@ -6,7 +6,7 @@ use agent_runtime::proto::{
         Write,
     },
     run::v1::{MultitaskStrategy, RunStatus, stream_run_response},
-    worker::v1::{lease_request, lease_response},
+    worker::v1::{dispatch_request, dispatch_response},
 };
 use serde_json::json;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -57,12 +57,12 @@ async fn stored_events(runtime: &Runtime, run_id: &str) -> i64 {
         .unwrap()
 }
 
-async fn saved(worker: &mut Lessee) {
-    let frame = worker.frame().await;
+async fn checkpoint_saved(worker: &mut Lessee) {
+    let saved = worker.message().await;
 
     assert!(
-        matches!(frame, lease_response::Frame::Saved(_)),
-        "expected Saved, got {frame:?}"
+        matches!(saved, dispatch_response::Message::CheckpointSaved(_)),
+        "expected CheckpointSaved, got {saved:?}"
     );
 }
 
@@ -78,7 +78,7 @@ async fn events_are_stored_in_order_under_their_attempt(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
 
     let payloads: Vec<String> = (0..100).map(|n| n.to_string()).collect();
 
@@ -123,7 +123,7 @@ async fn a_lingering_batch_is_stored_while_the_run_goes_on(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
     worker.send_events(&["hello"]).await;
 
     for _ in 0..250 {
@@ -160,19 +160,19 @@ async fn a_checkpoint_is_saved_with_the_events_sent_before_it(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
     worker.send_events(&["one", "two", "three"]).await;
 
     assert!(worker.quiet(Duration::from_millis(200)).await);
     assert_eq!(stored_events(&runtime, &created.run_id).await, 0);
 
     worker
-        .send(lease_request::Frame::PutCheckpoint(checkpoint(
+        .send(dispatch_request::Message::PutCheckpoint(checkpoint(
             "c1",
             b"state".to_vec(),
         )))
         .await;
-    saved(&mut worker).await;
+    checkpoint_saved(&mut worker).await;
 
     assert_eq!(stored_events(&runtime, &created.run_id).await, 3);
 
@@ -204,16 +204,16 @@ async fn pending_writes_sent_on_the_lease_are_saved(_: PgPoolOptions, options: P
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
     worker
-        .send(lease_request::Frame::PutCheckpoint(checkpoint(
+        .send(dispatch_request::Message::PutCheckpoint(checkpoint(
             "c1",
             b"state".to_vec(),
         )))
         .await;
-    saved(&mut worker).await;
+    checkpoint_saved(&mut worker).await;
     worker
-        .send(lease_request::Frame::PutWrites(PutWrites {
+        .send(dispatch_request::Message::PutWrites(PutWrites {
             checkpoint_ns: String::new(),
             checkpoint_id: "c1".into(),
             task_id: "task".into(),
@@ -227,7 +227,11 @@ async fn pending_writes_sent_on_the_lease_are_saved(_: PgPoolOptions, options: P
             replace: false,
         }))
         .await;
-    saved(&mut worker).await;
+
+    assert!(matches!(
+        worker.message().await,
+        dispatch_response::Message::WritesSaved(_)
+    ));
 
     let tuple = tuple(&runtime, &thread_id).await.unwrap();
 
@@ -250,14 +254,14 @@ async fn a_checkpoint_bigger_than_grpcs_default_limit_is_saved(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
     worker
-        .send(lease_request::Frame::PutCheckpoint(checkpoint(
+        .send(dispatch_request::Message::PutCheckpoint(checkpoint(
             "big",
             vec![7; 5 << 20],
         )))
         .await;
-    saved(&mut worker).await;
+    checkpoint_saved(&mut worker).await;
 
     let tuple = tuple(&runtime, &thread_id).await.unwrap();
 
@@ -279,15 +283,15 @@ async fn a_resumed_attempt_is_told_it_wrote_the_latest_checkpoint(
 
     let mut first = Lessee::acquire(&runtime).await;
 
-    assert!(!first.leased().await.resuming);
+    assert!(!first.acquired().await.resuming);
 
     first
-        .send(lease_request::Frame::PutCheckpoint(checkpoint(
+        .send(dispatch_request::Message::PutCheckpoint(checkpoint(
             "c1",
             b"state".to_vec(),
         )))
         .await;
-    saved(&mut first).await;
+    checkpoint_saved(&mut first).await;
     drop(first);
 
     runtime
@@ -295,16 +299,16 @@ async fn a_resumed_attempt_is_told_it_wrote_the_latest_checkpoint(
         .await;
 
     let mut second = Lessee::acquire(&runtime).await;
-    let leased = second.leased().await;
+    let acquired = second.acquired().await;
 
-    assert!(leased.resuming);
-    assert_eq!(leased.run.unwrap().attempt, 2);
+    assert!(acquired.resuming);
+    assert_eq!(acquired.run.unwrap().attempt, 2);
 
     runtime.stop().await;
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_bad_checkpoint_frame_is_refused_and_costs_the_run_an_attempt(
+async fn a_bad_checkpoint_is_refused_and_costs_the_run_an_attempt(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
@@ -315,9 +319,9 @@ async fn a_bad_checkpoint_frame_is_refused_and_costs_the_run_an_attempt(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
     worker
-        .send(lease_request::Frame::PutCheckpoint(checkpoint(
+        .send(dispatch_request::Message::PutCheckpoint(checkpoint(
             "",
             b"state".to_vec(),
         )))

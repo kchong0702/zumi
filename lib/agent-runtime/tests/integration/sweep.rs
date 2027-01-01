@@ -43,7 +43,7 @@ async fn a_run_whose_lease_expired_goes_back_to_pending(
 
     let mut worker = Lessee::acquire(&runtime).await;
 
-    assert_eq!(worker.leased().await.run.unwrap().attempt, 2);
+    assert_eq!(worker.acquired().await.run.unwrap().attempt, 2);
 
     runtime.stop().await;
 }
@@ -109,7 +109,7 @@ async fn events_past_their_retention_are_deleted(_: PgPoolOptions, options: PgCo
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
     worker.send_events(&["old"]).await;
     worker.finish(RunStatus::Success).await;
 

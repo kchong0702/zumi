@@ -3,7 +3,10 @@ use sqlx::PgPool;
 use crate::{
     config,
     domain::{CancelReason, Ending, Lease, Run, RunStatus},
-    proto::{run::v1::Event, worker::v1::lease_request::Finish},
+    proto::{
+        run::v1::Event,
+        worker::v1::{Finish, ReleaseRun, release_run},
+    },
     repositories::{
         events::insert_events,
         runs::{RunningRun, find, hand_back, lock_held, thread_id_of},
@@ -34,12 +37,12 @@ enum Outcome {
     Pending { drain: bool },
 }
 
-pub(crate) fn ending(finish: Finish) -> Result<Ending, WorkerError> {
+fn ending(finish: Finish) -> Result<Ending, WorkerError> {
     let status = RunStatus::try_from(finish.status())
         .ok()
         .filter(|status| status.is_ended())
         .ok_or_else(|| {
-            WorkerError::InvalidFrame("Finish needs the status the run ended with".to_owned())
+            WorkerError::InvalidMessage("Finish needs the status the run ended with".to_owned())
         })?;
 
     if finish
@@ -47,7 +50,7 @@ pub(crate) fn ending(finish: Finish) -> Result<Ending, WorkerError> {
         .as_deref()
         .is_some_and(|code| [ATTEMPTS_EXHAUSTED, DRAINS_EXHAUSTED].contains(&code))
     {
-        return Err(WorkerError::InvalidFrame(
+        return Err(WorkerError::InvalidMessage(
             "Finish can't use an error code the runtime reserves".to_owned(),
         ));
     }
@@ -60,6 +63,16 @@ pub(crate) fn ending(finish: Finish) -> Result<Ending, WorkerError> {
         error: finish.error,
         result: finish.result,
     })
+}
+
+pub(crate) fn closing(release: ReleaseRun) -> Result<Closing, WorkerError> {
+    match release.outcome {
+        Some(release_run::Outcome::Finish(finish)) => Ok(Closing::Finish(ending(finish)?)),
+        Some(release_run::Outcome::Requeue(_)) => Ok(Closing::Requeue),
+        None => Err(WorkerError::InvalidMessage(
+            "ReleaseRun needs an outcome".to_owned(),
+        )),
+    }
 }
 
 fn failed(error_code: &str, error: String) -> Ending {
@@ -89,8 +102,8 @@ fn outcome(
     let outcome = match (closing, held.cancel_reason) {
         (Closing::Expire, _) if !held.expired => return Ok(None),
         (Closing::Finish(ending), None) if ending.status == RunStatus::Cancelled => {
-            return Err(WorkerError::InvalidFrame(
-                "a run finishes cancelled only after the runtime sent Cancel".to_owned(),
+            return Err(WorkerError::InvalidMessage(
+                "a run finishes cancelled only after the runtime sent CancelRequested".to_owned(),
             ));
         }
         (Closing::Finish(ending), Some(_)) if ending.status == RunStatus::Cancelled => stop(ending),
@@ -244,7 +257,7 @@ mod tests {
             &settings(),
         );
 
-        assert!(matches!(refused, Err(WorkerError::InvalidFrame(_))));
+        assert!(matches!(refused, Err(WorkerError::InvalidMessage(_))));
     }
 
     #[test]

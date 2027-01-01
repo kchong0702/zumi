@@ -3,19 +3,16 @@ use std::time::{Duration, Instant};
 use agent_runtime::proto::{
     run::v1::{CancelRunRequest, MultitaskStrategy, Run, RunStatus},
     thread::v1::DeleteThreadRequest,
-    worker::v1::{
-        AcknowledgeRunEndsRequest, PullRunEndsRequest,
-        lease_request::{self, Finish},
-    },
+    worker::v1::{AcknowledgeEndedRunsRequest, Finish, PullEndedRunsRequest, release_run},
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::time::sleep;
 use tonic::Code;
 
-use crate::common::{ACK_DEADLINE, GRAPH, Lessee, Runtime, WAIT, id, new_run};
+use crate::common::{ACK_DEADLINE, GRAPH, Lessee, Runtime, WAIT, id, new_run, release};
 
-fn pull(wait: Duration) -> PullRunEndsRequest {
-    PullRunEndsRequest {
+fn pull(wait: Duration) -> PullEndedRunsRequest {
+    PullEndedRunsRequest {
         graph_ids: vec![GRAPH.into()],
         limit: 10,
         wait: Some(wait.try_into().unwrap()),
@@ -26,7 +23,7 @@ async fn pulled(runtime: &Runtime, wait: Duration) -> Vec<Run> {
     runtime
         .worker
         .clone()
-        .pull_run_ends(pull(wait))
+        .pull_ended_runs(pull(wait))
         .await
         .unwrap()
         .into_inner()
@@ -68,7 +65,7 @@ async fn a_run_end_is_handed_out_until_it_is_acknowledged(
     runtime
         .worker
         .clone()
-        .acknowledge_run_ends(AcknowledgeRunEndsRequest {
+        .acknowledge_ended_runs(AcknowledgeEndedRunsRequest {
             run_ids: vec![run.run_id.clone()],
         })
         .await
@@ -98,7 +95,7 @@ async fn a_waiting_pull_returns_when_a_run_ends(_: PgPoolOptions, options: PgCon
 
     let mut worker = runtime.worker.clone();
     let started = Instant::now();
-    let waiting = tokio::spawn(async move { worker.pull_run_ends(pull(WAIT)).await });
+    let waiting = tokio::spawn(async move { worker.pull_ended_runs(pull(WAIT)).await });
 
     sleep(Duration::from_millis(100)).await;
     cancel(&runtime, &run.run_id).await;
@@ -131,11 +128,11 @@ async fn a_pull_with_nothing_ended_returns_empty_after_its_wait(
 async fn a_pull_needs_graphs_and_a_limit(_: PgPoolOptions, options: PgConnectOptions) {
     let runtime = Runtime::start(options).await;
 
-    let no_graphs = PullRunEndsRequest {
+    let no_graphs = PullEndedRunsRequest {
         graph_ids: Vec::new(),
         ..pull(Duration::ZERO)
     };
-    let no_limit = PullRunEndsRequest {
+    let no_limit = PullEndedRunsRequest {
         limit: 0,
         ..pull(Duration::ZERO)
     };
@@ -144,7 +141,7 @@ async fn a_pull_needs_graphs_and_a_limit(_: PgPoolOptions, options: PgConnectOpt
         let refused = runtime
             .worker
             .clone()
-            .pull_run_ends(request)
+            .pull_ended_runs(request)
             .await
             .unwrap_err();
 
@@ -181,7 +178,7 @@ async fn acknowledging_the_last_end_of_a_deleted_thread_purges_it(
     runtime
         .worker
         .clone()
-        .acknowledge_run_ends(AcknowledgeRunEndsRequest {
+        .acknowledge_ended_runs(AcknowledgeEndedRunsRequest {
             run_ids: ends.iter().map(|run| run.run_id.clone()).collect(),
         })
         .await
@@ -210,16 +207,16 @@ async fn a_run_its_worker_finished_is_handed_out_with_its_result(
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
     worker
-        .send(lease_request::Frame::Finish(Finish {
+        .send(release(release_run::Outcome::Finish(Finish {
             status: RunStatus::Error.into(),
             error_code: Some("daily_limit".into()),
             error: Some("the daily limit was reached".into()),
             result: Some(b"refusal".to_vec()),
-        }))
+        })))
         .await;
-    worker.done().await;
+    worker.released().await;
 
     let ends = pulled(&runtime, WAIT).await;
 
@@ -241,7 +238,7 @@ async fn a_run_the_runtime_ended_itself_is_handed_out(_: PgPoolOptions, options:
         .unwrap();
 
     let mut worker = Lessee::acquire(&runtime).await;
-    worker.leased().await;
+    worker.acquired().await;
     drop(worker);
 
     let ends = pulled(&runtime, WAIT).await;
