@@ -6,7 +6,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-use crate::{config, storage::runs::renew};
+use crate::{config, repositories::runs::renew};
 
 use super::{
     Control, Leases,

@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use tokio::{
     sync::mpsc::{self, Sender},
@@ -12,7 +12,10 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     config::Streams,
-    domain::{self, RunId},
+    db::signals::{self, Channel, Signals},
+    domain::{
+        self, CancelReason, Ending, Placement, Refusal, Run, RunId, RunStatus, ThreadStatus, place,
+    },
     proto::{
         self,
         run::v1::{
@@ -23,15 +26,20 @@ use crate::{
             stream_run_response::{self, End},
         },
     },
-    signals::{self, Channel, Signals},
-    storage::{
-        StorageError,
+    repositories::{
         events::{EVENTS_PER_READ, read_events, read_row},
-        runs::{self, Cursor, Filter, NewRun},
+        runs::{
+            self, Cursor, Filter, LockedRun, NewRun, find, find_input, insert, lock_active_run,
+            lock_run, request_stop, set_interrupt, thread_id_of, update_input,
+        },
+        threads::{LockedThread, ensure_thread, lock_thread},
     },
 };
 
-use super::error::parse_id;
+use super::{
+    error::{ServiceError, parse_id},
+    queue::{end, start, supersede},
+};
 
 const DEFAULT_PAGE_SIZE: u16 = 100;
 const MAX_PAGE_SIZE: u16 = 1000;
@@ -123,6 +131,195 @@ fn filter(request: &ListRunsRequest) -> Result<Filter, Status> {
     })
 }
 
+async fn lock_existing(
+    connection: &mut PgConnection,
+    run_id: RunId,
+) -> Result<(LockedThread, LockedRun), ServiceError> {
+    let thread_id = thread_id_of(&mut *connection, run_id)
+        .await?
+        .ok_or(ServiceError::RunNotFound)?;
+
+    let thread = lock_thread(connection, thread_id)
+        .await?
+        .filter(|thread| thread.status != ThreadStatus::Deleted)
+        .ok_or(ServiceError::RunNotFound)?;
+
+    let run = lock_run(connection, run_id)
+        .await?
+        .ok_or(ServiceError::RunNotFound)?;
+
+    Ok((thread, run))
+}
+
+async fn read(connection: &mut PgConnection, run_id: RunId) -> Result<Run, ServiceError> {
+    find(connection, run_id)
+        .await?
+        .ok_or(ServiceError::RunNotFound)
+}
+
+async fn create(pool: &PgPool, run: NewRun) -> Result<(Run, bool), ServiceError> {
+    let mut transaction = pool.begin().await?;
+
+    ensure_thread(&mut transaction, run.thread_id).await?;
+
+    let thread = lock_thread(&mut transaction, run.thread_id)
+        .await?
+        .filter(|thread| thread.status != ThreadStatus::Deleted)
+        .ok_or(ServiceError::ThreadNotFound)?;
+
+    if let Some(existing) = find(&mut transaction, run.id).await? {
+        if existing.thread_id != run.thread_id {
+            return Err(ServiceError::RunOnOtherThread);
+        }
+
+        return Ok((existing, false));
+    }
+
+    let active = lock_active_run(&mut transaction, run.thread_id).await?;
+    let placement = place(
+        thread.status,
+        thread.interrupted_by,
+        active.as_ref().map(|active| active.yields),
+        run.multitask_strategy,
+        run.yields,
+        run.interrupted_by,
+    )
+    .map_err(|refusal| match refusal {
+        Refusal::Changed => ServiceError::ThreadChanged {
+            status: thread.status,
+            interrupted_by: thread.interrupted_by,
+        },
+        Refusal::NotIdle => ServiceError::ThreadNotIdle {
+            status: thread.status,
+            active_run_id: active.as_ref().map(|active| active.id),
+        },
+        Refusal::NotFound => ServiceError::ThreadNotFound,
+    })?;
+
+    if !insert(&mut transaction, &run).await? {
+        return Err(ServiceError::RunOnOtherThread);
+    }
+
+    match (placement, &active) {
+        (Placement::Start, _) => {
+            start(&mut transaction, run.thread_id, run.id, &run.graph_id).await?;
+        }
+        (Placement::Queue { supersede: true }, Some(active)) => {
+            supersede(&mut transaction, active).await?;
+        }
+        (Placement::Queue { .. }, _) => {}
+    }
+
+    let created = read(&mut transaction, run.id).await?;
+
+    transaction.commit().await?;
+
+    Ok((created, true))
+}
+
+async fn update(pool: &PgPool, run_id: RunId, input: Vec<u8>) -> Result<Run, ServiceError> {
+    let mut transaction = pool.begin().await?;
+
+    let (_, run) = lock_existing(&mut transaction, run_id).await?;
+
+    if run.status != RunStatus::Queued {
+        return Err(ServiceError::RunNotQueued);
+    }
+
+    update_input(&mut transaction, run_id, &input).await?;
+
+    let updated = read(&mut transaction, run_id).await?;
+
+    transaction.commit().await?;
+
+    Ok(updated)
+}
+
+async fn send_now(pool: &PgPool, run_id: RunId) -> Result<Run, ServiceError> {
+    let mut transaction = pool.begin().await?;
+
+    let (thread, run) = lock_existing(&mut transaction, run_id).await?;
+
+    if run.status != RunStatus::Queued {
+        return Err(ServiceError::RunNotQueued);
+    }
+
+    if run.yields {
+        return Err(ServiceError::YieldsSentNow);
+    }
+
+    set_interrupt(&mut transaction, run_id).await?;
+
+    match thread.status {
+        ThreadStatus::Busy => {
+            if let Some(active) = lock_active_run(&mut transaction, thread.id).await? {
+                supersede(&mut transaction, &active).await?;
+            }
+        }
+        ThreadStatus::Interrupted => {
+            start(&mut transaction, thread.id, run.id, &run.graph_id).await?;
+        }
+        ThreadStatus::Idle | ThreadStatus::Deleted => {}
+    }
+
+    let sent = read(&mut transaction, run_id).await?;
+
+    transaction.commit().await?;
+
+    Ok(sent)
+}
+
+async fn cancel(pool: &PgPool, run_id: RunId, queued_only: bool) -> Result<Run, ServiceError> {
+    let mut transaction = pool.begin().await?;
+
+    let (_, run) = lock_existing(&mut transaction, run_id).await?;
+
+    if queued_only && run.status != RunStatus::Queued {
+        return Err(ServiceError::RunNotQueued);
+    }
+
+    match run.status {
+        RunStatus::Queued | RunStatus::Pending => {
+            end(
+                &mut transaction,
+                &run,
+                Ending::cancelled(CancelReason::Requested),
+            )
+            .await?;
+        }
+        RunStatus::Running => {
+            request_stop(&mut transaction, run.id, CancelReason::Requested).await?;
+        }
+        RunStatus::Success | RunStatus::Error | RunStatus::Interrupted | RunStatus::Cancelled => {}
+    }
+
+    let cancelled = read(&mut transaction, run_id).await?;
+
+    transaction.commit().await?;
+
+    Ok(cancelled)
+}
+
+async fn get(
+    pool: &PgPool,
+    run_id: RunId,
+    include_input: bool,
+) -> Result<(Run, Option<Vec<u8>>), ServiceError> {
+    let mut connection = pool.acquire().await?;
+
+    let run = find(&mut connection, run_id)
+        .await?
+        .ok_or(ServiceError::RunNotFound)?;
+
+    if !include_input {
+        return Ok((run, None));
+    }
+
+    let input = find_input(&mut connection, run_id).await?;
+
+    Ok((run, input))
+}
+
 type Outbound = Sender<Result<StreamRunResponse, Status>>;
 
 async fn send(outbound: &Outbound, frame: stream_run_response::Frame) -> bool {
@@ -173,8 +370,8 @@ impl RunService {
         loop {
             let row = read_row(&self.pool, run_id, self.streams.events_retention)
                 .await
-                .map_err(StorageError::from)?
-                .ok_or(StorageError::RunNotFound)?;
+                .map_err(ServiceError::from)?
+                .ok_or(ServiceError::RunNotFound)?;
 
             if shown != Some((row.status, row.attempt)) {
                 shown = Some((row.status, row.attempt));
@@ -193,7 +390,7 @@ impl RunService {
             loop {
                 let events = read_events(&self.pool, run_id, after)
                     .await
-                    .map_err(StorageError::from)?;
+                    .map_err(ServiceError::from)?;
                 let more = events.len() == usize::from(EVENTS_PER_READ);
 
                 for event in events {
@@ -210,7 +407,7 @@ impl RunService {
             }
 
             if row.status.is_ended() {
-                let (run, _) = runs::get(&self.pool, run_id, false).await?;
+                let (run, _) = get(&self.pool, run_id, false).await?;
 
                 let end = End {
                     run: Some(run.into()),
@@ -255,7 +452,7 @@ impl run_service_server::RunService for RunService {
             .map(str::to_owned);
 
         let new = new_run(request.into_inner(), traceparent)?;
-        let (run, created) = runs::create(&self.pool, new).await?;
+        let (run, created) = create(&self.pool, new).await?;
 
         Ok(Response::new(CreateRunResponse {
             run: Some(run.into()),
@@ -270,7 +467,7 @@ impl run_service_server::RunService for RunService {
         let request = request.into_inner();
         let run_id = parse_id("run_id", &request.run_id)?;
 
-        let (run, input) = runs::get(&self.pool, run_id, request.include_input).await?;
+        let (run, input) = get(&self.pool, run_id, request.include_input).await?;
 
         Ok(Response::new(GetRunResponse {
             run: Some(run.into()),
@@ -286,7 +483,7 @@ impl run_service_server::RunService for RunService {
 
         let (runs, next) = runs::list(&self.pool, &filter)
             .await
-            .map_err(StorageError::from)?;
+            .map_err(ServiceError::from)?;
 
         Ok(Response::new(ListRunsResponse {
             runs: runs.into_iter().map(proto::run::v1::Run::from).collect(),
@@ -301,7 +498,7 @@ impl run_service_server::RunService for RunService {
         let request = request.into_inner();
         let run_id = parse_id("run_id", &request.run_id)?;
 
-        let run = runs::update(&self.pool, run_id, request.input).await?;
+        let run = update(&self.pool, run_id, request.input).await?;
 
         Ok(Response::new(UpdateRunResponse {
             run: Some(run.into()),
@@ -314,7 +511,7 @@ impl run_service_server::RunService for RunService {
     ) -> Result<Response<SendRunNowResponse>, Status> {
         let run_id = parse_id("run_id", &request.get_ref().run_id)?;
 
-        let run = runs::send_now(&self.pool, run_id).await?;
+        let run = send_now(&self.pool, run_id).await?;
 
         Ok(Response::new(SendRunNowResponse {
             run: Some(run.into()),
@@ -328,7 +525,7 @@ impl run_service_server::RunService for RunService {
         let request = request.into_inner();
         let run_id = parse_id("run_id", &request.run_id)?;
 
-        let run = runs::cancel(&self.pool, run_id, request.queued_only).await?;
+        let run = cancel(&self.pool, run_id, request.queued_only).await?;
 
         Ok(Response::new(CancelRunResponse {
             run: Some(run.into()),

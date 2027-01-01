@@ -17,19 +17,19 @@ pnpm exec nx run-many -t lint format:check test -p agent-runtime
 
 ## Layout
 
-The Rust code keeps its SQL in `storage/`, a file per table, as [River's Rust crate](https://github.com/riverqueue/river/tree/master/rust/riverqueue) does. River keeps its types at the crate root and has no models or services layer; `models/` and `services/` are this crate's own. It follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
+The Rust code keeps its SQL in `repositories/`, a file per table, as [River's Rust crate](https://github.com/riverqueue/river/tree/master/rust/riverqueue) does. Only `repositories/` and `db/` contain SQL: the rules are in `services/`, which opens the transactions and calls `repositories/`. River keeps its types at the crate root and has no domain or services layer; `domain/` and `services/` are this crate's own. It follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
 
-| Path                             | What it holds                                                                                                                                                    |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `proto/agent_runtime/v1/`        | The gRPC contract, a file per resource and a file per service                                                                                                    |
-| `migrations/`                    | The tables, in the `agent_runtime` schema                                                                                                                        |
-| `src/server.rs`                  | Binds the socket, serves the services and stops when the parent closes stdin                                                                                     |
-| `src/models/`                    | Ids, statuses, the run, thread and lease types, and where a new run goes, with no database or gRPC code                                                          |
-| `src/services/`                  | One file per gRPC service: `RunService` with `StreamRun` and the ended runs, `ThreadService`, `CheckpointService` and `WorkerService.Lease`                      |
-| `src/storage.rs`, `src/storage/` | The pool, the migrations, and the SQL on the tables, a file per table: the queue order, promotion, yields, the pause and the one end procedure live in `runs.rs` |
-| `src/worker/`                    | The lease rules and background loops: the held leases, closing a lease, the heartbeat, fail-stop, cancels and the sweep                                          |
-| `src/signals.rs`                 | Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                                                                                                         |
-| `tests/integration/`             | One test program that starts the server on a temporary socket against a test database                                                                            |
+| Path                               | What it holds                                                                                                                                                                                                                                               |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `proto/agent_runtime/<domain>/v1/` | The gRPC contract, a package per domain (`thread`, `run`, `checkpoint`, `worker`), with a file per resource and a file per service                                                                                                                          |
+| `migrations/`                      | The tables, in the `agent_runtime` schema                                                                                                                                                                                                                   |
+| `src/server.rs`                    | Binds the socket, serves the services and stops when the parent closes stdin                                                                                                                                                                                |
+| `src/db.rs`, `src/db/`             | The pool, the migrations, and `signals.rs`: Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                                                                                                                                                        |
+| `src/domain/`                      | Ids, statuses, the run, thread and lease types, how a run ends, and where a new run goes, with no database or gRPC code                                                                                                                                     |
+| `src/repositories/`                | The SQL on the tables, a file per table, with `checkpoint_blobs` in `checkpoints.rs` and the queue order in `runs.rs`. It makes no decisions, and each write sends its own notices                                                                          |
+| `src/services/`                    | One file per gRPC service: `RunService` with `StreamRun`, `ThreadService`, `CheckpointService`, and `WorkerService` with `Lease` and the run ends; `queue.rs` holds what they share: starting a run, promotion, yields, the pause and the one end procedure |
+| `src/services/worker/`             | The lease rules and background loops: the held leases, closing a lease, the heartbeat, fail-stop, cancels and the sweep                                                                                                                                     |
+| `tests/integration/`               | One test program that starts the server on a temporary socket against a test database                                                                                                                                                                       |
 
 ## Libraries
 
@@ -42,7 +42,7 @@ The Rust code keeps its SQL in `storage/`, a file per table, as [River's Rust cr
 
 ## Attribution
 
-`src/storage/checkpoints.rs` ports the delta channel history query of [`langgraph-checkpoint-postgres`](https://github.com/langchain-ai/langgraph/tree/main/libs/checkpoint-postgres) 3.2.1 to this crate's tables. That code is under the MIT License:
+`src/repositories/checkpoints.rs` and `src/services/checkpoint.rs` port the delta channel history query of [`langgraph-checkpoint-postgres`](https://github.com/langchain-ai/langgraph/tree/main/libs/checkpoint-postgres) 3.2.1 to this crate's tables. That code is under the MIT License:
 
 ```text
 MIT License

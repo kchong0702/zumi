@@ -4,13 +4,39 @@ use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
 use tracing::error;
 
-use crate::{
-    domain::{RunId, ThreadStatus},
-    storage::StorageError,
-    worker::WorkerError,
-};
+use crate::domain::{RunId, ThreadStatus};
+
+use super::worker::WorkerError;
 
 const ERROR_DOMAIN: &str = "agent-runtime";
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ServiceError {
+    #[error("the run was not found")]
+    RunNotFound,
+    #[error("the run id belongs to a run on another thread")]
+    RunOnOtherThread,
+    #[error("the thread was not found")]
+    ThreadNotFound,
+    #[error("the thread is {}", status.as_str())]
+    ThreadNotIdle {
+        status: ThreadStatus,
+        active_run_id: Option<RunId>,
+    },
+    #[error("the thread is not interrupted by the given run")]
+    ThreadChanged {
+        status: ThreadStatus,
+        interrupted_by: Option<RunId>,
+    },
+    #[error("the run is not queued")]
+    RunNotQueued,
+    #[error("a run that yields can't be sent now")]
+    YieldsSentNow,
+    #[error("{0}")]
+    InvalidArgument(&'static str),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
 
 fn failure(
     code: Code,
@@ -67,33 +93,33 @@ pub(crate) fn parse_id<T: FromStr>(field: &str, text: &str) -> Result<T, Status>
         .map_err(|_| Status::invalid_argument(format!("{field} must be a UUID")))
 }
 
-impl From<StorageError> for Status {
-    fn from(error: StorageError) -> Self {
+impl From<ServiceError> for Status {
+    fn from(error: ServiceError) -> Self {
         let message = error.to_string();
 
         match error {
-            StorageError::RunNotFound => failure(Code::NotFound, "RUN_NOT_FOUND", message, []),
-            StorageError::RunOnOtherThread => {
+            ServiceError::RunNotFound => failure(Code::NotFound, "RUN_NOT_FOUND", message, []),
+            ServiceError::RunOnOtherThread => {
                 failure(Code::AlreadyExists, "RUN_ON_OTHER_THREAD", message, [])
             }
-            StorageError::ThreadNotFound => {
+            ServiceError::ThreadNotFound => {
                 failure(Code::NotFound, "THREAD_NOT_FOUND", message, [])
             }
-            StorageError::ThreadNotIdle {
+            ServiceError::ThreadNotIdle {
                 status,
                 active_run_id,
             } => thread_not_idle(message, status, active_run_id),
-            StorageError::ThreadChanged {
+            ServiceError::ThreadChanged {
                 status,
                 interrupted_by,
             } => thread_changed(message, status, interrupted_by),
-            StorageError::RunNotQueued => {
+            ServiceError::RunNotQueued => {
                 failure(Code::FailedPrecondition, "RUN_NOT_QUEUED", message, [])
             }
-            StorageError::YieldsSentNow | StorageError::InvalidArgument(_) => {
+            ServiceError::YieldsSentNow | ServiceError::InvalidArgument(_) => {
                 Status::invalid_argument(message)
             }
-            StorageError::Database(error) => database_failure(&error),
+            ServiceError::Database(error) => database_failure(&error),
         }
     }
 }

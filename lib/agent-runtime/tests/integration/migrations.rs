@@ -1,6 +1,6 @@
 use std::process::Stdio;
 
-use agent_runtime::{server, storage};
+use agent_runtime::{db, server};
 use sqlx::{
     ConnectOptions, PgPool,
     migrate::Migrator,
@@ -52,10 +52,10 @@ async fn migrating_twice_then_undoing_leaves_no_tables(
 ) {
     let socket_dir = tempfile::tempdir().unwrap();
     let config = config(socket_dir.path().join("rt.sock"));
-    let pool = storage::connect(options, &config.database);
+    let pool = db::connect(options, &config.database);
 
-    storage::migrate(&pool, SCHEMA).await.unwrap();
-    storage::migrate(&pool, SCHEMA).await.unwrap();
+    db::migrate(&pool, SCHEMA).await.unwrap();
+    db::migrate(&pool, SCHEMA).await.unwrap();
 
     let migrated = tables(&pool).await;
 
@@ -82,7 +82,7 @@ async fn the_runtime_refuses_a_database_missing_a_migration(
 ) {
     let socket_dir = tempfile::tempdir().unwrap();
     let config = config(socket_dir.path().join("rt.sock"));
-    let pool = storage::connect(options, &config.database);
+    let pool = db::connect(options, &config.database);
 
     sqlx::query("CREATE SCHEMA agent_runtime")
         .execute(&pool)
@@ -108,9 +108,9 @@ async fn the_binary_serves_a_newer_schema_and_exits_with_its_parent(
     let socket = socket_dir.path().join("rt.sock");
     let config = config(socket.clone());
     let url = options.to_url_lossy();
-    let pool = storage::connect(options, &config.database);
+    let pool = db::connect(options, &config.database);
 
-    storage::migrate(&pool, SCHEMA).await.unwrap();
+    db::migrate(&pool, SCHEMA).await.unwrap();
 
     sqlx::query(
         "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \

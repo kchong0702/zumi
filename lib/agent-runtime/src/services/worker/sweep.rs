@@ -5,7 +5,11 @@ use tracing::warn;
 
 use crate::{
     config::{self, Streams},
-    storage::{events::prune_events, runs::expired, threads::purge_deleted_threads},
+    repositories::{
+        events::prune_events,
+        runs::expired,
+        threads::{lock_purgeable_threads, purge},
+    },
 };
 
 use super::{
@@ -19,6 +23,16 @@ async fn expire_leases(pool: &PgPool, settings: &config::Leases) -> Result<(), W
     }
 
     Ok(())
+}
+
+async fn purge_deleted_threads(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+
+    let thread_ids = lock_purgeable_threads(&mut transaction).await?;
+
+    purge(&mut transaction, &thread_ids).await?;
+
+    transaction.commit().await
 }
 
 pub(crate) async fn sweep(

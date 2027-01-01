@@ -1,18 +1,14 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use serde_json::{Map, Value};
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use serde_json::Value;
+use sqlx::{PgConnection, PgPool};
 
 use crate::{
-    domain::{RunId, ThreadId, ThreadStatus},
-    proto::checkpoint::v1::{
-        Blob, ChannelHistory, CheckpointTuple, PendingWrite, PutCheckpoint, TypedValue,
-    },
+    domain::{RunId, ThreadId},
+    proto::checkpoint::v1::{Blob, CheckpointTuple, PendingWrite, TypedValue},
 };
 
-use super::{StorageError, threads::ensure_thread};
-
-const PAGE_SIZE: i64 = 1024;
+pub(crate) const PAGE_SIZE: i64 = 1024;
 
 #[derive(Debug, Clone)]
 pub(crate) struct CheckpointRow {
@@ -35,116 +31,31 @@ pub(crate) struct ListFilter {
     pub limit: Option<i64>,
 }
 
-#[derive(Debug, Default)]
-enum Position {
-    #[default]
-    Unstarted,
-    At(String),
-    Finished,
+#[derive(Debug, Clone)]
+pub(crate) struct NewCheckpoint<'a> {
+    pub checkpoint_ns: &'a str,
+    pub checkpoint_id: &'a str,
+    pub parent_checkpoint_id: Option<&'a str>,
+    pub checkpoint: &'a TypedValue,
+    pub channel_versions: Value,
+    pub metadata: Value,
+    pub blobs: &'a [Blob],
 }
 
-#[derive(Debug, Default)]
-struct Walk {
-    versions: HashMap<String, Option<String>>,
-    seeded: HashSet<String>,
-    chain: Vec<String>,
-    position: Position,
-    seed_version: Option<String>,
+#[derive(Debug, Clone)]
+pub(crate) struct WalkRow {
+    pub checkpoint_id: String,
+    pub parent_checkpoint_id: Option<String>,
+    pub seq: i64,
+    pub channel: String,
+    pub version: Option<String>,
+    pub seeded: bool,
 }
 
-impl Walk {
-    fn advance(&mut self, target: &str, parents: &HashMap<String, Option<String>>) {
-        let mut next = match std::mem::take(&mut self.position) {
-            Position::Finished => {
-                self.position = Position::Finished;
-                return;
-            }
-            Position::At(checkpoint_id) => Some(checkpoint_id),
-            Position::Unstarted => match parents.get(target) {
-                Some(parent) => parent.clone(),
-                None => return,
-            },
-        };
-
-        while let Some(checkpoint_id) = next.take() {
-            let Some(parent) = parents.get(&checkpoint_id) else {
-                self.position = Position::At(checkpoint_id);
-                return;
-            };
-
-            if self.seeded.contains(&checkpoint_id) {
-                self.seed_version = self.versions.get(&checkpoint_id).cloned().flatten();
-                self.chain.push(checkpoint_id);
-                break;
-            }
-
-            self.chain.push(checkpoint_id);
-            next.clone_from(parent);
-        }
-
-        self.position = Position::Finished;
-    }
-
-    fn finished(&self) -> bool {
-        matches!(self.position, Position::Finished)
-    }
-}
-
-fn json_object(bytes: &[u8], invalid: &'static str) -> Result<Value, StorageError> {
-    serde_json::from_slice::<Map<String, Value>>(bytes)
-        .map(Value::Object)
-        .map_err(|_| StorageError::InvalidArgument(invalid))
-}
-
-async fn share_unleased(
+pub(crate) async fn find_latest_writer(
     connection: &mut PgConnection,
     thread_id: ThreadId,
-) -> Result<Option<ThreadStatus>, StorageError> {
-    let thread = sqlx::query!(
-        r#"
-            SELECT t.status AS "status: ThreadStatus",
-                (
-                    SELECT r.id FROM runs r
-                    WHERE r.thread_id = t.id AND r.status IN ('pending', 'running')
-                ) AS "active_run_id: RunId"
-            FROM threads t
-            WHERE t.id = $1
-            FOR SHARE OF t
-        "#,
-        thread_id as ThreadId
-    )
-    .fetch_optional(connection)
-    .await?;
-
-    match thread {
-        Some(thread) if thread.status == ThreadStatus::Busy => Err(StorageError::ThreadNotIdle {
-            status: thread.status,
-            active_run_id: thread.active_run_id,
-        }),
-        thread => Ok(thread.map(|thread| thread.status)),
-    }
-}
-
-pub(crate) async fn begin_unleased(
-    pool: &PgPool,
-    thread_id: ThreadId,
-) -> Result<Transaction<'static, Postgres>, StorageError> {
-    let mut transaction = pool.begin().await?;
-
-    ensure_thread(&mut transaction, thread_id).await?;
-
-    if share_unleased(&mut transaction, thread_id).await? == Some(ThreadStatus::Deleted) {
-        return Err(StorageError::ThreadNotFound);
-    }
-
-    Ok(transaction)
-}
-
-pub(crate) async fn resuming(
-    connection: &mut PgConnection,
-    thread_id: ThreadId,
-    run_id: RunId,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Option<RunId>, sqlx::Error> {
     let writer = sqlx::query_scalar!(
         r#"
             SELECT run_id AS "run_id: RunId"
@@ -158,7 +69,7 @@ pub(crate) async fn resuming(
     .fetch_optional(connection)
     .await?;
 
-    Ok(writer.flatten() == Some(run_id))
+    Ok(writer.flatten())
 }
 
 pub(crate) async fn load(
@@ -293,24 +204,8 @@ pub(crate) async fn put_checkpoint(
     connection: &mut PgConnection,
     thread_id: ThreadId,
     run_id: Option<RunId>,
-    checkpoint: &PutCheckpoint,
-) -> Result<(), StorageError> {
-    if checkpoint.checkpoint_id.is_empty() {
-        return Err(StorageError::InvalidArgument(
-            "checkpoint_id must not be empty",
-        ));
-    }
-
-    let value = checkpoint
-        .checkpoint
-        .as_ref()
-        .ok_or(StorageError::InvalidArgument("checkpoint is missing"))?;
-    let channel_versions = json_object(
-        &checkpoint.channel_versions,
-        "channel_versions must be a JSON object",
-    )?;
-    let metadata = json_object(&checkpoint.metadata, "metadata must be a JSON object")?;
-
+    checkpoint: &NewCheckpoint<'_>,
+) -> Result<(), sqlx::Error> {
     let channels: Vec<&str> = checkpoint
         .blobs
         .iter()
@@ -367,10 +262,10 @@ pub(crate) async fn put_checkpoint(
         checkpoint.checkpoint_id,
         checkpoint.parent_checkpoint_id,
         run_id as Option<RunId>,
-        value.r#type,
-        value.value,
-        channel_versions,
-        metadata
+        checkpoint.checkpoint.r#type,
+        checkpoint.checkpoint.value,
+        checkpoint.channel_versions,
+        checkpoint.metadata
     )
     .execute(connection)
     .await?;
@@ -406,35 +301,7 @@ pub(crate) async fn delete_thread_checkpoints(
     Ok(())
 }
 
-pub(crate) async fn put_unleased(
-    pool: &PgPool,
-    thread_id: ThreadId,
-    checkpoint: &PutCheckpoint,
-) -> Result<(), StorageError> {
-    let mut transaction = begin_unleased(pool, thread_id).await?;
-
-    put_checkpoint(&mut transaction, thread_id, None, checkpoint).await?;
-
-    transaction.commit().await?;
-
-    Ok(())
-}
-
-pub(crate) async fn delete_unleased(
-    pool: &PgPool,
-    thread_id: ThreadId,
-) -> Result<(), StorageError> {
-    let mut transaction = pool.begin().await?;
-
-    share_unleased(&mut transaction, thread_id).await?;
-    delete_thread_checkpoints(&mut transaction, thread_id).await?;
-
-    transaction.commit().await?;
-
-    Ok(())
-}
-
-async fn target(
+pub(crate) async fn target(
     pool: &PgPool,
     thread_id: ThreadId,
     checkpoint_ns: &str,
@@ -459,100 +326,53 @@ async fn target(
     Ok(target.map(|target| (target.checkpoint_id, target.seq)))
 }
 
-async fn walk(
+pub(crate) async fn walk_page(
     pool: &PgPool,
     thread_id: ThreadId,
     checkpoint_ns: &str,
-    (target, target_seq): (&str, i64),
+    cursor: i64,
     channels: &[String],
-) -> Result<HashMap<String, Walk>, sqlx::Error> {
-    let mut walks: HashMap<String, Walk> = channels
-        .iter()
-        .map(|channel| (channel.clone(), Walk::default()))
-        .collect();
-    let mut parents = HashMap::new();
-    let mut cursor = target_seq;
-
-    loop {
-        let page = sqlx::query!(
-            r#"
-                SELECT c.checkpoint_id, c.parent_checkpoint_id, c.seq,
-                    ch.channel AS "channel!", c.channel_versions ->> ch.channel AS version,
-                    EXISTS (
-                        SELECT 1 FROM checkpoint_blobs b
-                        WHERE b.thread_id = $1 AND b.checkpoint_ns = $2
-                            AND b.channel = ch.channel
-                            AND b.version = c.channel_versions ->> ch.channel
-                            AND b.type <> 'empty'
-                    ) AS "seeded!"
-                FROM (
-                    SELECT checkpoint_id, parent_checkpoint_id, seq, channel_versions
-                    FROM checkpoints
-                    WHERE thread_id = $1 AND checkpoint_ns = $2 AND seq <= $3
-                    ORDER BY seq DESC
-                    LIMIT $4
-                ) AS c
-                CROSS JOIN unnest($5::text[]) AS ch (channel)
-                ORDER BY c.seq DESC
-            "#,
-            thread_id as ThreadId,
-            checkpoint_ns,
-            cursor,
-            PAGE_SIZE,
-            channels
-        )
-        .fetch_all(pool)
-        .await?;
-
-        let mut oldest = None;
-        let mut checkpoints = 0;
-
-        for row in page {
-            if parents
-                .insert(row.checkpoint_id.clone(), row.parent_checkpoint_id)
-                .is_none()
-            {
-                checkpoints += 1;
-            }
-
-            if let Some(walk) = walks.get_mut(&row.channel) {
-                if row.seeded {
-                    walk.seeded.insert(row.checkpoint_id.clone());
-                }
-
-                walk.versions.insert(row.checkpoint_id, row.version);
-            }
-
-            oldest = Some(row.seq);
-        }
-
-        for walk in walks.values_mut() {
-            walk.advance(target, &parents);
-        }
-
-        match oldest {
-            Some(seq) if checkpoints == PAGE_SIZE && !walks.values().all(Walk::finished) => {
-                cursor = seq - 1;
-            }
-            _ => return Ok(walks),
-        }
-    }
+) -> Result<Vec<WalkRow>, sqlx::Error> {
+    sqlx::query_as!(
+        WalkRow,
+        r#"
+            SELECT c.checkpoint_id, c.parent_checkpoint_id, c.seq,
+                ch.channel AS "channel!", c.channel_versions ->> ch.channel AS version,
+                EXISTS (
+                    SELECT 1 FROM checkpoint_blobs b
+                    WHERE b.thread_id = $1 AND b.checkpoint_ns = $2
+                        AND b.channel = ch.channel
+                        AND b.version = c.channel_versions ->> ch.channel
+                        AND b.type <> 'empty'
+                ) AS "seeded!"
+            FROM (
+                SELECT checkpoint_id, parent_checkpoint_id, seq, channel_versions
+                FROM checkpoints
+                WHERE thread_id = $1 AND checkpoint_ns = $2 AND seq <= $3
+                ORDER BY seq DESC
+                LIMIT $4
+            ) AS c
+            CROSS JOIN unnest($5::text[]) AS ch (channel)
+            ORDER BY c.seq DESC
+        "#,
+        thread_id as ThreadId,
+        checkpoint_ns,
+        cursor,
+        PAGE_SIZE,
+        channels
+    )
+    .fetch_all(pool)
+    .await
 }
 
-async fn load_writes(
+pub(crate) async fn load_writes(
     pool: &PgPool,
     thread_id: ThreadId,
     checkpoint_ns: &str,
-    walks: &HashMap<String, Walk>,
+    chains: &[(&str, &str)],
 ) -> Result<HashMap<(String, String), Vec<PendingWrite>>, sqlx::Error> {
-    let (write_channels, write_checkpoints): (Vec<&str>, Vec<&str>) = walks
-        .iter()
-        .flat_map(|(channel, walk)| {
-            walk.chain
-                .iter()
-                .map(move |checkpoint_id| (channel.as_str(), checkpoint_id.as_str()))
-        })
-        .unzip();
+    let (write_channels, write_checkpoints): (Vec<&str>, Vec<&str>) =
+        chains.iter().copied().unzip();
 
     let mut writes = sqlx::query!(
         r#"
@@ -591,20 +411,13 @@ async fn load_writes(
     Ok(writes_at)
 }
 
-async fn load_seeds(
+pub(crate) async fn load_seeds(
     pool: &PgPool,
     thread_id: ThreadId,
     checkpoint_ns: &str,
-    walks: &HashMap<String, Walk>,
+    seeds: &[(&str, &str)],
 ) -> Result<HashMap<(String, String), TypedValue>, sqlx::Error> {
-    let (seed_channels, seed_versions): (Vec<&str>, Vec<&str>) = walks
-        .iter()
-        .filter_map(|(channel, walk)| {
-            walk.seed_version
-                .as_deref()
-                .map(|version| (channel.as_str(), version))
-        })
-        .unzip();
+    let (seed_channels, seed_versions): (Vec<&str>, Vec<&str>) = seeds.iter().copied().unzip();
 
     Ok(sqlx::query!(
         r#"
@@ -632,55 +445,4 @@ async fn load_seeds(
         )
     })
     .collect())
-}
-
-pub(crate) async fn history(
-    pool: &PgPool,
-    thread_id: ThreadId,
-    checkpoint_ns: &str,
-    checkpoint_id: Option<&str>,
-    channels: &[String],
-) -> Result<HashMap<String, ChannelHistory>, sqlx::Error> {
-    let Some((target_id, target_seq)) =
-        target(pool, thread_id, checkpoint_ns, checkpoint_id).await?
-    else {
-        return Ok(channels
-            .iter()
-            .map(|channel| (channel.clone(), ChannelHistory::default()))
-            .collect());
-    };
-
-    let walks = walk(
-        pool,
-        thread_id,
-        checkpoint_ns,
-        (&target_id, target_seq),
-        channels,
-    )
-    .await?;
-
-    let mut writes_at = load_writes(pool, thread_id, checkpoint_ns, &walks).await?;
-    let seeds = load_seeds(pool, thread_id, checkpoint_ns, &walks).await?;
-
-    Ok(walks
-        .into_iter()
-        .map(|(channel, walk)| {
-            let seed = walk
-                .seed_version
-                .and_then(|version| seeds.get(&(channel.clone(), version)).cloned());
-
-            let writes = walk
-                .chain
-                .iter()
-                .rev()
-                .flat_map(|checkpoint_id| {
-                    writes_at
-                        .remove(&(channel.clone(), checkpoint_id.clone()))
-                        .unwrap_or_default()
-                })
-                .collect();
-
-            (channel, ChannelHistory { seed, writes })
-        })
-        .collect())
 }

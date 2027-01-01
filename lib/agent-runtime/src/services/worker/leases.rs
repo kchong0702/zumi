@@ -3,14 +3,17 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     domain::{CancelReason, Lease, RunId, ThreadId},
     proto::worker::v1::lease_response::Leased,
-    storage::runs,
+    repositories::{
+        checkpoints::find_latest_writer,
+        runs::{self, ClaimedRun, find, steered},
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +37,31 @@ pub(crate) struct Claim {
     pub thread_id: ThreadId,
     pub leased: Leased,
     pub control: UnboundedReceiver<Control>,
+}
+
+async fn leased(connection: &mut PgConnection, claimed: ClaimedRun) -> Result<Leased, sqlx::Error> {
+    let ClaimedRun {
+        lease,
+        thread_id,
+        input,
+    } = claimed;
+
+    let run = find(&mut *connection, lease.run_id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let resuming = find_latest_writer(&mut *connection, thread_id).await? == Some(lease.run_id);
+    let steered = if lease.attempt > 1 {
+        steered(&mut *connection, lease.run_id).await?
+    } else {
+        Vec::new()
+    };
+
+    Ok(Leased {
+        run: Some(run.into()),
+        input,
+        resuming,
+        steered,
+    })
 }
 
 #[derive(Clone, Default)]
@@ -156,7 +184,7 @@ impl Leases {
 
         let lease = claimed.lease;
         let thread_id = claimed.thread_id;
-        let leased = runs::leased(&mut transaction, claimed).await?;
+        let leased = leased(&mut transaction, claimed).await?;
 
         let control = self.hold(lease);
 

@@ -1,5 +1,6 @@
 mod checkpoint;
 mod error;
+mod queue;
 mod run;
 mod thread;
 mod worker;

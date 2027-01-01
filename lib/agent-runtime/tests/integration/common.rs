@@ -5,6 +5,7 @@ use std::{
 
 use agent_runtime::{
     config::{Config, Database, Environment, Leases, Server, Streams, Worker},
+    db,
     proto::{
         checkpoint::v1::checkpoint_service_client::CheckpointServiceClient,
         run::v1::{
@@ -20,7 +21,7 @@ use agent_runtime::{
             worker_service_client::WorkerServiceClient,
         },
     },
-    server, storage,
+    server,
 };
 use secrecy::SecretString;
 use sqlx::{ConnectOptions, PgConnection, PgPool, postgres::PgConnectOptions};
@@ -290,9 +291,9 @@ impl Runtime {
         let socket_dir = tempfile::tempdir().unwrap();
         let mut config = config(socket_dir.path().join("rt.sock"));
         change(&mut config);
-        let pool = storage::connect(options, &config.database);
+        let pool = db::connect(options, &config.database);
 
-        storage::migrate(&pool, SCHEMA).await.unwrap();
+        db::migrate(&pool, SCHEMA).await.unwrap();
 
         let socket = config.server.socket.clone();
         let (stop, stopped) = oneshot::channel::<()>();

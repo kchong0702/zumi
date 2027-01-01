@@ -23,6 +23,7 @@ use tracing::{info, warn};
 
 use crate::{
     config::Config,
+    db::{self, signals::Signals},
     proto::{
         checkpoint::v1::checkpoint_service_server::CheckpointServiceServer,
         run::v1::run_service_server::RunServiceServer,
@@ -30,8 +31,6 @@ use crate::{
         worker::v1::worker_service_server::WorkerServiceServer,
     },
     services::{CheckpointService, RunService, ThreadService, WorkerService},
-    signals::Signals,
-    storage,
 };
 
 const SOCKET_MODE: u32 = 0o600;
@@ -88,7 +87,7 @@ pub async fn serve(
     let shutdown_timeout = config.server.shutdown_timeout;
     let max_message_size = config.server.max_message_size;
 
-    storage::check_migrations(&pool).await?;
+    db::check_migrations(&pool).await?;
 
     let tasks = TaskTracker::new();
     let stopping = CancellationToken::new();

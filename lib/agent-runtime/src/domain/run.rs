@@ -109,6 +109,29 @@ pub struct Run {
     pub ended_at: Option<OffsetDateTime>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ending {
+    pub status: RunStatus,
+    pub cancel_reason: Option<CancelReason>,
+    pub taken_by: Option<RunId>,
+    pub error_code: Option<String>,
+    pub error: Option<String>,
+    pub result: Option<Vec<u8>>,
+}
+
+impl Ending {
+    pub(crate) fn cancelled(reason: CancelReason) -> Self {
+        Self {
+            status: RunStatus::Cancelled,
+            cancel_reason: Some(reason),
+            taken_by: None,
+            error_code: None,
+            error: None,
+            result: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Placement {
     Start,

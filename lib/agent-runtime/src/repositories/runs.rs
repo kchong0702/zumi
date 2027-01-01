@@ -4,20 +4,9 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 
 use crate::{
-    domain::{
-        CancelReason, Lease, MultitaskStrategy, Placement, Refusal, Run, RunId, RunStatus,
-        ThreadId, ThreadStatus, place,
-    },
-    proto::{
-        run::v1::{Event, TakenRun},
-        worker::v1::lease_response::Leased,
-    },
-    signals::{self, Channel},
-};
-
-use super::{
-    StorageError, checkpoints, events,
-    threads::{LockedThread, ensure_thread, lock_thread, purge, set_thread},
+    db::signals::{self, Channel},
+    domain::{CancelReason, Ending, Lease, MultitaskStrategy, Run, RunId, RunStatus, ThreadId},
+    proto::run::v1::TakenRun,
 };
 
 const NANOS_PER_MICRO: i128 = 1_000;
@@ -79,27 +68,18 @@ pub(crate) struct NewRun {
     pub traceparent: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Ending {
-    pub status: RunStatus,
-    pub cancel_reason: Option<CancelReason>,
-    pub taken_by: Option<RunId>,
-    pub error_code: Option<String>,
-    pub error: Option<String>,
-    pub result: Option<Vec<u8>>,
+#[derive(Debug, Clone)]
+pub(crate) struct QueuedRun {
+    pub id: RunId,
+    pub graph_id: String,
+    pub multitask_strategy: MultitaskStrategy,
 }
 
-impl Ending {
-    pub(crate) fn cancelled(reason: CancelReason) -> Self {
-        Self {
-            status: RunStatus::Cancelled,
-            cancel_reason: Some(reason),
-            taken_by: None,
-            error_code: None,
-            error: None,
-            result: None,
-        }
-    }
+#[derive(Debug, Clone)]
+pub(crate) struct QueuedSteer {
+    pub id: RunId,
+    pub graph_id: String,
+    pub input: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -206,9 +186,8 @@ pub(crate) async fn lock_unended_runs(
     .await
 }
 
-pub(crate) async fn start(
+pub(crate) async fn set_pending(
     connection: &mut PgConnection,
-    thread_id: ThreadId,
     run_id: RunId,
     graph_id: &str,
 ) -> Result<(), sqlx::Error> {
@@ -219,18 +198,16 @@ pub(crate) async fn start(
     .execute(&mut *connection)
     .await?;
 
-    set_thread(connection, thread_id, ThreadStatus::Busy, None).await?;
-
     signals::notify(connection, Channel::Pending, graph_id).await?;
     signals::notify(connection, Channel::Events, &run_id.to_string()).await
 }
 
-pub(crate) async fn promote(
+pub(crate) async fn lock_next_queued(
     connection: &mut PgConnection,
     thread_id: ThreadId,
-    paused_by: Option<RunId>,
-) -> Result<(), sqlx::Error> {
-    let head = sqlx::query!(
+) -> Result<Option<QueuedRun>, sqlx::Error> {
+    sqlx::query_as!(
+        QueuedRun,
         r#"
             SELECT id AS "id: RunId", graph_id,
                 multitask_strategy AS "multitask_strategy: MultitaskStrategy"
@@ -242,32 +219,15 @@ pub(crate) async fn promote(
         "#,
         thread_id as ThreadId
     )
-    .fetch_optional(&mut *connection)
-    .await?;
-
-    match (head, paused_by) {
-        (Some(head), None) => start(connection, thread_id, head.id, &head.graph_id).await,
-        (Some(head), Some(_)) if head.multitask_strategy == MultitaskStrategy::Interrupt => {
-            start(connection, thread_id, head.id, &head.graph_id).await
-        }
-        (_, Some(paused_by)) => {
-            set_thread(
-                connection,
-                thread_id,
-                ThreadStatus::Interrupted,
-                Some(paused_by),
-            )
-            .await
-        }
-        (None, None) => set_thread(connection, thread_id, ThreadStatus::Idle, None).await,
-    }
+    .fetch_optional(connection)
+    .await
 }
 
-pub(crate) async fn end(
+pub(crate) async fn set_ended(
     connection: &mut PgConnection,
     run: &LockedRun,
-    ending: Ending,
-) -> Result<(), sqlx::Error> {
+    ending: &Ending,
+) -> Result<bool, sqlx::Error> {
     let ended = sqlx::query!(
         r#"
             UPDATE runs
@@ -299,19 +259,13 @@ pub(crate) async fn end(
     .rows_affected();
 
     if ended == 0 {
-        return Ok(());
+        return Ok(false);
     }
 
     signals::notify(connection, Channel::RunEnds, &run.graph_id).await?;
     signals::notify(connection, Channel::Events, &run.id.to_string()).await?;
 
-    if run.status.is_active() {
-        let paused_by = (ending.status == RunStatus::Interrupted).then_some(run.id);
-
-        promote(connection, run.thread_id, paused_by).await?;
-    }
-
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) async fn request_stop(
@@ -337,9 +291,9 @@ pub(crate) async fn request_stop(
     signals::notify(connection, Channel::Cancels, &run_id.to_string()).await
 }
 
-pub(crate) async fn step_aside(
+pub(crate) async fn set_queued(
     connection: &mut PgConnection,
-    run: &LockedRun,
+    run_id: RunId,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
         r#"
@@ -348,32 +302,12 @@ pub(crate) async fn step_aside(
                 drains = drains + CASE WHEN status = 'running' THEN 1 ELSE 0 END
             WHERE id = $1
         "#,
-        run.id as RunId
+        run_id as RunId
     )
     .execute(&mut *connection)
     .await?;
 
-    signals::notify(connection, Channel::Events, &run.id.to_string()).await?;
-
-    promote(connection, run.thread_id, None).await
-}
-
-pub(crate) async fn supersede(
-    connection: &mut PgConnection,
-    active: &LockedRun,
-) -> Result<(), sqlx::Error> {
-    match active.status {
-        RunStatus::Pending if active.yields => step_aside(connection, active).await,
-        RunStatus::Pending => {
-            end(
-                connection,
-                active,
-                Ending::cancelled(CancelReason::Superseded),
-            )
-            .await
-        }
-        _ => request_stop(connection, active.id, CancelReason::Superseded).await,
-    }
+    signals::notify(connection, Channel::Events, &run_id.to_string()).await
 }
 
 pub(crate) async fn thread_id_of(
@@ -388,7 +322,10 @@ pub(crate) async fn thread_id_of(
     .await
 }
 
-async fn insert(connection: &mut PgConnection, run: &NewRun) -> Result<bool, sqlx::Error> {
+pub(crate) async fn insert(
+    connection: &mut PgConnection,
+    run: &NewRun,
+) -> Result<bool, sqlx::Error> {
     let inserted = sqlx::query!(
         r#"
             INSERT INTO runs (id, thread_id, graph_id, status, multitask_strategy, yields, input,
@@ -411,214 +348,43 @@ async fn insert(connection: &mut PgConnection, run: &NewRun) -> Result<bool, sql
     Ok(inserted == 1)
 }
 
-async fn lock_existing(
+pub(crate) async fn update_input(
     connection: &mut PgConnection,
     run_id: RunId,
-) -> Result<(LockedThread, LockedRun), StorageError> {
-    let thread_id = thread_id_of(&mut *connection, run_id)
-        .await?
-        .ok_or(StorageError::RunNotFound)?;
-
-    let thread = lock_thread(connection, thread_id)
-        .await?
-        .filter(|thread| thread.status != ThreadStatus::Deleted)
-        .ok_or(StorageError::RunNotFound)?;
-
-    let run = lock_run(connection, run_id)
-        .await?
-        .ok_or(StorageError::RunNotFound)?;
-
-    Ok((thread, run))
-}
-
-async fn read(connection: &mut PgConnection, run_id: RunId) -> Result<Run, StorageError> {
-    find(connection, run_id)
-        .await?
-        .ok_or(StorageError::RunNotFound)
-}
-
-pub(crate) async fn create(pool: &PgPool, run: NewRun) -> Result<(Run, bool), StorageError> {
-    let mut transaction = pool.begin().await?;
-
-    ensure_thread(&mut transaction, run.thread_id).await?;
-
-    let thread = lock_thread(&mut transaction, run.thread_id)
-        .await?
-        .filter(|thread| thread.status != ThreadStatus::Deleted)
-        .ok_or(StorageError::ThreadNotFound)?;
-
-    if let Some(existing) = find(&mut transaction, run.id).await? {
-        if existing.thread_id != run.thread_id {
-            return Err(StorageError::RunOnOtherThread);
-        }
-
-        return Ok((existing, false));
-    }
-
-    let active = lock_active_run(&mut transaction, run.thread_id).await?;
-    let placement = place(
-        thread.status,
-        thread.interrupted_by,
-        active.as_ref().map(|active| active.yields),
-        run.multitask_strategy,
-        run.yields,
-        run.interrupted_by,
-    )
-    .map_err(|refusal| match refusal {
-        Refusal::Changed => StorageError::ThreadChanged {
-            status: thread.status,
-            interrupted_by: thread.interrupted_by,
-        },
-        Refusal::NotIdle => StorageError::ThreadNotIdle {
-            status: thread.status,
-            active_run_id: active.as_ref().map(|active| active.id),
-        },
-        Refusal::NotFound => StorageError::ThreadNotFound,
-    })?;
-
-    if !insert(&mut transaction, &run).await? {
-        return Err(StorageError::RunOnOtherThread);
-    }
-
-    match (placement, &active) {
-        (Placement::Start, _) => {
-            start(&mut transaction, run.thread_id, run.id, &run.graph_id).await?;
-        }
-        (Placement::Queue { supersede: true }, Some(active)) => {
-            supersede(&mut transaction, active).await?;
-        }
-        (Placement::Queue { .. }, _) => {}
-    }
-
-    let created = read(&mut transaction, run.id).await?;
-
-    transaction.commit().await?;
-
-    Ok((created, true))
-}
-
-pub(crate) async fn update(
-    pool: &PgPool,
-    run_id: RunId,
-    input: Vec<u8>,
-) -> Result<Run, StorageError> {
-    let mut transaction = pool.begin().await?;
-
-    let (_, run) = lock_existing(&mut transaction, run_id).await?;
-
-    if run.status != RunStatus::Queued {
-        return Err(StorageError::RunNotQueued);
-    }
-
+    input: &[u8],
+) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "UPDATE runs SET input = $2 WHERE id = $1",
         run_id as RunId,
         input
     )
-    .execute(&mut *transaction)
+    .execute(connection)
     .await?;
 
-    let updated = read(&mut transaction, run_id).await?;
-
-    transaction.commit().await?;
-
-    Ok(updated)
+    Ok(())
 }
 
-pub(crate) async fn send_now(pool: &PgPool, run_id: RunId) -> Result<Run, StorageError> {
-    let mut transaction = pool.begin().await?;
-
-    let (thread, run) = lock_existing(&mut transaction, run_id).await?;
-
-    if run.status != RunStatus::Queued {
-        return Err(StorageError::RunNotQueued);
-    }
-
-    if run.yields {
-        return Err(StorageError::YieldsSentNow);
-    }
-
+pub(crate) async fn set_interrupt(
+    connection: &mut PgConnection,
+    run_id: RunId,
+) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "UPDATE runs SET multitask_strategy = 'interrupt' WHERE id = $1",
         run_id as RunId
     )
-    .execute(&mut *transaction)
+    .execute(connection)
     .await?;
 
-    match thread.status {
-        ThreadStatus::Busy => {
-            if let Some(active) = lock_active_run(&mut transaction, thread.id).await? {
-                supersede(&mut transaction, &active).await?;
-            }
-        }
-        ThreadStatus::Interrupted => {
-            start(&mut transaction, thread.id, run.id, &run.graph_id).await?;
-        }
-        ThreadStatus::Idle | ThreadStatus::Deleted => {}
-    }
-
-    let sent = read(&mut transaction, run_id).await?;
-
-    transaction.commit().await?;
-
-    Ok(sent)
+    Ok(())
 }
 
-pub(crate) async fn cancel(
-    pool: &PgPool,
+pub(crate) async fn find_input(
+    connection: &mut PgConnection,
     run_id: RunId,
-    queued_only: bool,
-) -> Result<Run, StorageError> {
-    let mut transaction = pool.begin().await?;
-
-    let (_, run) = lock_existing(&mut transaction, run_id).await?;
-
-    if queued_only && run.status != RunStatus::Queued {
-        return Err(StorageError::RunNotQueued);
-    }
-
-    match run.status {
-        RunStatus::Queued | RunStatus::Pending => {
-            end(
-                &mut transaction,
-                &run,
-                Ending::cancelled(CancelReason::Requested),
-            )
-            .await?;
-        }
-        RunStatus::Running => {
-            request_stop(&mut transaction, run.id, CancelReason::Requested).await?;
-        }
-        RunStatus::Success | RunStatus::Error | RunStatus::Interrupted | RunStatus::Cancelled => {}
-    }
-
-    let cancelled = read(&mut transaction, run_id).await?;
-
-    transaction.commit().await?;
-
-    Ok(cancelled)
-}
-
-pub(crate) async fn get(
-    pool: &PgPool,
-    run_id: RunId,
-    include_input: bool,
-) -> Result<(Run, Option<Vec<u8>>), StorageError> {
-    let mut connection = pool.acquire().await?;
-
-    let run = find(&mut connection, run_id)
-        .await?
-        .ok_or(StorageError::RunNotFound)?;
-
-    if !include_input {
-        return Ok((run, None));
-    }
-
-    let input = sqlx::query_scalar!("SELECT input FROM runs WHERE id = $1", run_id as RunId)
-        .fetch_optional(&mut *connection)
-        .await?;
-
-    Ok((run, input))
+) -> Result<Option<Vec<u8>>, sqlx::Error> {
+    sqlx::query_scalar!("SELECT input FROM runs WHERE id = $1", run_id as RunId)
+        .fetch_optional(connection)
+        .await
 }
 
 pub(crate) async fn list(
@@ -723,7 +489,7 @@ pub(crate) async fn claim(
     connection: &mut PgConnection,
     graph_ids: &[String],
 ) -> Result<Option<ClaimedRun>, sqlx::Error> {
-    let claimed = sqlx::query!(
+    let Some(claimed) = sqlx::query!(
         r#"
             UPDATE runs
             SET status = 'running', attempt = attempt + 1, heartbeat_at = now(),
@@ -739,10 +505,15 @@ pub(crate) async fn claim(
         "#,
         graph_ids
     )
-    .fetch_optional(connection)
-    .await?;
+    .fetch_optional(&mut *connection)
+    .await?
+    else {
+        return Ok(None);
+    };
 
-    Ok(claimed.map(|claimed| ClaimedRun {
+    signals::notify(connection, Channel::Events, &claimed.id.to_string()).await?;
+
+    Ok(Some(ClaimedRun {
         lease: Lease {
             run_id: claimed.id,
             attempt: claimed.attempt,
@@ -752,59 +523,12 @@ pub(crate) async fn claim(
     }))
 }
 
-pub(crate) async fn leased(
+pub(crate) async fn lock_queued_steers(
     connection: &mut PgConnection,
-    claimed: ClaimedRun,
-) -> Result<Leased, sqlx::Error> {
-    let ClaimedRun {
-        lease,
-        thread_id,
-        input,
-    } = claimed;
-
-    let run = find(&mut *connection, lease.run_id)
-        .await?
-        .ok_or(sqlx::Error::RowNotFound)?;
-    let resuming = checkpoints::resuming(&mut *connection, thread_id, lease.run_id).await?;
-    let steered = if lease.attempt > 1 {
-        steered(&mut *connection, lease.run_id).await?
-    } else {
-        Vec::new()
-    };
-
-    signals::notify(connection, Channel::Events, &lease.run_id.to_string()).await?;
-
-    Ok(Leased {
-        run: Some(run.into()),
-        input,
-        resuming,
-        steered,
-    })
-}
-
-pub(crate) async fn take_steers(
-    pool: &PgPool,
-    lease: Lease,
     thread_id: ThreadId,
-    events: &[Event],
-) -> Result<Option<Vec<TakenRun>>, sqlx::Error> {
-    let mut transaction = pool.begin().await?;
-
-    lock_thread(&mut transaction, thread_id).await?;
-
-    let Some(cancel_reason) = fence(&mut transaction, lease).await? else {
-        return Ok(None);
-    };
-
-    events::insert_events(&mut transaction, lease, events).await?;
-
-    if cancel_reason.is_some() {
-        transaction.commit().await?;
-
-        return Ok(Some(Vec::new()));
-    }
-
-    let steers = sqlx::query!(
+) -> Result<Vec<QueuedSteer>, sqlx::Error> {
+    sqlx::query_as!(
+        QueuedSteer,
         r#"
             SELECT id AS "id: RunId", graph_id, input
             FROM runs
@@ -818,39 +542,8 @@ pub(crate) async fn take_steers(
         "#,
         thread_id as ThreadId
     )
-    .fetch_all(&mut *transaction)
-    .await?;
-
-    let mut taken = Vec::with_capacity(steers.len());
-
-    for steer in steers {
-        let run = LockedRun {
-            id: steer.id,
-            thread_id,
-            graph_id: steer.graph_id,
-            status: RunStatus::Queued,
-            yields: false,
-        };
-
-        end(
-            &mut transaction,
-            &run,
-            Ending {
-                taken_by: Some(lease.run_id),
-                ..Ending::cancelled(CancelReason::Taken)
-            },
-        )
-        .await?;
-
-        taken.push(TakenRun {
-            run_id: steer.id.to_string(),
-            input: steer.input,
-        });
-    }
-
-    transaction.commit().await?;
-
-    Ok(Some(taken))
+    .fetch_all(connection)
+    .await
 }
 
 pub(crate) async fn lock_held(
@@ -1015,33 +708,16 @@ pub(crate) async fn pull_ends(
     .await
 }
 
-pub(crate) async fn acknowledge_ends(pool: &PgPool, run_ids: &[RunId]) -> Result<(), StorageError> {
-    let mut transaction = pool.begin().await?;
-
-    let deleted_threads = sqlx::query_scalar!(
-        r#"
-            SELECT t.id AS "id: ThreadId"
-            FROM threads t
-            WHERE t.status = 'deleted'
-                AND t.id IN (SELECT r.thread_id FROM runs r WHERE r.id = ANY($1))
-            ORDER BY t.id
-            FOR UPDATE
-        "#,
-        run_ids as &[RunId]
-    )
-    .fetch_all(&mut *transaction)
-    .await?;
-
+pub(crate) async fn clear_end_due(
+    connection: &mut PgConnection,
+    run_ids: &[RunId],
+) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "UPDATE runs SET end_due_at = NULL WHERE id = ANY($1) AND end_due_at IS NOT NULL",
         run_ids as &[RunId]
     )
-    .execute(&mut *transaction)
+    .execute(connection)
     .await?;
-
-    purge(&mut transaction, &deleted_threads).await?;
-
-    transaction.commit().await?;
 
     Ok(())
 }

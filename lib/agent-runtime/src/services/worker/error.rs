@@ -1,4 +1,4 @@
-use crate::storage::StorageError;
+use crate::services::error::ServiceError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkerError {
@@ -8,10 +8,10 @@ pub enum WorkerError {
     Database(#[from] sqlx::Error),
 }
 
-impl From<StorageError> for WorkerError {
-    fn from(error: StorageError) -> Self {
+impl From<ServiceError> for WorkerError {
+    fn from(error: ServiceError) -> Self {
         match error {
-            StorageError::Database(error) => Self::Database(error),
+            ServiceError::Database(error) => Self::Database(error),
             error => Self::InvalidFrame(error.to_string()),
         }
     }

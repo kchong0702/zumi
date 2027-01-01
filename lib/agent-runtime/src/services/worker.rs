@@ -1,3 +1,10 @@
+mod cancels;
+mod close;
+mod error;
+mod heartbeat;
+mod leases;
+mod sweep;
+
 use std::time::Duration;
 
 use sqlx::PgPool;
@@ -15,10 +22,12 @@ use tracing::{error, warn};
 
 use crate::{
     config::{self, Streams},
-    domain::{Lease, Run, RunId, ThreadId},
+    db::signals::{self, Channel, Signals},
+    domain::{CancelReason, Ending, Lease, Run, RunId, RunStatus, ThreadId},
     proto::{
         self,
-        run::v1::Event,
+        checkpoint::v1::{PutCheckpoint, PutWrites},
+        run::v1::{Event, TakenRun},
         worker::v1::{
             AcknowledgeRunEndsRequest, AcknowledgeRunEndsResponse, LeaseRequest, LeaseResponse,
             PullRunEndsRequest, PullRunEndsResponse, lease_request,
@@ -26,19 +35,28 @@ use crate::{
             worker_service_server,
         },
     },
-    signals::{self, Channel, Signals},
-    storage::{
-        StorageError,
-        events::{Save, save},
-        runs::{self, take_steers},
-    },
-    worker::{
-        Claim, Closing, Control, Leases, WorkerError, close_lease, ending, fail_stop,
-        listen_for_cancels, renew_leases, sweep,
+    repositories::{
+        checkpoints::put_checkpoint,
+        events::insert_events,
+        runs::{self, LockedRun, clear_end_due, fence, lock_queued_steers},
+        threads::{lock_deleted_threads, lock_thread, purge},
+        writes::put_writes,
     },
 };
 
-use super::error::parse_id;
+use super::{
+    checkpoint::{new_checkpoint, validate_writes},
+    error::{ServiceError, parse_id},
+    queue::end,
+};
+
+use cancels::listen_for_cancels;
+use close::{Closing, close_lease, ending};
+use heartbeat::{fail_stop, renew_leases};
+use leases::{Claim, Control, Leases};
+use sweep::sweep;
+
+pub(crate) use error::WorkerError;
 
 const LEASE_FRAMES_BUFFER: usize = 16;
 
@@ -198,6 +216,105 @@ async fn close(
     .await;
 
     Ok(Held::Done)
+}
+
+enum Save<'a> {
+    Events,
+    Checkpoint(&'a PutCheckpoint),
+    Writes(&'a PutWrites),
+}
+
+async fn save(
+    pool: &PgPool,
+    lease: Lease,
+    thread_id: ThreadId,
+    events: &[Event],
+    save: Save<'_>,
+) -> Result<bool, ServiceError> {
+    let mut transaction = pool.begin().await?;
+
+    if fence(&mut transaction, lease).await?.is_none() {
+        return Ok(false);
+    }
+
+    insert_events(&mut transaction, lease, events).await?;
+
+    match save {
+        Save::Events => {}
+        Save::Checkpoint(checkpoint) => {
+            put_checkpoint(
+                &mut transaction,
+                thread_id,
+                Some(lease.run_id),
+                &new_checkpoint(checkpoint)?,
+            )
+            .await?;
+        }
+        Save::Writes(writes) => {
+            validate_writes(writes)?;
+            put_writes(&mut transaction, thread_id, writes).await?;
+        }
+    }
+
+    transaction.commit().await?;
+
+    Ok(true)
+}
+
+async fn take_steers(
+    pool: &PgPool,
+    lease: Lease,
+    thread_id: ThreadId,
+    events: &[Event],
+) -> Result<Option<Vec<TakenRun>>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+
+    lock_thread(&mut transaction, thread_id).await?;
+
+    let Some(cancel_reason) = fence(&mut transaction, lease).await? else {
+        return Ok(None);
+    };
+
+    insert_events(&mut transaction, lease, events).await?;
+
+    if cancel_reason.is_some() {
+        transaction.commit().await?;
+
+        return Ok(Some(Vec::new()));
+    }
+
+    let steers = lock_queued_steers(&mut transaction, thread_id).await?;
+
+    let mut taken = Vec::with_capacity(steers.len());
+
+    for steer in steers {
+        let run = LockedRun {
+            id: steer.id,
+            thread_id,
+            graph_id: steer.graph_id,
+            status: RunStatus::Queued,
+            yields: false,
+        };
+
+        end(
+            &mut transaction,
+            &run,
+            Ending {
+                taken_by: Some(lease.run_id),
+                ..Ending::cancelled(CancelReason::Taken)
+            },
+        )
+        .await?;
+
+        taken.push(TakenRun {
+            run_id: steer.id.to_string(),
+            input: steer.input,
+        });
+    }
+
+    transaction.commit().await?;
+
+    Ok(Some(taken))
 }
 
 async fn handle(
@@ -463,6 +580,20 @@ async fn pull(
     }
 }
 
+async fn acknowledge_ends(pool: &PgPool, run_ids: &[RunId]) -> Result<(), ServiceError> {
+    let mut transaction = pool.begin().await?;
+
+    let deleted_threads = lock_deleted_threads(&mut transaction, run_ids).await?;
+
+    clear_end_due(&mut transaction, run_ids).await?;
+
+    purge(&mut transaction, &deleted_threads).await?;
+
+    transaction.commit().await?;
+
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct WorkerService {
     pool: PgPool,
@@ -567,7 +698,7 @@ impl worker_service_server::WorkerService for WorkerService {
 
         let runs = pull(self, &request.graph_ids, i64::from(request.limit), wait)
             .await
-            .map_err(StorageError::from)?;
+            .map_err(ServiceError::from)?;
 
         let ack_deadline = prost_types::Duration::try_from(self.ack_deadline)
             .map_err(|_| Status::internal("worker.ack_deadline is too long to send"))?;
@@ -589,7 +720,7 @@ impl worker_service_server::WorkerService for WorkerService {
             .map(|id| parse_id("run_ids", id))
             .collect::<Result<_, _>>()?;
 
-        runs::acknowledge_ends(&self.pool, &run_ids).await?;
+        acknowledge_ends(&self.pool, &run_ids).await?;
 
         Ok(Response::new(AcknowledgeRunEndsResponse {}))
     }

@@ -1,20 +1,12 @@
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 
 use crate::{domain::ThreadId, proto::checkpoint::v1::PutWrites};
-
-use super::{StorageError, checkpoints::begin_unleased};
 
 pub(crate) async fn put_writes(
     connection: &mut PgConnection,
     thread_id: ThreadId,
     writes: &PutWrites,
-) -> Result<(), StorageError> {
-    if writes.checkpoint_id.is_empty() || writes.task_id.is_empty() {
-        return Err(StorageError::InvalidArgument(
-            "checkpoint_id and task_id must not be empty",
-        ));
-    }
-
+) -> Result<(), sqlx::Error> {
     let indexes: Vec<i32> = writes.writes.iter().map(|write| write.idx).collect();
     let channels: Vec<&str> = writes
         .writes
@@ -56,20 +48,6 @@ pub(crate) async fn put_writes(
     )
     .execute(connection)
     .await?;
-
-    Ok(())
-}
-
-pub(crate) async fn put_writes_unleased(
-    pool: &PgPool,
-    thread_id: ThreadId,
-    writes: &PutWrites,
-) -> Result<(), StorageError> {
-    let mut transaction = begin_unleased(pool, thread_id).await?;
-
-    put_writes(&mut transaction, thread_id, writes).await?;
-
-    transaction.commit().await?;
 
     Ok(())
 }

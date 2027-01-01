@@ -7,13 +7,14 @@ flowchart LR
   harness[Harness process] -- "gRPC on unix socket" --> runtime
   harness -- "stdin pipe: closes when the harness exits" --> runtime
   subgraph runtime[agent-runtime]
-    runs[RunService] --> storage[storage: queue and end procedure]
-    threads[ThreadService] --> storage
-    worker[WorkerService: leases, run ends, heartbeat, sweep] --> storage
-    checkpoints[CheckpointService] --> storage
+    runs[RunService] --> queue[queue: start, promote and end a run]
+    threads[ThreadService] --> queue
+    worker[WorkerService: leases, run ends, heartbeat, sweep] --> queue
+    runs & threads & worker & queue --> repositories[repositories: the SQL on the tables]
+    checkpoints[CheckpointService] --> repositories
     signals[signals: one LISTEN connection]
   end
-  storage --> db[(agent_runtime schema)]
+  repositories --> db[(agent_runtime schema)]
   db -- "NOTIFY run_pending, run_cancels, run_events, run_ends" --> signals
   signals --> worker
   signals --> runs
@@ -68,7 +69,7 @@ A run is `queued`, then `pending` once it is the thread's active run, then `runn
 
 The queue order is `interrupt` runs first, then runs that don't yield, then the oldest. `SendRunNow` turns a queued run into an `interrupt` run. `CancelRun` ends a queued or pending run at once and asks a running run to stop.
 
-Every path that ends a run calls `storage::runs::end`: it sets the status, `ended_at` and `end_due_at`, sends `run_ends` and `run_events`, and, when the run was the thread's active run, starts the next queued run or keeps the pause. Each change locks the thread row first and the run rows after it, then re-checks the run's status, so concurrent calls from any replica are safe.
+Every path that ends a run calls `services::queue::end`: it sets the status, `ended_at` and `end_due_at`, sends `run_ends` and `run_events`, and, when the run was the thread's active run, starts the next queued run or keeps the pause. Each change locks the thread row first and the run rows after it, then re-checks the run's status, so concurrent calls from any replica are safe.
 
 ## Leases
 

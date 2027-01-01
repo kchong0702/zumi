@@ -2,13 +2,14 @@ use sqlx::PgPool;
 
 use crate::{
     config,
-    domain::{CancelReason, Lease, Run, RunStatus},
+    domain::{CancelReason, Ending, Lease, Run, RunStatus},
     proto::{run::v1::Event, worker::v1::lease_request::Finish},
-    storage::{
+    repositories::{
         events::insert_events,
-        runs::{Ending, RunningRun, end, find, hand_back, lock_held, step_aside, thread_id_of},
+        runs::{RunningRun, find, hand_back, lock_held, thread_id_of},
         threads::lock_thread,
     },
+    services::queue::{end, step_aside},
 };
 
 use super::WorkerError;
@@ -160,9 +161,9 @@ mod tests {
 
     use crate::{
         config,
-        domain::{CancelReason, RunStatus},
-        storage::runs::{Ending, LockedRun, RunningRun},
-        worker::WorkerError,
+        domain::{CancelReason, Ending, RunStatus},
+        repositories::runs::{LockedRun, RunningRun},
+        services::worker::WorkerError,
     };
 
     use super::{ATTEMPTS_EXHAUSTED, Closing, DRAINS_EXHAUSTED, Outcome, failed, outcome};

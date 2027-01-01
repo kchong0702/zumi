@@ -4,15 +4,10 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 
 use crate::{
+    db::signals::{self, Channel},
     domain::{Lease, RunId, RunStatus, ThreadId},
-    proto::{
-        checkpoint::v1::{PutCheckpoint, PutWrites},
-        run::v1::{Event, StoredEvent},
-    },
-    signals::{self, Channel},
+    proto::run::v1::{Event, StoredEvent},
 };
-
-use super::{StorageError, checkpoints::put_checkpoint, runs::fence, writes::put_writes};
 
 pub(crate) const EVENTS_PER_READ: u16 = 1000;
 
@@ -23,12 +18,6 @@ pub(crate) struct Row {
     pub attempt: i32,
     pub last_event_id: i64,
     pub pruned: bool,
-}
-
-pub(crate) enum Save<'a> {
-    Events,
-    Checkpoint(&'a PutCheckpoint),
-    Writes(&'a PutWrites),
 }
 
 pub(crate) async fn insert_events(
@@ -62,34 +51,6 @@ pub(crate) async fn insert_events(
     .await?;
 
     signals::notify(connection, Channel::Events, &lease.run_id.to_string()).await
-}
-
-pub(crate) async fn save(
-    pool: &PgPool,
-    lease: Lease,
-    thread_id: ThreadId,
-    events: &[Event],
-    save: Save<'_>,
-) -> Result<bool, StorageError> {
-    let mut transaction = pool.begin().await?;
-
-    if fence(&mut transaction, lease).await?.is_none() {
-        return Ok(false);
-    }
-
-    insert_events(&mut transaction, lease, events).await?;
-
-    match save {
-        Save::Events => {}
-        Save::Checkpoint(checkpoint) => {
-            put_checkpoint(&mut transaction, thread_id, Some(lease.run_id), checkpoint).await?;
-        }
-        Save::Writes(writes) => put_writes(&mut transaction, thread_id, writes).await?,
-    }
-
-    transaction.commit().await?;
-
-    Ok(true)
 }
 
 pub(crate) async fn read_row(
