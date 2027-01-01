@@ -185,7 +185,7 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
             return await handler(request)
         checked: CheckedCall = request.state["checked_calls"][call["id"]]
         verdict = Verdict.model_validate(checked["verdict"])
-        if verdict.decision == Decision.deny and not verdict.needs_approval:
+        if verdict.decision == Decision.DENY and not verdict.needs_approval:
             return ToolMessage(
                 checked["shown"],
                 name=call["name"],
@@ -197,7 +197,7 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
             lambda allowed: handler(allowed.override(tool=request.tool)),
         )
         if (
-            verdict.decision != Decision.allow
+            verdict.decision != Decision.ALLOW
             or not isinstance(result, ToolMessage)
             or result.status == "error"
         ):
@@ -212,7 +212,7 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
                         args=call["args"],
                         description=checked["shown"],
                         status=ApprovalStatus.always
-                        if verdict.reason == Reason.always_allowed
+                        if verdict.reason == Reason.ALWAYS_ALLOWED
                         else ApprovalStatus.auto,
                     )
                 ],

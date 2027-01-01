@@ -113,9 +113,14 @@ def mail_mcp(
         yield found
 
 
-def _verdict(asked: str) -> AIMessage:
+def _verdict(request_relation: str) -> AIMessage:
     """The check's answer on an ordinary action"""
-    return _call("Judgement", reason="It goes to Ali.", risk="medium", asked=asked)
+    return _call(
+        "Judgement",
+        reason="It goes to Ali.",
+        risk="medium",
+        request_relation=request_relation,
+    )
 
 
 def _app(
@@ -126,7 +131,7 @@ def _app(
     container = Container()
     container.zumi.model.override(providers.Object(zumi))
     container.zumi.check_model.override(
-        providers.Object(check or ScriptedChatModel(replies=[_verdict("no")]))
+        providers.Object(check or ScriptedChatModel(replies=[_verdict("none")]))
     )
     return TestClient(create_app(container)), container
 
@@ -304,10 +309,10 @@ def test_a_yes_that_names_no_card_sends_nothing(
 
 
 @pytest.mark.parametrize(
-    ("asked", "ran", "statuses"),
+    ("request_relation", "ran", "statuses"),
     [
-        ("exactly", ["sent ali@example.com: 15 min late."], ["expired", "auto"]),
-        ("no", [], ["expired", "waiting"]),
+        ("explicit", ["sent ali@example.com: 15 min late."], ["expired", "auto"]),
+        ("none", [], ["expired", "waiting"]),
     ],
     ids=["said_yes", "only_asked_for_a_change"],
 )
@@ -315,14 +320,14 @@ def test_a_rewrite_the_user_already_said_yes_to_is_sent_without_a_second_card(
     database: Engine,
     realm: Realm,
     mail_mcp: McpServer,
-    asked: str,
+    request_relation: str,
     ran: list[str],
     statuses: list[str],
 ):
     zumi = ScriptedChatModel(
         replies=[_send("c1", **EMAIL), _send("c2", **SHORT), AIMessage("Sent.")]
     )
-    check = ScriptedChatModel(replies=[_verdict("no"), _verdict(asked)])
+    check = ScriptedChatModel(replies=[_verdict("none"), _verdict(request_relation)])
 
     with _app(zumi, check)[0] as client:
         _run(client, realm, "Email Ali I'm late")
@@ -355,7 +360,7 @@ def test_the_check_of_a_second_email_reads_that_the_first_was_sent(
     database: Engine, realm: Realm, mail_mcp: McpServer
 ):
     zumi = ScriptedChatModel(replies=[_send("c1", **EMAIL), _send("c2", **SHORT)])
-    check = ScriptedChatModel(replies=[_verdict("exactly"), _verdict("no")])
+    check = ScriptedChatModel(replies=[_verdict("explicit"), _verdict("none")])
 
     with _app(zumi, check)[0] as client:
         _run(client, realm, "Email Ali I'm late")
@@ -456,7 +461,7 @@ def test_the_users_mode_decides_whether_an_email_they_asked_for_waits(
 ):
     zumi = ScriptedChatModel(replies=[_send("c1", **EMAIL), AIMessage("Sent.")])
 
-    with _app(zumi, ScriptedChatModel(replies=[_verdict("exactly")]))[0] as client:
+    with _app(zumi, ScriptedChatModel(replies=[_verdict("explicit")]))[0] as client:
         _choose(client, realm, mode)
         _run(client, realm, "Email Ali I'm late")
         [shown] = _cards(client, realm)

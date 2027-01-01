@@ -89,7 +89,7 @@ async def thread_approvals(
     thread = await get_thread(request.app.state.sessions, user.id, thread_id)
     if thread is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No thread {thread_id}")
-    asks_all = await get_approval_mode(request.app.state.store, user.id) == Mode.ask
+    asks_all = await get_approval_mode(request.app.state.store, user.id) == Mode.ASK
     return [
         ShownApproval(
             **approval.model_dump(exclude={"tool_call_id", "expires_at"}),
