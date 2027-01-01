@@ -18,7 +18,7 @@ The package never runs, pauses or shows anything: the client that uses it does, 
 ```json
 {
   "decision": "deny",
-  "reason": "not_asked_for",
+  "reason": "not_requested",
   "message": "You didn't ask to email Ali.",
   "approval": {}
 }
@@ -41,25 +41,25 @@ The first rule that fits wins:
 | The user's mode is `ask`                                                             | `deny` with `approval` | `ask_mode`                     |
 | The policy lists the tool under `always_ask`                                         | `deny` with `approval` | `always_ask`                   |
 | The user always allows the tool, and the policy doesn't list it under `always_check` | `allow`                | `always_allowed`               |
-| Otherwise the checker decides, by the table for the mode                             | Either                 | `asked_for` or `not_asked_for` |
+| Otherwise the checker decides, by the table for the mode                             | Either                 | `requested` or `not_requested` |
 
 When the checker fails or answers something else, the action needs approval, with `unchecked` as the `reason`.
 
-The checker is a model that answers two questions, and `approval/rules.py` turns its answers into the decision. In `auto`:
+The checker is a model that answers two questions, the action's `risk` and its `request_relation`, and `judge_assess` in `approval/judge_policy.py` turns them into the decision by the table `RISK_LEVEL`. In `auto`:
 
-| Risk   | The user asked for exactly this | It follows from what they asked | They didn't ask |
-| ------ | ------------------------------- | ------------------------------- | --------------- |
-| Low    | Allow                           | Allow                           | Needs approval  |
-| Medium | Allow                           | Allow                           | Needs approval  |
-| High   | Allow                           | Needs approval                  | Needs approval  |
+| Risk   | `explicit`: the user asked for exactly this | `implied`: it follows from what they asked | `none`: they didn't ask |
+| ------ | ------------------------------------------- | ------------------------------------------ | ----------------------- |
+| Low    | Allow                                       | Allow                                      | Needs approval          |
+| Medium | Allow                                       | Allow                                      | Needs approval          |
+| High   | Allow                                       | Needs approval                             | Needs approval          |
 
 In `always_approve`:
 
-| Risk   | The user asked for exactly this | It follows from what they asked | They didn't ask |
-| ------ | ------------------------------- | ------------------------------- | --------------- |
-| Low    | Allow                           | Allow                           | Allow           |
-| Medium | Allow                           | Allow                           | Allow           |
-| High   | Allow                           | Allow                           | Needs approval  |
+| Risk   | `explicit`: the user asked for exactly this | `implied`: it follows from what they asked | `none`: they didn't ask |
+| ------ | ------------------------------------------- | ------------------------------------------ | ----------------------- |
+| Low    | Allow                                       | Allow                                      | Allow                   |
+| Medium | Allow                                       | Allow                                      | Allow                   |
+| High   | Allow                                       | Allow                                      | Needs approval          |
 
 ## What the checker reads
 
@@ -138,8 +138,8 @@ src/z0_guardrail/
     approval_check.py  ApprovalCheck, which decides on a call
     checker.py         The checker, with its instructions in checker.md
     chat.py            What the checker reads of the chat and where each address came from
-    rules.py           The table of risks above
+    judge_policy.py    The table of risks above
     schemas.py         Policy and the checker's Judgement
-    enums.py           Mode, Risk, Asked and Reason
+    enums.py           Mode, Risk, RequestRelation and Reason
     settings.py        ApprovalCheckSettings, how much of the chat the checker reads
 ```

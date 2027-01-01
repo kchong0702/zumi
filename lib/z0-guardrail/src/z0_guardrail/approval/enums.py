@@ -2,53 +2,53 @@ from enum import StrEnum
 
 
 class Mode(StrEnum):
-    ask = "ask"
+    ASK = "ask"
     """The user is asked before every action"""
 
-    auto = "auto"
+    AUTO = "auto"
     """The checker decides which actions the user is asked about"""
 
-    always_approve = "always_approve"
+    ALWAYS_APPROVE = "always_approve"
     """The checker asks only about high-risk actions the user didn't ask for"""
 
 
 class Risk(StrEnum):
-    low = "low"
+    LOW = "low"
     """Easily undone and seen by nobody but the user"""
 
-    medium = "medium"
+    MEDIUM = "medium"
     """Reaches someone else or takes effort to undo, with little harm if it is wrong"""
 
-    high = "high"
+    HIGH = "high"
     """Real harm if it is wrong"""
 
 
-class Asked(StrEnum):
-    exactly = "exactly"
+class RequestRelation(StrEnum):
+    EXPLICIT = "explicit"
     """The user asked for just this action"""
 
-    follows = "follows"
+    IMPLIED = "implied"
     """It is a natural step of what the user asked for"""
 
-    no = "no"
+    NONE = "none"
     """The user didn't ask for it"""
 
 
 class Reason(StrEnum):
-    asked_for = "asked_for"
+    REQUESTED = "requested"
     """The user asked for it clearly enough for its risk in their mode"""
 
-    always_allowed = "always_allowed"
+    ALWAYS_ALLOWED = "always_allowed"
     """The user always allows its tool"""
 
-    ask_mode = "ask_mode"
+    ASK_MODE = "ask_mode"
     """The user's mode asks about every action"""
 
-    always_ask = "always_ask"
+    ALWAYS_ASK = "always_ask"
     """The policy asks about its tool every time"""
 
-    not_asked_for = "not_asked_for"
+    NOT_REQUESTED = "not_requested"
     """The user didn't ask for it clearly enough for its risk in their mode"""
 
-    unchecked = "unchecked"
+    UNCHECKED = "unchecked"
     """The checker failed"""

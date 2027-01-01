@@ -4,7 +4,7 @@ from typing import Self
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from z0_guardrail.approval.enums import Asked, Risk
+from z0_guardrail.approval.enums import RequestRelation, Risk
 
 
 class Policy(BaseModel):
@@ -53,5 +53,5 @@ class Judgement(BaseModel):
     risk: Risk
     """What could go wrong if the action is a mistake"""
 
-    asked: Asked
+    request_relation: RequestRelation
     """How clearly the user asked for the action"""

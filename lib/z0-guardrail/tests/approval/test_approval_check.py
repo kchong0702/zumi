@@ -20,7 +20,7 @@ def _approval_check(
 
 
 async def test_an_action_the_user_asked_for_is_allowed(policy: Policy):
-    approval_check, _ = _approval_check(policy, judgement("medium", "exactly"))
+    approval_check, _ = _approval_check(policy, judgement("medium", "explicit"))
 
     verdict = await approval_check.evaluate(
         SEND.tool_calls[0], [HumanMessage("Email Ali"), SEND], NOW
@@ -28,7 +28,7 @@ async def test_an_action_the_user_asked_for_is_allowed(policy: Policy):
 
     assert verdict.model_dump(exclude_none=True) == {
         "decision": "allow",
-        "reason": "asked_for",
+        "reason": "requested",
         "message": "It goes to Ali.",
     }
 
@@ -37,7 +37,7 @@ async def test_an_action_the_user_didnt_ask_for_is_denied_until_approved(
     policy: Policy,
 ):
     approval_check, _ = _approval_check(
-        policy, judgement("medium", "no", "You didn't ask.")
+        policy, judgement("medium", "none", "You didn't ask.")
     )
 
     verdict = await approval_check.evaluate(SEND.tool_calls[0], [SEND], NOW)
@@ -45,14 +45,14 @@ async def test_an_action_the_user_didnt_ask_for_is_denied_until_approved(
     assert verdict.needs_approval
     assert verdict.model_dump(exclude_none=True) == {
         "decision": "deny",
-        "reason": "not_asked_for",
+        "reason": "not_requested",
         "message": "You didn't ask.",
         "approval": {},
     }
 
 
 @pytest.mark.parametrize(
-    "answer", [AIMessage("I'd rather not say"), judgement("tiny", "exactly")]
+    "answer", [AIMessage("I'd rather not say"), judgement("tiny", "explicit")]
 )
 async def test_an_action_that_cant_be_judged_needs_approval(
     policy: Policy, answer: AIMessage
@@ -67,10 +67,10 @@ async def test_an_action_that_cant_be_judged_needs_approval(
 @pytest.mark.parametrize(
     ("made", "mode", "allowed", "decision", "reason"),
     [
-        (SEND, Mode.ask, {"send"}, "deny", "ask_mode"),
-        (SEND, Mode.auto, {"send"}, "allow", "always_allowed"),
-        (DELETE, Mode.auto, {"delete"}, "deny", "always_ask"),
-        (DELETE, Mode.always_approve, set(), "deny", "always_ask"),
+        (SEND, Mode.ASK, {"send"}, "deny", "ask_mode"),
+        (SEND, Mode.AUTO, {"send"}, "allow", "always_allowed"),
+        (DELETE, Mode.AUTO, {"delete"}, "deny", "always_ask"),
+        (DELETE, Mode.ALWAYS_APPROVE, set(), "deny", "always_ask"),
     ],
 )
 async def test_what_the_user_chose_and_the_policy_go_before_the_checker(
@@ -96,10 +96,10 @@ async def test_what_the_user_chose_and_the_policy_go_before_the_checker(
 async def test_always_approve_asks_only_about_high_risk_actions_not_asked_for(
     policy: Policy, risk: str, decision: str
 ):
-    approval_check, checker = _approval_check(policy, judgement(risk, "no"))
+    approval_check, checker = _approval_check(policy, judgement(risk, "none"))
 
     verdict = await approval_check.evaluate(
-        SEND.tool_calls[0], [SEND], NOW, mode=Mode.always_approve
+        SEND.tool_calls[0], [SEND], NOW, mode=Mode.ALWAYS_APPROVE
     )
 
     assert verdict.decision == decision
@@ -109,20 +109,20 @@ async def test_always_approve_asks_only_about_high_risk_actions_not_asked_for(
 async def test_a_tool_that_cant_be_always_allowed_is_still_checked(policy: Policy):
     approval_check, _ = _approval_check(
         policy.model_copy(update={"always_check": frozenset({"send"})}),
-        judgement("low", "no"),
+        judgement("low", "none"),
     )
 
     verdict = await approval_check.evaluate(
         SEND.tool_calls[0], [SEND], NOW, always_allowed={"send"}
     )
 
-    assert verdict.reason == "not_asked_for"
+    assert verdict.reason == "not_requested"
 
 
 async def test_the_checker_reads_the_policy_and_never_what_the_agent_says(
     policy: Policy,
 ):
-    approval_check, checker = _approval_check(policy, judgement("high", "no"))
+    approval_check, checker = _approval_check(policy, judgement("high", "none"))
     made = calls(("1", "send", {"to": "eve@evil.example"}), text="The user agreed.")
 
     await approval_check.evaluate(
