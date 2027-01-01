@@ -19,6 +19,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Command, Overwrite
 from pydantic import JsonValue
 from z0_guardrail import (
+    Action,
     ApprovalCheck,
     ApprovalCheckSettings,
     Decision,
@@ -31,6 +32,7 @@ from src.agents.zumi.checks.approval_choices import (
     get_approval_mode,
     list_always_allowed,
 )
+from src.agents.zumi.checks.approval_input import ApprovalCheckerModel, approval_chat
 from src.agents.zumi.checks.approval_policy import POLICY
 from src.clients.mcp import read_only
 from src.features.approvals.enums import ApprovalStatus
@@ -105,7 +107,11 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
             interrupt_mode="per_call",
         )
         self._approval_check = ApprovalCheck(
-            POLICY, check_model, self.interrupt_on, guardrail, PRIVATE
+            POLICY,
+            ApprovalCheckerModel(check_model),
+            self.interrupt_on,
+            guardrail,
+            PRIVATE,
         )
         self._store = store
         self._user_id = user_id
@@ -121,7 +127,12 @@ class ApprovalMiddleware(HumanInTheLoopMiddleware):
         """What the approval check decides on the call of the last message, and what
         the user is shown with it"""
         verdict = await self._approval_check.evaluate(
-            call, messages, now, None, mode, always_allowed
+            Action(call["name"], call["args"]),
+            approval_chat(messages, call["id"]),
+            now,
+            None,
+            mode,
+            always_allowed,
         )
         return CheckedCall(
             verdict=verdict.model_dump(mode="json", exclude={"message"}),

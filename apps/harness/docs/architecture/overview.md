@@ -148,7 +148,7 @@ Zumi and Sothoth run without MCP tools when `[mcp] url` is not set. `.env.exampl
 
 ### Approvals
 
-Zumi asks the user before it changes something for them, unless they clearly asked for it. Which actions ask is decided by `z0-guardrail`, a [package of its own](../../../../lib/z0-guardrail/README.md) that other agents can use too. It only gives a verdict; pausing, asking and recording are Zumi's. Zumi gives it a policy and says what the user chose:
+Zumi asks the user before it changes something for them, unless they clearly asked for it. Which actions ask is decided by `z0-guardrail`, a [package of its own](../../../../lib/z0-guardrail/README.md) that other agents can use too. It only gives a verdict; pausing, asking and recording are Zumi's. It knows nothing of LangChain: `src/agents/zumi/checks/approval_input.py` builds the package's own types from Zumi's messages, and fits the checker's chat model to its interface. Zumi gives it a policy and says what the user chose:
 
 - **The policy** is `src/agents/zumi/checks/approval_policy.yaml`. It says in plain words what Zumi can reach, what is risky and what is fine. Its `always_ask` names the tools that ask every time, in every mode, and that can't be always allowed: only `google_calendar_delete_event`. Its `always_check` names the tools that can't be always allowed either: `create_schedule` and `update_schedule`, since what a job says later counts as the user's own request. No other tool has a fixed rule, so a new one needs no entry.
 - **The mode** is the user's `approvals` preference: `ask`, `auto`, the default, or `always_approve`.
