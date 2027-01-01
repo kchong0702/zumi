@@ -301,8 +301,9 @@ async def record_marks(
     pass_share: float,
     settings: LearnerSettings,
 ) -> QuizScore:
-    """Keeps answers with their marks and, once every question has one, records the
-    result in the learner model. Raises when a question was answered before"""
+    """Keeps answers with their marks and, once every question has one, reviews the
+    user's card on the quiz's topic with the result. Raises when a question was
+    answered before"""
     async with quiz_responses_kept(
         sessions,
         quiz.id,
