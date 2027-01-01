@@ -1,0 +1,49 @@
+name: Publish prompts
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/harness/src/**/prompts/**"]
+
+concurrency: publish-prompts
+
+jobs:
+  publish:
+    runs-on: ${{ vars.EVALS_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_TOKEN: ${{ secrets.MLFLOW_TRACKING_TOKEN }}
+
+    defaults:
+      run:
+        working-directory: apps/harness
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: List the changed prompts, none when code changed too
+        id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- src config.toml ../../lib ../../uv.lock ':(exclude,glob)**/prompts/**'; then
+            prompts=$(git diff --name-only --relative --diff-filter=d "$BEFORE" "$GITHUB_SHA" -- 'src/**/prompts/*.md')
+            echo "prompts=${prompts//$'\n'/ }" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.3.2
+
+      - name: Install dependencies
+        run: uv sync --package harness --locked --no-install-package agent-runtime
+
+      - name: Publish the new prompt versions
+        if: env.MLFLOW_TRACKING_URI != '' && steps.changes.outputs.prompts != ''
+        env:
+          PROMPTS: ${{ steps.changes.outputs.prompts }}
+        run: uv run --no-sync python -m src.agents.prompt_registry $PROMPTS
