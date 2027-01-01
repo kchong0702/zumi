@@ -1,7 +1,7 @@
 import json
 from typing import NamedTuple
 
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.infrastructure import PRIVATE
 
@@ -13,8 +13,11 @@ class Shown(NamedTuple):
 
 def dump_shown(shown: Shown) -> str:
     """shown as JSON inside a tag that keeps it out of the traces"""
-    return untrusted(
-        "shown", json.dumps(shown._asdict()).replace("</", "<\\/"), PRIVATE
+    return AGENT_TRUST.wrap_untrusted(
+        "shown",
+        json.dumps(shown._asdict()).replace("</", "<\\/"),
+        Origin.OUTSIDE,
+        PRIVATE,
     )
 
 
