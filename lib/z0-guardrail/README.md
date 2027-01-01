@@ -10,7 +10,7 @@ The package never runs, pauses or shows anything: the client that uses it does, 
 
 ## What it doesn't do
 
-- **It doesn't detect prompt injection or jailbreaks.** The approval check limits what injected text can make an agent do, but the checker judges only the actions the client sends it, and not those the user lets run unasked: a tool they always allow, or any in the `always_approve` mode. Text that skews an answer, or that leaks data through a tool the client doesn't check, such as a web search, gets past it too.
+- **It doesn't detect prompt injection or jailbreaks.** The approval check limits what injected text can make an agent do, but the checker judges only the actions the client sends it, and not those the user lets run unasked: a tool they always allow. Text that skews an answer, or that leaks data through a tool the client doesn't check, such as a web search, gets past it too.
 - It doesn't check or moderate what the agent says.
 
 ## The verdict
@@ -40,19 +40,26 @@ The first rule that fits wins:
 | ------------------------------------------------------------------------------------ | ---------------------- | ------------------------------ |
 | The user's mode is `ask`                                                             | `deny` with `approval` | `ask_mode`                     |
 | The policy lists the tool under `always_ask`                                         | `deny` with `approval` | `always_ask`                   |
-| The mode is `always_approve`                                                         | `allow`                | `always_approve_mode`          |
 | The user always allows the tool, and the policy doesn't list it under `always_check` | `allow`                | `always_allowed`               |
-| Otherwise the mode is `auto`, and the checker decides                                | Either                 | `asked_for` or `not_asked_for` |
+| Otherwise the checker decides, by the table for the mode                             | Either                 | `asked_for` or `not_asked_for` |
 
 When the checker fails or answers something else, the action needs approval, with `unchecked` as the `reason`.
 
-The checker is a model that answers two questions, and `approval/rules.py` turns its answers into the decision:
+The checker is a model that answers two questions, and `approval/rules.py` turns its answers into the decision. In `auto`:
 
 | Risk   | The user asked for exactly this | It follows from what they asked | They didn't ask |
 | ------ | ------------------------------- | ------------------------------- | --------------- |
 | Low    | Allow                           | Allow                           | Needs approval  |
 | Medium | Allow                           | Allow                           | Needs approval  |
 | High   | Allow                           | Needs approval                  | Needs approval  |
+
+In `always_approve`:
+
+| Risk   | The user asked for exactly this | It follows from what they asked | They didn't ask |
+| ------ | ------------------------------- | ------------------------------- | --------------- |
+| Low    | Allow                           | Allow                           | Allow           |
+| Medium | Allow                           | Allow                           | Allow           |
+| High   | Allow                           | Allow                           | Needs approval  |
 
 ## What the checker reads
 

@@ -9,7 +9,7 @@ class Mode(StrEnum):
     """The checker decides which actions the user is asked about"""
 
     always_approve = "always_approve"
-    """Every action runs, except those the policy always asks about"""
+    """The checker asks only about high-risk actions the user didn't ask for"""
 
 
 class Risk(StrEnum):
@@ -36,13 +36,10 @@ class Asked(StrEnum):
 
 class Reason(StrEnum):
     asked_for = "asked_for"
-    """The user asked for it clearly enough for its risk"""
+    """The user asked for it clearly enough for its risk in their mode"""
 
     always_allowed = "always_allowed"
     """The user always allows its tool"""
-
-    always_approve_mode = "always_approve_mode"
-    """The user's mode lets it run"""
 
     ask_mode = "ask_mode"
     """The user's mode asks about every action"""
@@ -51,7 +48,7 @@ class Reason(StrEnum):
     """The policy asks about its tool every time"""
 
     not_asked_for = "not_asked_for"
-    """The user didn't ask for it clearly enough for its risk"""
+    """The user didn't ask for it clearly enough for its risk in their mode"""
 
     unchecked = "unchecked"
     """The checker failed"""

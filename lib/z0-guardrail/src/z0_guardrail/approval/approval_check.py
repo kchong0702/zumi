@@ -52,8 +52,6 @@ class ApprovalCheck:
             return _ask(Reason.ask_mode)
         if call["name"] in self._policy.always_ask:
             return _ask(Reason.always_ask)
-        if mode == Mode.always_approve:
-            return Verdict(decision=Decision.allow, reason=Reason.always_approve_mode)
         if call["name"] in always_allowed and self._policy.can_always_allow(
             call["name"]
         ):
@@ -71,7 +69,7 @@ class ApprovalCheck:
         )
         if judgement is None:
             return _ask(Reason.unchecked)
-        if runs(judgement.risk, judgement.asked):
+        if runs(mode, judgement.risk, judgement.asked):
             return Verdict(
                 decision=Decision.allow,
                 reason=Reason.asked_for,

@@ -69,7 +69,6 @@ async def test_an_action_that_cant_be_judged_needs_approval(
     [
         (SEND, Mode.ask, {"send"}, "deny", "ask_mode"),
         (SEND, Mode.auto, {"send"}, "allow", "always_allowed"),
-        (SEND, Mode.always_approve, set(), "allow", "always_approve_mode"),
         (DELETE, Mode.auto, {"delete"}, "deny", "always_ask"),
         (DELETE, Mode.always_approve, set(), "deny", "always_ask"),
     ],
@@ -91,6 +90,20 @@ async def test_what_the_user_chose_and_the_policy_go_before_the_checker(
     assert (verdict.decision, verdict.reason) == (decision, reason)
     assert verdict.needs_approval is (decision == "deny")
     assert checker.requests == []
+
+
+@pytest.mark.parametrize(("risk", "decision"), [("medium", "allow"), ("high", "deny")])
+async def test_always_approve_asks_only_about_high_risk_actions_not_asked_for(
+    policy: Policy, risk: str, decision: str
+):
+    approval_check, checker = _approval_check(policy, judgement(risk, "no"))
+
+    verdict = await approval_check.evaluate(
+        SEND.tool_calls[0], [SEND], NOW, mode=Mode.always_approve
+    )
+
+    assert verdict.decision == decision
+    assert len(checker.requests) == 1
 
 
 async def test_a_tool_that_cant_be_always_allowed_is_still_checked(policy: Policy):
