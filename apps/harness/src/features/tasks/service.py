@@ -25,7 +25,7 @@ from langchain_core.messages import BaseMessage
 from sqlalchemy import Row
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid_utils.compat import uuid7
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 from src.core.exceptions import Conflict, NotFound
@@ -103,7 +103,9 @@ class TaskService:
     def _report(self, answer: str) -> str:
         """answer inside <result untrusted>, cut to max_report_chars with a note saying
         so when longer"""
-        shown = untrusted("result", answer[: self._max_report_chars])
+        shown = AGENT_TRUST.wrap_untrusted(
+            "result", answer[: self._max_report_chars], Origin.AI
+        )
         if len(answer) <= self._max_report_chars:
             return shown
         return (

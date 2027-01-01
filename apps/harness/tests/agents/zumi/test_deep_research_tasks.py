@@ -14,7 +14,7 @@ from httpx import Response
 from langchain_core.messages import AIMessage, HumanMessage, get_notification_metadata
 from langgraph_sdk.client import LangGraphClient
 from sqlalchemy import Engine, text
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.core.config import BrowserServer, get_settings
 from src.features.tasks.service import TaskService
@@ -206,7 +206,7 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     }
     assert done.text.startswith("An async subagent task you started has an update.")
     assert (
-        untrusted("result", SHOWN)
+        AGENT_TRUST.wrap_untrusted("result", SHOWN, Origin.AI)
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")

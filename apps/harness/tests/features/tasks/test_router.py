@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from langgraph_sdk.client import LangGraphClient
 from sqlalchemy import Engine
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.core.config import get_settings
 from src.features.runs.schemas import RunInputWrite
@@ -248,7 +248,7 @@ def test_a_task_threads_report_is_untrusted_and_cut_to_max_report_chars(
         "messages": [
             {
                 "type": "ai",
-                "content": f"{untrusted('result', report[:20])}\nThe report is longer "
+                "content": f"{AGENT_TRUST.wrap_untrusted('result', report[:20], Origin.AI)}\nThe report is longer "
                 "than 20 characters, so only its start is shown. The user can read it "
                 "whole on the task's own thread.",
             }
