@@ -5,7 +5,7 @@ from typing import Any
 from fastmcp.client.client import CallToolResult
 from mcp.types import TextContent
 from pydantic import JsonValue
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.zumi.errors import UnreadableTarget
 from src.infrastructure import PRIVATE
@@ -30,7 +30,9 @@ async def _data(
     result = await read(tool, args)
     data = (result.structured_content or {}).get("data")
     if result.is_error:
-        raise UnreadableTarget(untrusted(tool, _text(result), PRIVATE))
+        raise UnreadableTarget(
+            AGENT_TRUST.wrap_untrusted(tool, _text(result), Origin.OUTSIDE, PRIVATE)
+        )
     if not isinstance(data, dict):
         raise UnreadableTarget("The account gave no details")
     return data
