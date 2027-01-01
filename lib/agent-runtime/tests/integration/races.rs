@@ -184,7 +184,7 @@ async fn a_superseding_run_during_a_checkpoint_frame_stops_the_run_after_it(
     let (leasing, mut worker, thread_id, after) =
         during_a_checkpoint_frame(options, |acting, thread_id| async move {
             acting
-                .create(new_run(&thread_id, MultitaskStrategy::Now))
+                .create(new_run(&thread_id, MultitaskStrategy::Interrupt))
                 .await
                 .unwrap();
             acting

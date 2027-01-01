@@ -180,7 +180,7 @@ async fn now_stops_the_running_run_and_starts_after_it(
     worker.leased().await;
 
     let now = runtime
-        .create(new_run(&thread_id, MultitaskStrategy::Now))
+        .create(new_run(&thread_id, MultitaskStrategy::Interrupt))
         .await
         .unwrap();
 

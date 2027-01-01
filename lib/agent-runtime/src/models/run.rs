@@ -78,7 +78,7 @@ pub enum MultitaskStrategy {
     Reject,
     Enqueue,
     Steer,
-    Now,
+    Interrupt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,7 +142,7 @@ pub(crate) fn place(
         (ThreadStatus::Interrupted | ThreadStatus::Busy, None) if reject => Err(Refusal::NotIdle),
         (ThreadStatus::Interrupted, None) => Ok(Placement::Queue { supersede: false }),
         (ThreadStatus::Busy, None) => Ok(Placement::Queue {
-            supersede: multitask_strategy == MultitaskStrategy::Now
+            supersede: multitask_strategy == MultitaskStrategy::Interrupt
                 || (!yields && active_yields == Some(true)),
         }),
         (ThreadStatus::Deleted, None) => Err(Refusal::NotFound),
@@ -225,7 +225,7 @@ mod tests {
             (MultitaskStrategy::Reject, false),
             (MultitaskStrategy::Enqueue, true),
             (MultitaskStrategy::Steer, false),
-            (MultitaskStrategy::Now, false),
+            (MultitaskStrategy::Interrupt, false),
         ] {
             assert_eq!(
                 placed(&idle, None, &new_run(strategy, yields, None)),
@@ -296,7 +296,7 @@ mod tests {
             ),
             (
                 false,
-                new_run(MultitaskStrategy::Now, false, None),
+                new_run(MultitaskStrategy::Interrupt, false, None),
                 Placed::QueueAndSupersede,
             ),
             (

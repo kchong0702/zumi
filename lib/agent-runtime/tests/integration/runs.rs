@@ -280,7 +280,7 @@ async fn sending_a_queued_run_now_replaces_the_active_run(
     let active = runtime.run(&active.run_id).await;
 
     assert_eq!(sent.status(), RunStatus::Pending);
-    assert_eq!(sent.multitask_strategy(), MultitaskStrategy::Now);
+    assert_eq!(sent.multitask_strategy(), MultitaskStrategy::Interrupt);
     assert_eq!(active.status(), RunStatus::Cancelled);
     assert_eq!(active.cancel_reason(), CancelReason::Superseded);
     assert_eq!(runtime.run(&first.run_id).await.status(), RunStatus::Queued);

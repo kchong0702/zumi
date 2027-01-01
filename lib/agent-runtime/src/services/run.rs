@@ -47,7 +47,7 @@ fn new_run(request: CreateRunRequest, traceparent: Option<String>) -> Result<New
     if request.yields
         && matches!(
             multitask_strategy,
-            models::MultitaskStrategy::Steer | models::MultitaskStrategy::Now
+            models::MultitaskStrategy::Steer | models::MultitaskStrategy::Interrupt
         )
     {
         return Err(Status::invalid_argument(

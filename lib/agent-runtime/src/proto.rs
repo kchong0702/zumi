@@ -48,7 +48,7 @@ impl From<MultitaskStrategy> for models::MultitaskStrategy {
             MultitaskStrategy::Unspecified | MultitaskStrategy::Enqueue => Self::Enqueue,
             MultitaskStrategy::Reject => Self::Reject,
             MultitaskStrategy::Steer => Self::Steer,
-            MultitaskStrategy::Now => Self::Now,
+            MultitaskStrategy::Interrupt => Self::Interrupt,
         }
     }
 }
@@ -90,7 +90,7 @@ impl From<models::MultitaskStrategy> for MultitaskStrategy {
             models::MultitaskStrategy::Reject => Self::Reject,
             models::MultitaskStrategy::Enqueue => Self::Enqueue,
             models::MultitaskStrategy::Steer => Self::Steer,
-            models::MultitaskStrategy::Now => Self::Now,
+            models::MultitaskStrategy::Interrupt => Self::Interrupt,
         }
     }
 }

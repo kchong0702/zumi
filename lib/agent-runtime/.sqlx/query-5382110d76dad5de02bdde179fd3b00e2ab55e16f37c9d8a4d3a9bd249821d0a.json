@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE runs SET multitask_strategy = 'now' WHERE id = $1",
+  "query": "UPDATE runs SET multitask_strategy = 'interrupt' WHERE id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -10,5 +10,5 @@
     },
     "nullable": []
   },
-  "hash": "aea28a53b5d81d282ba2f712c820e8f25dd3905c0396d59550a77fbfc7655339"
+  "hash": "5382110d76dad5de02bdde179fd3b00e2ab55e16f37c9d8a4d3a9bd249821d0a"
 }

@@ -62,11 +62,11 @@ A run is `queued`, then `pending` once it is the thread's active run, then `runn
 `CreateRun` places a new run by its thread's status and the run's `multitask_strategy`:
 
 - On an idle thread the run starts at once.
-- On a busy thread, `reject` is refused with `THREAD_NOT_IDLE`, and `enqueue` and `steer` wait in the queue. `now` waits too and replaces the active run: a `pending` one is cancelled as `superseded` and a `running` one is asked to stop.
-- A run with `yields` is one no person asked for. A person's run replaces an active run that yields, the same way as `now`, except that a run that yields goes back to the queue instead of ending: a pending one at once, a running one when its worker stops, unless it was cancelled before that. Runs that yield only use `reject` or `enqueue`.
+- On a busy thread, `reject` is refused with `THREAD_NOT_IDLE`, and `enqueue` and `steer` wait in the queue. `interrupt` waits too and replaces the active run: a `pending` one is cancelled as `superseded` and a `running` one is asked to stop.
+- A run with `yields` is one no person asked for. A person's run replaces an active run that yields, the same way as `interrupt`, except that a run that yields goes back to the queue instead of ending: a pending one at once, a running one when its worker stops, unless it was cancelled before that. Runs that yield only use `reject` or `enqueue`.
 - A thread is `interrupted` when its last run ended waiting for an answer. A run whose `interrupted_by` names that run is the answer and starts at once. A person's new run starts at once too and replaces the pause. Runs that yield wait until the pause ends, and so do runs that were queued before it. `ReleaseThread` ends the pause without an answer.
 
-The queue order is `now` runs first, then runs that don't yield, then the oldest. `SendRunNow` turns a queued run into a `now` run. `CancelRun` ends a queued or pending run at once and asks a running run to stop.
+The queue order is `interrupt` runs first, then runs that don't yield, then the oldest. `SendRunNow` turns a queued run into an `interrupt` run. `CancelRun` ends a queued or pending run at once and asks a running run to stop.
 
 Every path that ends a run calls `storage::runs::end`: it sets the status, `ended_at` and `end_due_at`, sends `run_ends` and `run_events`, and, when the run was the thread's active run, starts the next queued run or keeps the pause. Each change locks the thread row first and the run rows after it, then re-checks the run's status, so concurrent calls from any replica are safe.
 

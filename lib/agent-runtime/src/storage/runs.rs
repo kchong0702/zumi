@@ -236,7 +236,7 @@ pub(crate) async fn promote(
                 multitask_strategy AS "multitask_strategy: MultitaskStrategy"
             FROM runs
             WHERE thread_id = $1 AND status = 'queued'
-            ORDER BY multitask_strategy = 'now' DESC, yields, created_at, id
+            ORDER BY multitask_strategy = 'interrupt' DESC, yields, created_at, id
             LIMIT 1
             FOR NO KEY UPDATE
         "#,
@@ -247,7 +247,7 @@ pub(crate) async fn promote(
 
     match (head, paused_by) {
         (Some(head), None) => start(connection, thread_id, head.id, &head.graph_id).await,
-        (Some(head), Some(_)) if head.multitask_strategy == MultitaskStrategy::Now => {
+        (Some(head), Some(_)) if head.multitask_strategy == MultitaskStrategy::Interrupt => {
             start(connection, thread_id, head.id, &head.graph_id).await
         }
         (_, Some(paused_by)) => {
@@ -539,7 +539,7 @@ pub(crate) async fn send_now(pool: &PgPool, run_id: RunId) -> Result<Run, Storag
     }
 
     sqlx::query!(
-        "UPDATE runs SET multitask_strategy = 'now' WHERE id = $1",
+        "UPDATE runs SET multitask_strategy = 'interrupt' WHERE id = $1",
         run_id as RunId
     )
     .execute(&mut *transaction)

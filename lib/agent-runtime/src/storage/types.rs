@@ -96,7 +96,7 @@ text_column!(MultitaskStrategy {
     Reject => "reject",
     Enqueue => "enqueue",
     Steer => "steer",
-    Now => "now",
+    Interrupt => "interrupt",
 });
 
 text_column!(CancelReason {

@@ -15,7 +15,7 @@ CREATE TABLE runs (
     status text NOT NULL
         CHECK (status IN ('queued', 'pending', 'running', 'success', 'error', 'interrupted', 'cancelled')),
     multitask_strategy text NOT NULL
-        CHECK (multitask_strategy IN ('reject', 'enqueue', 'steer', 'now')),
+        CHECK (multitask_strategy IN ('reject', 'enqueue', 'steer', 'interrupt')),
     yields boolean NOT NULL DEFAULT false,
     input bytea NOT NULL,
     result bytea,

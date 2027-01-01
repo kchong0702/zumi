@@ -68,7 +68,7 @@ async fn now_replaces_a_run_that_has_not_started(_: PgPoolOptions, options: PgCo
         .await
         .unwrap();
     let now = runtime
-        .create(new_run(&thread_id, MultitaskStrategy::Now))
+        .create(new_run(&thread_id, MultitaskStrategy::Interrupt))
         .await
         .unwrap();
 
@@ -94,7 +94,7 @@ async fn now_asks_a_running_run_to_stop_and_waits(_: PgPoolOptions, options: PgC
     runtime.mark_running(&running.run_id).await;
 
     let now = runtime
-        .create(new_run(&thread_id, MultitaskStrategy::Now))
+        .create(new_run(&thread_id, MultitaskStrategy::Interrupt))
         .await
         .unwrap();
 
