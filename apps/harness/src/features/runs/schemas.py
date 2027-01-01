@@ -214,7 +214,7 @@ class UserSettings(BaseModel):
         populate_by_name=True,
     )
 
-    approvals: z0_guardrail.Mode = z0_guardrail.Mode.auto
+    approvals: z0_guardrail.Mode = z0_guardrail.Mode.AUTO
     """When Zumi asks the user before it changes something"""
 
     follow_up: Literal[Delivery.queue, Delivery.steer] = Delivery.queue
