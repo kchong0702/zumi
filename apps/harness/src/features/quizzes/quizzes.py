@@ -3,7 +3,6 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from langgraph.store.base import BaseStore
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -170,7 +169,6 @@ def answers_by_question(quiz: QuizWrite, answers: Sequence[Answer]) -> list[Answ
 
 async def record_marks(
     sessions: async_sessionmaker[AsyncSession],
-    store: BaseStore,
     user_id: UUID,
     quiz: QuizWrite,
     answers: Sequence[Answer],
@@ -205,5 +203,5 @@ async def record_marks(
     if right is None:
         raise QuizAlreadyMarked(quiz.id.hex)
     passed = right >= pass_share * len(marks)
-    await record_quiz(store, user_id, quiz.topic, passed, at, settings)
+    await record_quiz(sessions, user_id, quiz.topic, passed, at, settings)
     return passed
