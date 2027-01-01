@@ -19,7 +19,7 @@ from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import BaseMessage, HumanMessage
 from langchain_core.runnables import Runnable
 from pydantic import BaseModel, ConfigDict
-from z0_guardrail import untrusted
+from z0_guardrail import HELPER_TRUST, Origin
 
 from src.agents.prompt import read_prompt
 from src.core.config import Provider
@@ -64,9 +64,10 @@ def _asked(state: State, question: Choice) -> list[HumanMessage]:
                     f"- {label}: {criteria}"
                     for label, criteria in question.criteria.items()
                 ),
-                message=untrusted(
+                message=HELPER_TRUST.wrap_untrusted(
                     "message",
                     state.text if isinstance(state, BaseMessage) else str(state),
+                    Origin.USER,
                 ),
             )
         )
