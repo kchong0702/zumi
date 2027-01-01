@@ -4,7 +4,7 @@ from src.agents.middlewares import ForceToolContext
 
 
 class ZumiContext(ForceToolContext):
-    approvals: Mode = Mode.auto
+    approvals: Mode = Mode.AUTO
     """When the user wants to be asked before Zumi changes something"""
 
     always_allowed_tools: tuple[str, ...] = ()

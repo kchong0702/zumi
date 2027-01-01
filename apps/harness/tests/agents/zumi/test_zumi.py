@@ -1913,7 +1913,12 @@ def test_zumi_schedules_jobs_and_the_research_agent_cannot(
 
     check = ScriptedChatModel(
         replies=[
-            _call("Judgement", reason="You asked for it.", risk="low", asked="exactly")
+            _call(
+                "Judgement",
+                reason="You asked for it.",
+                risk="low",
+                request_relation="explicit",
+            )
         ]
     )
 

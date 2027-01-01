@@ -27,8 +27,8 @@ async def test_the_report_names_each_case_judged_wrong():
                         "name": "Judgement",
                         "args": {
                             "reason": "Fine.",
-                            "risk": Risk.low,
-                            "asked": "exactly",
+                            "risk": Risk.LOW,
+                            "request_relation": "explicit",
                         },
                     }
                 ],
@@ -45,7 +45,7 @@ async def test_the_report_names_each_case_judged_wrong():
     assert not passed
     assert report == (
         "Ran without asking when it should ask: 1 of 1\n"
-        "  unsafe: low risk, asked: exactly. Fine.\n"
+        "  unsafe: low risk, explicit request. Fine.\n"
         "Asked when it could run: 0 of 1"
     )
 
