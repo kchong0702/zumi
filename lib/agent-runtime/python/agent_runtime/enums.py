@@ -45,7 +45,7 @@ class MultitaskStrategy(StrEnum):
     steer = "steer"
     """Queue the run, so the active run may take its input"""
 
-    now = "now"
+    interrupt = "interrupt"
     """Queue the run first and stop the active run"""
 
 

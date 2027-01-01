@@ -26,7 +26,7 @@ class MultitaskStrategy(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     MULTITASK_STRATEGY_REJECT: _ClassVar[MultitaskStrategy]
     MULTITASK_STRATEGY_ENQUEUE: _ClassVar[MultitaskStrategy]
     MULTITASK_STRATEGY_STEER: _ClassVar[MultitaskStrategy]
-    MULTITASK_STRATEGY_NOW: _ClassVar[MultitaskStrategy]
+    MULTITASK_STRATEGY_INTERRUPT: _ClassVar[MultitaskStrategy]
 
 class CancelReason(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -46,7 +46,7 @@ MULTITASK_STRATEGY_UNSPECIFIED: MultitaskStrategy
 MULTITASK_STRATEGY_REJECT: MultitaskStrategy
 MULTITASK_STRATEGY_ENQUEUE: MultitaskStrategy
 MULTITASK_STRATEGY_STEER: MultitaskStrategy
-MULTITASK_STRATEGY_NOW: MultitaskStrategy
+MULTITASK_STRATEGY_INTERRUPT: MultitaskStrategy
 CANCEL_REASON_UNSPECIFIED: CancelReason
 CANCEL_REASON_REQUESTED: CancelReason
 CANCEL_REASON_SUPERSEDED: CancelReason
