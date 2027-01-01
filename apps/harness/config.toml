@@ -26,3 +26,35 @@ hide_outputs = false
 url = "postgresql+psycopg://zumi:zumi@localhost:5433/zumi"
 schema_name = "harness"
 pool_size = 5
+
+[models."glm-5.3"]
+family = "glm"
+provider = "gateway"
+max_tokens = 32000
+
+[models.claude-opus-5-5]
+family = "claude"
+provider = "anthropic"
+max_tokens = 32000
+
+[models.claude-sonnet-5-5]
+family = "claude"
+provider = "anthropic"
+max_tokens = 32000
+
+[models.gpt-6-luna]
+family = "openai"
+provider = "openai"
+max_tokens = 32000
+
+[[agents]]
+name = "sothoth"
+path = "src/agents/sothoth/profile.yaml"
+model = "gpt-6-luna"
+reasoning_effort = "low"
+
+[[agents]]
+name = "zumi"
+path = "src/agents/zumi/profile.yaml"
+model = "gpt-6-luna"
+reasoning_effort = "low"

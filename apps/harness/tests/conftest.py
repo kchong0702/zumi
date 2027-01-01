@@ -40,7 +40,6 @@ from opentelemetry.util._once import Once
 from pydantic import Field
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from tests.clients.local_e2b import LocalE2B
 
 from src.core.config import NatsSettings, Settings, get_settings
 from src.db import models  # noqa: F401
@@ -48,6 +47,7 @@ from src.db.base import Base
 from src.db.engine import create_engine as create_async_engine
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.observability import instrumentation, metrics, tracing
+from tests.fixtures.local_e2b import LocalE2B
 
 ISSUER = "http://127.0.0.1/realms/zumi"
 USER = "4f8e2a6c-1b3d-4c5e-9f7a-2b4c6d8e0a1f"
@@ -339,16 +339,12 @@ def support_verdict(verdict: str, reason: str = "The lines say so.") -> AIMessag
     )
 
 
-def topic_tags(topics: Sequence[str] = (), claimed: Sequence[str] = ()) -> AIMessage:
-    """A topic model's reply naming topics and those the user claims"""
+def topic_tags(topics: Sequence[str] = ()) -> AIMessage:
+    """A labels model's reply naming topics"""
     return AIMessage(
         content="",
         tool_calls=[
-            {
-                "name": "TopicTags",
-                "args": {"topics": list(topics), "claimed": list(claimed)},
-                "id": "tags",
-            }
+            {"name": "TopicTags", "args": {"topics": list(topics)}, "id": "tags"}
         ],
     )
 

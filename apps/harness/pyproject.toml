@@ -46,6 +46,7 @@ dependencies = [
     "fsrs>=6",
     "mlflow-skinny>=3.18.1",
     "nats-py>=2.17.0",
+    "wcmatch>=11.2",
 ]
 
 [tool.pytest.ini_options]
@@ -59,7 +60,7 @@ markers = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["src"]
+known-first-party = ["src", "tests"]
 
 [dependency-groups]
 dev = [
