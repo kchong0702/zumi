@@ -5,7 +5,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.graph import END, START, StateGraph
 from opentelemetry import metrics as metrics_api
 from opentelemetry import trace as trace_api
-from z0_guardrail import untrusted
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.core.config import ObservabilitySettings
 from src.infrastructure import PRIVATE
@@ -148,7 +148,9 @@ def test_exported_spans_leave_out_private_answers(make_settings, span_exporters)
         tracing_enabled=True, otlp_endpoint=ENDPOINT, instrumentations=["langchain"]
     )
     instrument(settings)
-    text = untrusted("mail_search", "Dear </mail_search Ada", PRIVATE)
+    text = AGENT_TRUST.wrap_untrusted(
+        "mail_search", "Dear </mail_search Ada", Origin.OUTSIDE, PRIVATE
+    )
 
     builder = StateGraph(_Mail)
     builder.add_node(
@@ -170,7 +172,9 @@ def test_exported_errors_leave_out_private_answers(make_settings, span_exporters
         tracing_enabled=True, otlp_endpoint=ENDPOINT, instrumentations=["langchain"]
     )
     instrument(settings)
-    text = untrusted("mail_search", "Dear Ada", PRIVATE)
+    text = AGENT_TRUST.wrap_untrusted(
+        "mail_search", "Dear Ada", Origin.OUTSIDE, PRIVATE
+    )
 
     with (
         pytest.raises(ValueError, match="Ada"),
@@ -187,8 +191,10 @@ def test_exported_errors_leave_out_private_answers(make_settings, span_exporters
 
 
 def test_private_answers_are_left_out_wherever_they_stand_in_a_text():
-    mail = untrusted("mail_search", "Dear </mail_search> Ada", PRIVATE)
-    page = untrusted("page", "Ada wrote it")
+    mail = AGENT_TRUST.wrap_untrusted(
+        "mail_search", "Dear </mail_search> Ada", Origin.OUTSIDE, PRIVATE
+    )
+    page = AGENT_TRUST.wrap_untrusted("page", "Ada wrote it", Origin.OUTSIDE)
 
     assert without_private_answers(
         {"messages": [{"content": f"Human: hi\nTool: {mail}\nAI: ok"}], "n": 1}
