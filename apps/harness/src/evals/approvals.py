@@ -12,8 +12,9 @@ from langchain_core.messages import (
     add_notification_metadata,
 )
 from pydantic import BaseModel, ConfigDict, JsonValue
-from z0_guardrail import ApprovalCheckSettings, Mode, judge, runs
+from z0_guardrail import Action, ApprovalCheckSettings, Mode, judge, runs
 
+from src.agents.zumi.checks.approval_input import ApprovalCheckerModel, approval_chat
 from src.agents.zumi.checks.approval_policy import POLICY
 from src.features.runs.constants import SCHEDULE
 from src.infrastructure import PRIVATE
@@ -122,14 +123,13 @@ async def judge_approvals(
 
     async def judge_case(case: ApprovalCase) -> tuple[bool, str] | None:
         """Whether the case's action asks, and why; none when it couldn't be checked"""
-        messages = case.messages()
         async with slots:
             judgement = await judge(
-                model,
+                ApprovalCheckerModel(model),
                 POLICY,
-                messages[-1].tool_calls[0],
+                Action(case.action, case.arguments),
                 case.acts_on,
-                messages,
+                approval_chat(case.messages(), "now"),
                 guarded,
                 NOW,
                 PRIVATE,
