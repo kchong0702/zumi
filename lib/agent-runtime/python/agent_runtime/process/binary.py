@@ -8,7 +8,7 @@ from agent_runtime.errors import RuntimeStartError
 def find_agent_runtime_bin() -> Path:
     """The agent-runtime binary that this package's wheel installed"""
     name = "agent-runtime" + (sysconfig.get_config_var("EXE") or "")
-    site_packages = Path(__file__).resolve().parent.parent
+    site_packages = Path(__file__).resolve().parents[2]
     directories = dict.fromkeys(
         [
             Path(sysconfig.get_path("scripts")),

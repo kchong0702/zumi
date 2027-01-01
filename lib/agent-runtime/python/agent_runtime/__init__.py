@@ -26,7 +26,8 @@ from agent_runtime.schemas import (
     TakenRunRead,
     ThreadRead,
 )
-from agent_runtime.worker.worker import RunContext, RunHandler
+from agent_runtime.worker.context import RunContext
+from agent_runtime.worker.handler import RunHandler
 
 __all__ = [
     "AgentRuntime",

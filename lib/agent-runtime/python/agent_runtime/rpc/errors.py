@@ -4,7 +4,6 @@ from uuid import UUID
 
 import grpc
 from google.rpc import error_details_pb2, status_pb2
-from opentelemetry import propagate
 
 from agent_runtime.enums import ThreadStatus
 from agent_runtime.errors import (
@@ -15,13 +14,6 @@ from agent_runtime.errors import (
     ThreadNotFound,
     ThreadNotIdle,
 )
-
-
-def traceparent() -> tuple[tuple[str, str], ...]:
-    """The call metadata that carries the current OpenTelemetry span"""
-    carrier: dict[str, str] = {}
-    propagate.inject(carrier)
-    return tuple(carrier.items())
 
 
 def _refusal(error: grpc.aio.AioRpcError) -> Exception | None:

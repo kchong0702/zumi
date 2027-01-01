@@ -56,3 +56,20 @@ class RuntimeSettings(BaseModel):
 
     overrides: dict[str, str] = {}
     """More runtime settings by section and key, such as leases.heartbeat = 10s"""
+
+    def environment(self) -> dict[str, str]:
+        """The AGENT_RUNTIME_ variables that give the runtime these settings"""
+        observability = self.observability.model_dump(mode="json", exclude_none=True)
+        values = {
+            "database.url": self.database_url.get_secret_value(),
+            "server.max_message_size": self.max_message_size,
+            **({"database.schema_name": self.schema_name} if self.schema_name else {}),
+            **{f"observability.{key}": value for key, value in observability.items()},
+            **self.overrides,
+        }
+        return {
+            f"AGENT_RUNTIME_{key.upper().replace('.', '__')}": str(value).lower()
+            if isinstance(value, bool)
+            else str(value)
+            for key, value in values.items()
+        }

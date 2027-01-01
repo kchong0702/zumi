@@ -11,7 +11,7 @@ def test_the_package_imports_without_langgraph_or_langchain() -> None:
             (
                 f"import sys; sys.modules.update(dict.fromkeys({blocked!r})); "
                 "import agent_runtime, agent_runtime.client, agent_runtime.worker, "
-                "agent_runtime.bridge"
+                "agent_runtime.process, agent_runtime.rpc"
             ),
         ],
         capture_output=True,

@@ -9,7 +9,7 @@ from langgraph.pregel import Pregel
 from langgraph.types import StreamMode
 
 from agent_runtime.errors import RunDrained, RunInterrupted
-from agent_runtime.worker.worker import RunContext, find_run
+from agent_runtime.worker.context import RunContext, find_run
 
 
 def graph_config(ctx: RunContext) -> RunnableConfig:

@@ -11,8 +11,7 @@ from pydantic import SecretStr
 from uuid_utils import uuid7
 
 from agent_runtime import AgentRuntime, RuntimeSettings, RuntimeStartError
-from agent_runtime.bridge.binary import find_agent_runtime_bin
-from agent_runtime.bridge.process import runtime_environment
+from agent_runtime.process.binary import find_agent_runtime_bin
 
 
 @asynccontextmanager
@@ -30,7 +29,7 @@ async def start_test_runtime(
         find_agent_runtime_bin(),
         "migrate",
         stdin=asyncio.subprocess.DEVNULL,
-        env={**os.environ, **runtime_environment(settings)},
+        env={**os.environ, **settings.environment()},
         cwd=tempfile.gettempdir(),
     )
     try:

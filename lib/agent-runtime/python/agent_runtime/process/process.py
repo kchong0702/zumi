@@ -11,43 +11,10 @@ from pathlib import Path
 import grpc
 from grpc_health.v1 import health_pb2
 
-from agent_runtime.bridge.binary import find_agent_runtime_bin
 from agent_runtime.config import RuntimeSettings
 from agent_runtime.errors import RuntimeStartError
-
-
-def runtime_environment(settings: RuntimeSettings) -> dict[str, str]:
-    """The AGENT_RUNTIME_ variables that give the runtime these settings"""
-    observability = settings.observability.model_dump(mode="json", exclude_none=True)
-    values = {
-        "database.url": settings.database_url.get_secret_value(),
-        "server.max_message_size": settings.max_message_size,
-        **(
-            {"database.schema_name": settings.schema_name}
-            if settings.schema_name
-            else {}
-        ),
-        **{f"observability.{key}": value for key, value in observability.items()},
-        **settings.overrides,
-    }
-    return {
-        f"AGENT_RUNTIME_{key.upper().replace('.', '__')}": str(value).lower()
-        if isinstance(value, bool)
-        else str(value)
-        for key, value in values.items()
-    }
-
-
-def open_channel(socket: Path, max_message_size: int) -> grpc.aio.Channel:
-    """A channel to the runtime on the socket"""
-    return grpc.aio.insecure_channel(
-        f"unix://{socket}",
-        options=[
-            ("grpc.default_authority", "localhost"),
-            ("grpc.max_send_message_length", max_message_size),
-            ("grpc.max_receive_message_length", max_message_size),
-        ],
-    )
+from agent_runtime.process.binary import find_agent_runtime_bin
+from agent_runtime.rpc.channel import open_channel
 
 
 async def _forward(stderr: asyncio.StreamReader, last: deque[str]) -> None:
@@ -115,7 +82,7 @@ async def spawn(
             stderr=asyncio.subprocess.PIPE,
             env={
                 **os.environ,
-                **runtime_environment(settings),
+                **settings.environment(),
                 "AGENT_RUNTIME_SERVER__SOCKET": str(socket),
                 "AGENT_RUNTIME_SERVER__EXIT_WITH_PARENT": "true",
             },
