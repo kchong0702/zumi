@@ -19,6 +19,7 @@ from langgraph.errors import GraphBubbleUp
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from pydantic import ConfigDict, Field, create_model
+from z0_guardrail import AGENT_TRUST, Origin
 
 from src.agents.middlewares import named_pictures
 from src.features.quizzes.quizzes import WRITE_QUIZ
@@ -108,7 +109,6 @@ async def _ask_research_agent(
     this conversation"""
     shared: dict[str, Any] = {}
     answer = "The research agent gave no answer."
-    quizzes: list[str] = []
     root: tuple[str, ...] | None = None
     try:
         async with run_research_agent(
@@ -133,8 +133,16 @@ async def _ask_research_agent(
                         CustomEventNames.ManuallyEmitState, shared
                     )
                 if depth == 0:
-                    answer = state["messages"][-1].text
-                    quizzes = written_quizzes(state["messages"])
+                    answer = AGENT_TRUST.wrap_untrusted(
+                        "ask_research_agent",
+                        "\n\n".join(
+                            [
+                                state["messages"][-1].text,
+                                *written_quizzes(state["messages"]),
+                            ]
+                        ),
+                        Origin.AI,
+                    )
     except GraphBubbleUp:
         raise
     except Exception as error:
@@ -156,11 +164,7 @@ async def _ask_research_agent(
         )
     return Command(
         update={
-            "messages": [
-                ToolMessage(
-                    "\n\n".join([answer, *quizzes]), tool_call_id=runtime.tool_call_id
-                )
-            ],
+            "messages": [ToolMessage(answer, tool_call_id=runtime.tool_call_id)],
             "notes": shared.get("notes", {}),
             "saved_notes": shared.get("saved_notes", {}),
         }

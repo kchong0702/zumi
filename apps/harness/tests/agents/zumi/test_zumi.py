@@ -116,7 +116,15 @@ class HandingOverChatModel(ScriptedChatModel):
         tool = kwargs.pop("tool_choice", None)
         if tool is None and self.relays(messages):
             return ChatResult(
-                generations=[ChatGeneration(message=AIMessage(messages[-1].text))]
+                generations=[
+                    ChatGeneration(
+                        message=AIMessage(
+                            messages[-1]
+                            .text.removeprefix("<ask_research_agent untrusted>\n")
+                            .removesuffix("\n</ask_research_agent>")
+                        )
+                    )
+                ]
             )
         if tool is None:
             return super()._generate(messages, stop, run_manager, **kwargs)
@@ -438,7 +446,9 @@ def test_in_normal_mode_zumi_answers_and_hands_research_to_the_research_agent(
     assert _humans(research, 0) == ["Who wrote the first program?"]
     assert "deep research" not in _system(research, 0)
     tool_result = [m.text for m in zumi.requests[1] if m.type == "tool"]
-    assert tool_result == ["Ada Lovelace, in 1843."]
+    assert tool_result == [
+        "<ask_research_agent untrusted>\nAda Lovelace, in 1843.\n</ask_research_agent>"
+    ]
     assert _rows(database, "SELECT content FROM messages WHERE role = 'assistant'") == [
         {"content": "Ada Lovelace wrote it."}
     ]
@@ -462,7 +472,10 @@ def test_in_research_mode_zumis_first_call_must_hand_the_message_to_the_research
     ] == [
         ("TOOL_CALL_START", "ask_research_agent"),
         ("TOOL_CALL_END", None),
-        ("TOOL_CALL_RESULT", "Ada Lovelace, in 1843."),
+        (
+            "TOOL_CALL_RESULT",
+            "<ask_research_agent untrusted>\nAda Lovelace, in 1843.\n</ask_research_agent>",
+        ),
     ]
     assert _humans(research, 0) == ["Who wrote the first program?"]
     assert "The user asked for deep research" not in _system(research, 0)
@@ -737,7 +750,10 @@ def test_a_later_normal_turn_sees_a_research_mode_answer(
     ] == [
         ("human", "Who wrote the first program?"),
         ("ai", ""),
-        ("tool", "Ada Lovelace, in 1843."),
+        (
+            "tool",
+            "<ask_research_agent untrusted>\nAda Lovelace, in 1843.\n</ask_research_agent>",
+        ),
         ("ai", "Ada Lovelace, in 1843."),
         ("human", "What did I just ask?"),
     ]
