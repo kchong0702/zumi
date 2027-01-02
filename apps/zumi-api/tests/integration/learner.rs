@@ -2,6 +2,10 @@ use std::{sync::Arc, time::Duration};
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use uuid::Uuid;
 use zumi_api::db;
 
@@ -9,6 +13,7 @@ use crate::common::{self, FakeHarness, FakeKeycloak};
 
 const ME: Uuid = Uuid::from_u128(1);
 const QUIZ: Uuid = Uuid::from_u128(30);
+const THREAD: Uuid = Uuid::from_u128(10);
 
 struct Env {
     keycloak: Arc<FakeKeycloak>,
@@ -27,12 +32,6 @@ impl Env {
             common::search("http://127.0.0.1:9"),
         );
 
-        let unused = db::connect(
-            "postgresql://localhost/unused".parse().unwrap(),
-            "zumi_api",
-            Duration::from_secs(1),
-        );
-
         let router = common::router(config, unused.clone()).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
@@ -43,6 +42,22 @@ impl Env {
             harness,
             address,
         }
+    }
+
+    pub async fn start() -> Self {
+        Self::serve(db::connect(
+            "postgresql://localhost/unused".parse().unwrap(),
+            "zumi_api",
+            Duration::from_secs(1),
+        ))
+        .await
+    }
+
+    pub async fn with_database(options: PgConnectOptions) -> Self {
+        let pool = db::connect(options, "zumi_api", Duration::from_secs(5));
+        db::migrate(&pool, "zumi_api").await.unwrap();
+
+        Self::serve(pool).await
     }
 
     fn harness_answers(&self, status: StatusCode, body: &'static str) {
@@ -98,8 +113,54 @@ async fn lists_how_well_the_user_knows_each_topic() {
 }
 
 #[tokio::test]
-async fn records_an_answer_to_a_quick_check_as_the_user() {
+async fn lists_a_chats_quizzes_without_anything_else_the_harness_adds() {
     let env = Env::start().await;
+
+    env.harness_answers(
+        StatusCode::OK,
+        r#"[{ "id": "00000000-0000-0000-0000-00000000001e", "runId": "run-1", "topic": "Pods",
+              "check": false, "level": null, "questions": [
+              { "question": "What does a pod run?", "options": ["VMs", "Containers"], "correct": 2,
+                "answer": { "choice": 2, "text": null, "right": true, "reason": "Right." } },
+              { "question": "Why pods?", "options": [], "reference": "To group.", "answer": null }] }]"#,
+    );
+
+    let (status, quizzes) = env
+        .send(
+            Method::GET,
+            &format!("/api/quizzes?threadId={THREAD}"),
+            None,
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::OK, "{quizzes}");
+    assert_eq!(
+        quizzes,
+        json!([{ "id": QUIZ, "runId": "run-1", "topic": "Pods", "check": false, "level": null,
+            "questions": [
+                { "question": "What does a pod run?", "options": ["VMs", "Containers"],
+                  "answer": { "choice": 2, "text": null, "right": true, "reason": "Right." } },
+                { "question": "Why pods?", "options": [], "answer": null },
+            ] }])
+    );
+
+    let requests = env.harness.requests();
+
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/learner/quizzes");
+    assert_eq!(
+        requests[0].query.as_deref(),
+        Some(format!("thread_id={THREAD}").as_str())
+    );
+    assert_eq!(requests[0].claims["sub"], ME.to_string());
+}
+
+#[sqlx::test(migrations = false)]
+async fn records_an_answer_to_a_quick_check_as_the_user(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::with_database(options).await;
     let marks = r#"[{ "question": 1, "right": true, "reason": "Right." }]"#;
     env.harness_answers(StatusCode::OK, marks);
 
@@ -114,6 +175,7 @@ async fn records_an_answer_to_a_quick_check_as_the_user() {
 
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].path, format!("/learner/quizzes/{QUIZ}/answers"));
+    assert_eq!(requests[0].query.as_deref(), Some("dailyLimit=5.0"));
     assert_eq!(
         requests[0].body,
         Some(json!([{ "question": 1, "choice": 2 }]))
@@ -121,9 +183,38 @@ async fn records_an_answer_to_a_quick_check_as_the_user() {
     assert_eq!(requests[0].claims["sub"], ME.to_string());
 }
 
-#[tokio::test]
-async fn refuses_an_answer_it_cannot_record() {
-    let env = Env::start().await;
+#[sqlx::test(migrations = false)]
+async fn passes_on_an_answer_in_the_users_own_words(_: PgPoolOptions, options: PgConnectOptions) {
+    let env = Env::with_database(options.clone()).await;
+
+    let db = PgPoolOptions::new().connect_with(options).await.unwrap();
+
+    sqlx::query("INSERT INTO zumi_api.preferences (user_id, daily_limit) VALUES ($1, 2.5)")
+        .bind(ME)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    env.harness_answers(
+        StatusCode::OK,
+        r#"[{ "question": 2, "right": false, "reason": "It names no container." }]"#,
+    );
+
+    let answers = json!([{ "question": 2, "text": "To group things" }]);
+
+    let (status, answered) = env.answer(&QUIZ.to_string(), answers.clone()).await;
+
+    assert_eq!(status, StatusCode::OK, "{answered}");
+    assert_eq!(env.harness.requests()[0].body, Some(answers));
+    assert_eq!(
+        env.harness.requests()[0].query.as_deref(),
+        Some("dailyLimit=2.5")
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_an_answer_it_cannot_record(_: PgPoolOptions, options: PgConnectOptions) {
+    let env = Env::with_database(options).await;
     let quiz = QUIZ.to_string();
     let answers = json!([{ "question": 1, "choice": 1 }]);
 
@@ -162,12 +253,22 @@ async fn refuses_an_answer_it_cannot_record() {
 }
 
 #[tokio::test]
-async fn answers_502_for_topics_when_the_harness_fails() {
+async fn answers_502_for_topics_and_quizzes_when_the_harness_fails() {
     let env = Env::start().await;
     env.harness_answers(StatusCode::INTERNAL_SERVER_ERROR, "Traceback");
 
-    let (status, answer) = env.send(Method::GET, "/api/topics", None).await;
+    for (path, code) in [
+        ("/api/topics".to_owned(), "topics_not_loaded"),
+        (
+            format!("/api/quizzes?threadId={THREAD}"),
+            "quizzes_not_loaded",
+        ),
+    ] {
+        let (status, answer) = env.send(Method::GET, &path, None).await;
 
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert_eq!(answer["code"], "topics_not_loaded");
+        assert_eq!(
+            (status, &answer["code"]),
+            (StatusCode::BAD_GATEWAY, &json!(code))
+        );
+    }
 }

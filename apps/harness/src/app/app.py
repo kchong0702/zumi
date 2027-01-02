@@ -115,6 +115,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     app.state.deep_research = settings.deep_research
     app.state.learner = settings.learner
     app.state.quiz = settings.quiz
+    app.state.mark_model = container.sothoth.mark_model
     app.state.experiments = container.experiments()
     app.add_api_route(path="/health", endpoint=health_check, methods=["GET"])
     app.include_router(learner_router)

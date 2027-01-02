@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -56,6 +57,27 @@ class QuizQuestionWrite(BaseModel):
     """The source lines that answer it"""
 
 
+class QuizResponseWrite(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    question_number: int
+    """The question's number, from 1"""
+
+    option_number: int | None
+    """The option picked, for a multiple-choice question"""
+
+    text: str | None
+    """The answer in the user's words, for a free-text question"""
+
+    correct: bool
+    """Whether the answer was right"""
+
+    reason: str
+    """Why, with the right answer when it was wrong"""
+
+
 class QuizWrite(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -80,22 +102,35 @@ class QuizWrite(BaseModel):
     """Its questions, numbered from 1"""
 
 
-class QuizResponseWrite(BaseModel):
+class QuizRead(QuizWrite):
+    responses: tuple[QuizResponseWrite, ...]
+    """The user's answers so far, as marked"""
+
+
+class TopicCardWrite(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    question_number: int
-    """The question's number, from 1"""
+    state: int
+    """FSRS's card state: 1 learning, 2 review, 3 relearning"""
 
-    option_number: int | None
-    """The option picked, for a multiple-choice question"""
+    step: int | None
+    """FSRS's learning or relearning step, none in review"""
 
-    text: str | None
-    """The answer in the user's words, for a free-text question"""
+    stability: float | None
+    """FSRS's stability, none before the first review"""
 
-    correct: bool
-    """Whether the answer was right"""
+    difficulty: float | None
+    """FSRS's difficulty, none before the first review"""
 
-    reason: str
-    """Why, with the right answer when it was wrong"""
+    due: datetime
+    """When FSRS next schedules a quiz on the topic"""
+
+    last_review: datetime | None
+    """When a quiz on the topic was last marked"""
+
+
+class TopicCardRead(TopicCardWrite):
+    topic: str
+    """The topic's label, trimmed and lowercased"""
