@@ -2,11 +2,13 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from src.agents.sothoth.tools.mark_answer import mark_answers
+from src.app.agui.usage import RunUsage
 from src.auth.dependencies import current_user
 from src.auth.schemas import User
+from src.features.quizzes.enums import QuestionFormat
 from src.features.quizzes.errors import (
     QuizAlreadyMarked,
     QuizAnswersInvalid,
@@ -22,6 +24,8 @@ from src.features.quizzes.quizzes import (
     list_shown_quizzes,
     record_marks,
 )
+from src.features.runs.usage import daily_limit_answer
+from src.features.threads.enums import ThreadKind
 
 router = APIRouter(prefix="/learner")
 
@@ -62,13 +66,40 @@ async def answer_quiz(
     quiz_id: str,
     answers: list[Answer],
     user: Annotated[User, Depends(current_user)],
+    daily_limit: Annotated[float, Query(alias="dailyLimit", gt=0, allow_inf_nan=False)],
 ) -> list[Mark]:
     """Marks the caller's answers to questions of their quiz, and records its result
-    once every question has an answer"""
+    once every question has an answer; 402 for an open answer at their daily limit"""
     try:
         quiz = await find_quiz(request.app.state.sessions, user.id, quiz_id)
         ordered = answers_by_question(quiz, answers)
-        marks = await mark_answers(request.app.state.mark_model, quiz, ordered)
+        if any(
+            quiz.questions[answer.question - 1].format == QuestionFormat.free_text
+            for answer in ordered
+        ):
+            refusal = await daily_limit_answer(
+                request.app.state.sessions,
+                user.id,
+                daily_limit,
+                request.app.state.spend.currency,
+            )
+            if refusal is not None:
+                raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, refusal)
+        served = request.app.state.agents[ThreadKind.research]
+        usage = RunUsage(
+            served.name,
+            served.model_provider,
+            request.app.state.spend,
+            request.app.state.sessions,
+            user.id,
+            quiz.run_id or quiz.id,
+        )
+        try:
+            marks = await mark_answers(
+                request.app.state.mark_model, quiz, ordered, usage
+            )
+        finally:
+            await usage.saved()
         await record_marks(
             request.app.state.sessions,
             user.id,
