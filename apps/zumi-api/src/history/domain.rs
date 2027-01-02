@@ -17,6 +17,7 @@ pub(crate) struct Message {
     run_id: String,
     role: Role,
     content: Value,
+    scheduled: bool,
     #[serde(with = "time::serde::rfc3339")]
     created_at: OffsetDateTime,
 }

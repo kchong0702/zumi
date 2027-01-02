@@ -5,7 +5,7 @@ use aes_gcm::{
     aead::{Aead, Payload},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use keycloak_auth::Keycloak;
+use keycloak_auth::{Keycloak, User};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -184,5 +184,29 @@ impl Auth {
         }
 
         Ok((session_token, app))
+    }
+
+    pub(crate) async fn user(&self, id: Uuid) -> Result<User, Error> {
+        let stored = self
+            .offline_tokens
+            .find_by_user(id)
+            .await?
+            .ok_or(Error::SignInNeeded)?;
+
+        let offline_token = self.open(id, &stored).ok_or(Error::AccessEnded)?;
+
+        let app = self
+            .broker
+            .refresh(&offline_token, &self.app_scope)
+            .await
+            .map_err(|error| error.refused_as(Error::AccessEnded))?;
+
+        self.keep(id, &stored.ciphertext, app.refresh_token.as_deref())
+            .await;
+
+        self.keycloak
+            .verify(&app.access_token)
+            .await
+            .map_err(Error::AppToken)
     }
 }

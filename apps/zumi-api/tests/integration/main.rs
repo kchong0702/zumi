@@ -8,5 +8,6 @@ mod history;
 mod learner;
 mod mcp;
 mod notes;
+mod schedules;
 mod sources;
 mod wiki;

@@ -10,6 +10,7 @@ mod history;
 mod learner;
 mod mcp;
 mod router;
+mod schedules;
 mod search;
 pub mod server;
 mod sources;

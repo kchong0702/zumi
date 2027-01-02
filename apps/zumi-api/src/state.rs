@@ -11,6 +11,7 @@ use crate::{
     background::Background,
     clients::{harness::Harness, storage::Storage},
     config::Config,
+    schedules::Schedules,
     search::{Reranker, Search},
     wiki::Wiki,
 };
@@ -22,6 +23,8 @@ pub(crate) struct AppState {
     pub(crate) auth: Arc<Auth>,
     pub(crate) harness: Arc<Harness>,
     pub(crate) search: Arc<Search>,
+    pub(crate) preferences: Preferences,
+    pub(crate) schedules: Schedules,
     pub(crate) wiki: Wiki,
     pub(crate) storage: Arc<Storage>,
     pub(crate) stopping: CancellationToken,
@@ -41,6 +44,7 @@ impl AppState {
             rerank,
             sign_in,
             runs,
+            schedules,
             gitea,
             sources,
             ..
@@ -78,6 +82,15 @@ impl AppState {
 
         let preferences = Preferences::new(pool.clone(), preferences);
 
+        let schedules = Schedules::new(
+            Arc::clone(&auth),
+            Arc::clone(&harness),
+            preferences.clone(),
+            pool.clone(),
+            schedules,
+            background.tasks.clone(),
+        );
+
         let search = Arc::new(Search::new(
             client()
                 .timeout(search.timeout)
@@ -97,6 +110,8 @@ impl AppState {
             auth,
             harness,
             search,
+            preferences,
+            schedules,
             wiki,
             storage,
             stopping: background.stopping.clone(),

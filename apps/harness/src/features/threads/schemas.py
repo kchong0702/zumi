@@ -139,5 +139,8 @@ class MessageRead(BaseModel):
     """What it holds, as AG-UI has it: a user message's text and files as the user
     sent them, a string or content parts, and an answer's text"""
 
+    scheduled: bool
+    """Whether a job the user scheduled sent it, and not the user"""
+
     created_at: datetime
     """When it was written"""

@@ -11,7 +11,9 @@ use axum::{
 use keycloak_auth::{Keycloak, User};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
-    handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
+    handler::server::{
+        common::Extension, router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters,
+    },
     model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock},
     service::RequestContext,
     tool, tool_handler, tool_router,
@@ -22,10 +24,16 @@ use rmcp::{
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
-use crate::{auth::RunGrantRepository, config, search::Search, state::AppState};
+use crate::{
+    auth::RunGrantRepository,
+    config,
+    schedules::{NewJob, Schedules},
+    search::Search,
+    state::AppState,
+};
 
 use super::{
-    domain::{RUN_ID, TOOL_CALL_ID, TOOL_SCOPES, ToolCall, WebSearchArgs},
+    domain::{ChangeArgs, DeleteArgs, RUN_ID, TOOL_CALL_ID, TOOL_SCOPES, ToolCall, WebSearchArgs},
     error::{Error, Refusal},
     repository::ToolCallRepository,
 };
@@ -33,6 +41,7 @@ use super::{
 #[derive(Clone)]
 struct Mcp {
     search: Arc<Search>,
+    schedules: Schedules,
     calls: ToolCallRepository,
     tool_router: ToolRouter<Self>,
     tasks: TaskTracker,
@@ -81,6 +90,93 @@ impl Mcp {
                 ))]))
             }
         }
+    }
+}
+
+fn user_of(parts: &Parts) -> Result<Uuid, Error> {
+    parts
+        .extensions
+        .get::<User>()
+        .map(|user| user.id)
+        .ok_or(Error::NoUser)
+}
+
+#[tool_router(router = schedule_tools)]
+impl Mcp {
+    /// Schedules a job that you do for the user on your own at a set time, once or repeating. Once
+    /// a day is the most often a job can repeat.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false))]
+    async fn create_schedule(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(job): Parameters<NewJob>,
+    ) -> Result<String, ErrorData> {
+        let header = |name| {
+            parts
+                .headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+        };
+
+        let call = header(RUN_ID)
+            .and_then(|run| Uuid::parse_str(run).ok())
+            .zip(header(TOOL_CALL_ID));
+
+        let id = call.map_or_else(
+            || Uuid::from_u128(rand::random()),
+            |(run, call_id)| Uuid::new_v5(&run, call_id.as_bytes()),
+        );
+
+        let job = self.schedules.create(user_of(&parts)?, id, job).await?;
+
+        Ok(format!("Scheduled.\n\n{job}"))
+    }
+
+    /// Lists the user's scheduled jobs: what each does, when, its next run and how the last one
+    /// went.
+    #[tool(annotations(read_only_hint = true))]
+    async fn list_schedules(
+        &self,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<String, ErrorData> {
+        let jobs = self.schedules.list(user_of(&parts)?).await?;
+
+        if jobs.is_empty() {
+            return Ok("The user has no scheduled jobs.".into());
+        }
+
+        Ok(jobs
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+
+    /// Changes, pauses or resumes one of the user's scheduled jobs. Give only what changes.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false))]
+    async fn update_schedule(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(ChangeArgs { id, change }): Parameters<ChangeArgs>,
+    ) -> Result<String, ErrorData> {
+        let job = self
+            .schedules
+            .change(user_of(&parts)?, id, change, None)
+            .await?;
+
+        Ok(format!("Changed.\n\n{job}"))
+    }
+
+    /// Deletes one of the user's scheduled jobs for good.
+    #[tool(annotations(read_only_hint = false, destructive_hint = true))]
+    async fn delete_schedule(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(DeleteArgs { id }): Parameters<DeleteArgs>,
+    ) -> Result<String, ErrorData> {
+        let job = self.schedules.delete(user_of(&parts)?, id).await?;
+
+        Ok(format!("Deleted. The job was:\n\n{job}"))
     }
 }
 
@@ -193,7 +289,7 @@ pub(crate) fn router(
     run_max_age: Duration,
     tasks: TaskTracker,
 ) -> anyhow::Result<Router<AppState>> {
-    let mut tool_router = Mcp::tool_router();
+    let mut tool_router = Mcp::tool_router() + Mcp::schedule_tools();
 
     if let Some(count) = tool_router
         .map
@@ -218,6 +314,7 @@ pub(crate) fn router(
 
     let mcp = Mcp {
         search: Arc::clone(&state.search),
+        schedules: state.schedules.clone(),
         calls: ToolCallRepository::new(state.pool.clone()),
         tool_router,
         tasks,
