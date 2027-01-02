@@ -13,8 +13,8 @@ use tower_http::timeout::TimeoutLayer;
 use tracing::info;
 
 use crate::{
-    agent_runs::AgentRunRepository, config::Config, relay::Relays, router::router, socket::Sockets,
-    users::Users,
+    agent_runs::AgentRunRepository, clients::zumi_api::ZumiApi, config::Config, relay::Relays,
+    router::router, socket::Sockets, started_runs::StartedRuns, users::Users,
 };
 
 pub fn build(config: Config, runs: AgentRunRepository) -> anyhow::Result<(Router, Arc<Relays>)> {
@@ -22,6 +22,8 @@ pub fn build(config: Config, runs: AgentRunRepository) -> anyhow::Result<(Router
         app,
         auth,
         harness,
+        zumi_api,
+        nats,
         relay,
         websocket,
         ..
@@ -47,9 +49,19 @@ pub fn build(config: Config, runs: AgentRunRepository) -> anyhow::Result<(Router
         Arc::clone(&keycloak),
         runs.clone(),
         Arc::clone(&users),
+        &harness,
         relay,
         shutdown.clone(),
     ));
+
+    let started_runs = Arc::new(StartedRuns::new(
+        runs.clone(),
+        Arc::clone(&users),
+        Arc::clone(&relays),
+    ));
+
+    let reading = Arc::clone(&started_runs).keep_reading(nats, shutdown.clone());
+    tokio::spawn(relays.track(reading));
 
     let sockets = Sockets {
         unauthenticated: Arc::new(Semaphore::new(websocket.max_unauthenticated.get())),
@@ -59,6 +71,7 @@ pub fn build(config: Config, runs: AgentRunRepository) -> anyhow::Result<(Router
         users,
         relays: Arc::clone(&relays),
         runs,
+        started_runs,
         shutdown,
     };
 

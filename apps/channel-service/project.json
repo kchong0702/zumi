@@ -60,9 +60,15 @@
     },
     "test": {
       "executor": "nx:run-commands",
-      "inputs": ["default", "cargo", { "env": "DATABASE_URL" }],
+      "inputs": [
+        "default",
+        "cargo",
+        "{workspaceRoot}/lib/nats/**/*",
+        { "env": "DATABASE_URL" },
+        { "env": "NATS_URL" }
+      ],
       "options": {
-        "command": "DATABASE_URL=${DATABASE_URL:-$CHANNEL_SERVICE_DATABASE__URL} cargo test -p channel-service",
+        "command": "DATABASE_URL=${DATABASE_URL:-$CHANNEL_SERVICE_DATABASE__URL} NATS_URL=${NATS_URL:-$CHANNEL_SERVICE_NATS__URL} cargo test -p channel-service",
         "cwd": "apps/channel-service"
       }
     },
