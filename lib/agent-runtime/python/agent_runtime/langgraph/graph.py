@@ -1,15 +1,13 @@
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
 from typing import Any, cast
-from uuid import UUID
 
 from langchain_core.runnables import RunnableConfig
-from langgraph.config import get_config
 from langgraph.pregel import Pregel
 from langgraph.types import StreamMode
 
 from agent_runtime.errors import RunDrained, RunInterrupted
-from agent_runtime.worker.context import RunContext, find_run
+from agent_runtime.worker.context import RunContext
 
 
 def graph_config(ctx: RunContext) -> RunnableConfig:
@@ -20,15 +18,6 @@ def graph_config(ctx: RunContext) -> RunnableConfig:
             "run_id": str(ctx.run.run_id),
         }
     }
-
-
-def current_run() -> RunContext | None:
-    """The run whose graph is running, read from LangGraph's current config"""
-    try:
-        run_id = get_config().get("configurable", {}).get("run_id")
-    except RuntimeError:
-        return None
-    return find_run(UUID(str(run_id))) if run_id else None
 
 
 async def run_graph(

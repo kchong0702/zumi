@@ -26,7 +26,7 @@ from agent_runtime.schemas import (
     TakenRunRead,
     ThreadRead,
 )
-from agent_runtime.worker.context import RunContext
+from agent_runtime.worker.context import RunContext, current_run
 from agent_runtime.worker.handler import RunHandler
 
 __all__ = [
@@ -60,4 +60,5 @@ __all__ = [
     "ThreadNotIdle",
     "ThreadRead",
     "ThreadStatus",
+    "current_run",
 ]

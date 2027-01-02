@@ -6,7 +6,7 @@ from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AnyMessage
 from langgraph.runtime import Runtime
 
-from agent_runtime.langgraph.graph import current_run
+from agent_runtime.worker.context import current_run
 
 MESSAGES_STEERED = "messages_steered"
 """The name of the custom event that lists the steer runs whose messages joined the

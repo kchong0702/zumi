@@ -19,7 +19,6 @@ from langgraph.checkpoint.base import (
 )
 from langgraph.checkpoint.serde.base import SerializerProtocol
 
-from agent_runtime.errors import RunLost
 from agent_runtime.generated.checkpoint.v1 import (
     checkpoint_pb2,
     checkpoint_service_pb2,
@@ -29,7 +28,7 @@ from agent_runtime.generated.checkpoint.v1 import (
 from agent_runtime.rpc.errors import refusals
 from agent_runtime.rpc.tracing import traceparent
 from agent_runtime.runtime import AgentRuntime
-from agent_runtime.worker.context import RunContext, find_run
+from agent_runtime.worker.context import RunContext, current_run
 
 
 async def _collect[T](items: AsyncIterator[T]) -> list[T]:
@@ -102,14 +101,11 @@ class GrpcCheckpointer(BaseCheckpointSaver[str]):
 
     def _context(self, config: RunnableConfig) -> RunContext | None:
         """The context of the run a save on the config belongs to, or None outside a run"""
-        configurable = config.get("configurable", {})
-        run_id = configurable.get("run_id")
-        if run_id is None:
-            return None
-        ctx = find_run(UUID(str(run_id)))
+        ctx = current_run()
         if ctx is None:
-            raise RunLost(f"this process is not running run {run_id}")
-        return ctx if ctx.run.thread_id == UUID(configurable["thread_id"]) else None
+            return None
+        thread_id = UUID(config.get("configurable", {})["thread_id"])
+        return ctx if ctx.run.thread_id == thread_id else None
 
     def _on_loop[T](self, coroutine: Coroutine[Any, Any, T]) -> T:
         """Run the coroutine on the runtime's event loop from another thread"""

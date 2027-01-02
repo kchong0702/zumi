@@ -6,6 +6,7 @@ from contextlib import aclosing
 from typing import Annotated, Any, TypedDict
 
 from langgraph.channels.delta import DeltaChannel
+from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from uuid_utils.compat import uuid7
@@ -14,10 +15,12 @@ from agent_runtime import (
     AgentRuntime,
     RunContext,
     RunHandler,
+    RunLost,
     RunStatus,
     ThreadStatus,
+    current_run,
 )
-from agent_runtime.langgraph import GrpcCheckpointer, current_run, run_graph
+from agent_runtime.langgraph import GrpcCheckpointer, graph_config, run_graph
 
 
 class Steps(TypedDict):
@@ -149,6 +152,44 @@ async def test_a_drained_graph_resumes_from_its_checkpoint(
     assert ended.status == RunStatus.success
     assert calls == ["first", "second"]
     assert state.values == {"steps": ["first", "second"]}
+
+
+async def test_a_lost_attempt_cannot_save_through_the_next_attempt(
+    runtime: AgentRuntime,
+) -> None:
+    checkpointer = GrpcCheckpointer(runtime)
+    retaken, tried = asyncio.Event(), asyncio.Event()
+    refused: list[int] = []
+
+    async def chat(ctx: RunContext) -> bytes | None:
+        if ctx.run.attempt == 2:
+            retaken.set()
+            await tried.wait()
+            return None
+        ctx._dispatch.close()
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            await retaken.wait()
+            try:
+                await checkpointer.aput(graph_config(ctx), empty_checkpoint(), {}, {})
+            except RunLost:
+                refused.append(ctx.run.attempt)
+            finally:
+                tried.set()
+        return None
+
+    thread_id, run_id = uuid7(), uuid7()
+    async with runtime.worker({"lost": RunHandler(chat)}):
+        await runtime.runs.create(thread_id, "lost", run_id=run_id, input=b"")
+        ended = await runtime.runs.join(run_id)
+    saved = await checkpointer.aget_tuple(
+        {"configurable": {"thread_id": str(thread_id)}}
+    )
+
+    assert refused == [1]
+    assert (ended.status, ended.attempt) == (RunStatus.success, 2)
+    assert saved is None
 
 
 def merge(state: list[str] | None, writes: Sequence[list[str]]) -> list[str]:

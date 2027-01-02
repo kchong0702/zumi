@@ -4,7 +4,7 @@ import logging
 from agent_runtime.errors import RunDrained, RunFailed, RunInterrupted, RunLost
 from agent_runtime.generated.run.v1 import run_pb2
 from agent_runtime.generated.worker.v1 import dispatch_pb2, worker_service_pb2
-from agent_runtime.worker.context import RunContext, registered
+from agent_runtime.worker.context import RunContext, current_run_var
 from agent_runtime.worker.dispatch import Dispatch
 from agent_runtime.worker.handler import RunHandler
 
@@ -28,6 +28,7 @@ def _finish(
 
 async def _run(handler: RunHandler, ctx: RunContext) -> dispatch_pb2.ReleaseRun:
     """Run the handler and return the release its end calls for"""
+    current_run_var.set(ctx)
     timeout = asyncio.timeout(handler.timeout.total_seconds())
     try:
         async with timeout:
@@ -70,20 +71,17 @@ async def _end(
 
 async def execute(handler: RunHandler, ctx: RunContext, dispatch: Dispatch) -> None:
     """Run the handler on its run and release the run"""
-    with registered(ctx):
-        task = asyncio.create_task(_run(handler, ctx))
-        writer = asyncio.create_task(dispatch.write())
-        reader = asyncio.create_task(dispatch.read(task))
-        try:
-            release = await _end(task, dispatch)
-            if release is not None:
-                await dispatch.send(
-                    worker_service_pb2.DispatchRequest(release_run=release)
-                )
-                await reader
-        except RunLost:
-            pass
-        finally:
-            task.cancel()
-            writer.cancel()
-            reader.cancel()
+    task = asyncio.create_task(_run(handler, ctx))
+    writer = asyncio.create_task(dispatch.write())
+    reader = asyncio.create_task(dispatch.read(task))
+    try:
+        release = await _end(task, dispatch)
+        if release is not None:
+            await dispatch.send(worker_service_pb2.DispatchRequest(release_run=release))
+            await reader
+    except RunLost:
+        pass
+    finally:
+        task.cancel()
+        writer.cancel()
+        reader.cancel()

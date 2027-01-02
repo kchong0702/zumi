@@ -1,7 +1,5 @@
 import asyncio
-from collections.abc import Iterator
-from contextlib import contextmanager
-from uuid import UUID
+from contextvars import ContextVar
 
 from agent_runtime.generated.checkpoint.v1 import checkpoint_pb2, write_pb2
 from agent_runtime.generated.run.v1 import event_pb2
@@ -55,20 +53,9 @@ class RunContext:
             )
 
 
-_contexts: dict[UUID, RunContext] = {}
+current_run_var: ContextVar[RunContext | None] = ContextVar("current_run", default=None)
 
 
-def find_run(run_id: UUID) -> RunContext | None:
-    """The context of the run if this process is running it"""
-    return _contexts.get(run_id)
-
-
-@contextmanager
-def registered(ctx: RunContext) -> Iterator[None]:
-    """Keep the run's context in this process while the block runs"""
-    _contexts[ctx.run.run_id] = ctx
-    try:
-        yield
-    finally:
-        if _contexts.get(ctx.run.run_id) is ctx:
-            del _contexts[ctx.run.run_id]
+def current_run() -> RunContext | None:
+    """The run whose handler is running, or None outside a run"""
+    return current_run_var.get()
