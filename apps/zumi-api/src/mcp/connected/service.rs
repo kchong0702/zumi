@@ -35,15 +35,16 @@ use crate::{
 };
 
 use super::{
-    domain::{Pending, asked, narrowed, problem, readable, reconnect, unknown, writes},
+    domain::{formatted, narrowed, problem, readable, reconnect, unknown, writes},
     error::{Failure, NOT_RUN},
 };
 
 type Listed = Arc<Vec<Tool>>;
 
 enum Begun {
-    Run(Option<Pending>),
-    Asked(Pending),
+    New,
+    Run,
+    Asked(InputRequiredResult),
     Finished(CallToolResult),
     Unknown,
     OtherCall,
@@ -264,10 +265,15 @@ impl ConnectedTools {
                     Some(
                         Tool::new(
                             exposed.clone(),
-                            tool.description.clone().unwrap_or_default(),
+                            offered
+                                .write
+                                .as_ref()
+                                .and_then(|write| write.description.clone().map(Into::into))
+                                .or_else(|| tool.description.clone())
+                                .unwrap_or_default(),
                             offered.write.as_ref().map_or_else(
                                 || Arc::clone(&tool.input_schema),
-                                |write| Arc::new(narrowed(&tool.input_schema, &write.arguments)),
+                                |write| Arc::new(narrowed(&tool.input_schema, write)),
                             ),
                         )
                         .with_annotations(
@@ -287,7 +293,7 @@ impl ConnectedTools {
         &self,
         call: &ToolCall,
         writes: bool,
-        choice: Option<&str>,
+        incoming: &CallToolRequestParams,
     ) -> Result<Begun, sqlx::Error> {
         if writes {
             self.calls
@@ -295,7 +301,7 @@ impl ConnectedTools {
                 .await?;
 
             if self.calls.insert(call, None).await? {
-                return Ok(Begun::Run(None));
+                return Ok(Begun::New);
             }
         }
 
@@ -304,7 +310,7 @@ impl ConnectedTools {
             response,
         }) = self.calls.find(call).await?
         else {
-            return Ok(Begun::Run(None));
+            return Ok(Begun::Run);
         };
 
         if !same_call {
@@ -313,19 +319,22 @@ impl ConnectedTools {
 
         match response {
             Some(Response::Finished(result)) => Ok(Begun::Finished(result)),
-            Some(Response::Asked(pending)) => {
-                let asked = Response::Asked(pending.clone());
-
-                if !choice.is_some_and(|choice| pending.offers(choice)) {
-                    Ok(Begun::Asked(pending))
-                } else if self.calls.update(call, None, Some(&asked)).await? {
-                    Ok(Begun::Run(Some(pending)))
+            Some(Response::Asked(asked)) => {
+                if incoming.input_responses.is_none()
+                    || incoming.request_state != asked.request_state
+                {
+                    Ok(Begun::Asked(asked))
+                } else if self
+                    .calls
+                    .update(call, None, Some(&Response::Asked(asked)))
+                    .await?
+                {
+                    Ok(Begun::Run)
                 } else {
                     Ok(Begun::Unknown)
                 }
             }
-            None if writes => Ok(Begun::Unknown),
-            None => Ok(Begun::Run(None)),
+            None => Ok(Begun::Unknown),
         }
     }
 
@@ -335,14 +344,14 @@ impl ConnectedTools {
         item: &str,
         tool: &Offered,
         call: &ToolCall,
-        answered: Option<(&Pending, &str)>,
-    ) -> Result<CallToolResult, sqlx::Error> {
+        answers: Option<&CallToolRequestParams>,
+    ) -> Result<CallToolResponse, sqlx::Error> {
         let mut request = CallToolRequestParams::new(tool.name.clone());
-        request.arguments = Some(call.arguments.clone());
+        request.arguments = Some(formatted(call.arguments.clone(), tool.write.as_ref()));
 
-        if let Some((pending, choice)) = answered {
-            request.input_responses = Some(pending.answered(choice));
-            request.request_state.clone_from(&pending.state);
+        if let Some(answers) = answers {
+            request.input_responses.clone_from(&answers.input_responses);
+            request.request_state.clone_from(&answers.request_state);
         }
 
         let answer = self
@@ -352,54 +361,37 @@ impl ConnectedTools {
             })
             .await;
 
-        let (text, is_error) = match answer {
-            Ok(CallToolResponse::Complete(result)) => (readable(&result), result.is_error),
-            Ok(CallToolResponse::InputRequired(input)) => {
-                let result = if answered.is_some() {
-                    problem(format!(
-                        "{item} asked again after the user answered, so this wasn't done."
-                    ))
-                } else {
-                    let provider = self
-                        .connections
-                        .provider(&server.provider)
-                        .map_or_else(|| item.to_owned(), |provider| provider.name().to_owned());
+        let (text, data, is_error) = match answer {
+            Ok(CallToolResponse::Complete(result)) => {
+                let text = readable(&result);
 
-                    if let Some(pending) = Pending::read(provider, input) {
-                        let result = asked(&server.provider, &pending);
-                        let response = Response::Asked(pending);
+                let data = result
+                    .structured_content
+                    .or_else(|| serde_json::from_str(&text).ok());
 
-                        self.calls
-                            .delete_older_than(call.user_id, CALLS_KEPT_FOR)
-                            .await?;
+                (text, data, result.is_error)
+            }
+            Ok(CallToolResponse::InputRequired(asked)) => {
+                if tool.write.is_some() {
+                    self.calls
+                        .update(call, Some(&Response::Asked(asked.clone())), None)
+                        .await?;
+                }
 
-                        if !self.calls.insert(call, Some(&response)).await? {
-                            self.calls.update(call, Some(&response), None).await?;
-                        }
-
-                        return Ok(result);
-                    }
-
-                    problem(format!(
-                        "{item} asked the user something Zumi can't show, so this wasn't done."
-                    ))
-                };
-
-                self.calls
-                    .update(call, Some(&Response::Finished(result.clone())), None)
-                    .await?;
-
-                return Ok(result);
+                return Ok(asked.into());
             }
             Ok(_) => return Ok(unknown(item)),
             Err(Failure::Access(connections::Error::ReconnectNeeded)) => {
-                self.calls.delete(call).await?;
+                if tool.write.is_some() {
+                    self.calls.delete(call).await?;
+                }
+
                 return Ok(reconnect(item));
             }
             Err(Failure::Ask(ServiceError::McpError(error)))
                 if tool.write.is_none() || NOT_RUN.contains(&error.code) =>
             {
-                (error.message.into_owned(), Some(true))
+                (error.message.into_owned(), None, Some(true))
             }
             Err(error) => {
                 tracing::warn!(
@@ -408,11 +400,13 @@ impl ConnectedTools {
                     "an MCP server's tool failed"
                 );
 
-                if tool.write.is_some() && error.may_have_run() {
-                    return Ok(unknown(item));
-                }
+                if tool.write.is_some() {
+                    if error.may_have_run() {
+                        return Ok(unknown(item));
+                    }
 
-                self.calls.delete(call).await?;
+                    self.calls.delete(call).await?;
+                }
 
                 return Ok(problem(if error.is_refused() {
                     format!("{item} refused the request.")
@@ -430,22 +424,23 @@ impl ConnectedTools {
 
         let mut result = CallToolResult::success(vec![ContentBlock::text(cut)]);
         result.is_error = is_error;
-        result.structured_content = Some(json!({ "provider": server.provider }));
 
-        let kept = if tool.write.is_some() {
-            self.calls
+        result.structured_content = Some(if tool.write.is_some() {
+            json!({ "provider": server.provider })
+        } else {
+            json!({ "provider": server.provider, "data": data })
+        });
+
+        if tool.write.is_some()
+            && let Err(error) = self
+                .calls
                 .update(call, Some(&Response::Finished(result.clone())), None)
                 .await
-                .map(|_| ())
-        } else {
-            self.calls.delete(call).await
-        };
-
-        if let Err(error) = kept {
+        {
             tracing::warn!(%error, "a connected tool's result could not be stored");
         }
 
-        Ok(result)
+        Ok(result.into())
     }
 
     async fn open_bank(&self, user: Uuid) -> Result<(), reqwest::Error> {
@@ -518,10 +513,17 @@ impl ConnectedTools {
         &self,
         user: Uuid,
         id: &str,
-        name: &str,
-        arguments: JsonObject,
-        choice: Option<&str>,
-    ) -> Result<Option<CallToolResult>, marketplace::Error> {
+        request: CallToolRequestParams,
+    ) -> Result<Option<CallToolResponse>, marketplace::Error> {
+        if let Some(tool) = request.name.strip_prefix(HINDSIGHT_TOOL) {
+            let tool = tool.to_owned();
+
+            return Ok(Some(self.remember(user, tool, request).await));
+        }
+
+        let name = request.name.as_ref();
+        let arguments = request.arguments.clone().unwrap_or_default();
+
         let Some(item) = self.marketplace.offers(name) else {
             return Ok(None);
         };
@@ -571,13 +573,11 @@ impl ConnectedTools {
         };
 
         Ok(Some(
-            match self.begin(&call, tool.write.is_some(), choice).await? {
-                Begun::Run(answered) => {
-                    self.run(server, item, tool, &call, answered.as_ref().zip(choice))
-                        .await?
-                }
-                Begun::Asked(pending) => asked(&server.provider, &pending),
-                Begun::Finished(result) => result,
+            match self.begin(&call, tool.write.is_some(), &request).await? {
+                Begun::New => self.run(server, item, tool, &call, None).await?,
+                Begun::Run => self.run(server, item, tool, &call, Some(&request)).await?,
+                Begun::Asked(asked) => asked.into(),
+                Begun::Finished(result) => result.into(),
                 Begun::Unknown => unknown(item),
                 Begun::OtherCall => problem(
                     "This wasn't done, because its tool call id was already used for another \

@@ -5,7 +5,7 @@ mod handlers;
 mod repository;
 mod service;
 
-pub(crate) use catalog::Catalog;
+pub(crate) use catalog::{Catalog, Write};
 pub use catalog::{CatalogError, Problem, SkillError};
 pub(crate) use domain::{Connected, Offered};
 pub(crate) use error::Error;

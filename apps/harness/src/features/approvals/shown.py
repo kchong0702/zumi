@@ -1,12 +1,17 @@
 import json
 from typing import NamedTuple
 
+from pydantic import JsonValue
 from z0_guardrail import AGENT_TRUST, Origin
 
 from src.infrastructure import PRIVATE
 
 
 class Shown(NamedTuple):
+    target: dict[str, JsonValue] | None
+    """What the call changes, deletes or sends as it was before; none when its
+    arguments say it all"""
+
     reason: str | None
     """The approval check's sentence to the user; none when it gave none"""
 
