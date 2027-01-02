@@ -493,7 +493,7 @@ async def test_a_page_the_user_wrote_in_is_listed_and_not_refreshed_again(
     assert not _retried(database, source)
 
 
-async def test_a_repair_run_that_spends_the_budget_stops_before_its_next_model_call(
+async def test_a_repair_run_that_reaches_its_budget_stops_before_its_next_model_call(
     database: Engine,
     sessions: async_sessionmaker[AsyncSession],
     run_id: UUID,

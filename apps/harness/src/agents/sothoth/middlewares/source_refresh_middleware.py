@@ -62,7 +62,7 @@ class RefreshOutcome(StrEnum):
 
     over_budget = "over_budget"
     """Claims were left, and the user's refresh runs used today's model budget, so they
-    wait for tomorrow"""
+    wait for a later refresh"""
 
     repairing = "repairing"
     """Claims were left, which the model fixes"""
@@ -180,9 +180,9 @@ def _answer(refreshed: SourceRefresh, reason: str) -> str:
             return (
                 f"The source of {old} changed to {new}. Claims it still holds word for "
                 f"word now cite {new}{kept}. Today's model budget for refreshing notes "
-                "is used up, so these claims still cite the old text, highlighted as "
-                f"{OUTDATED} on pages without lines you wrote, and are fixed in "
-                "tomorrow's refresh:\n"
+                "is used up, so these claims still cite "
+                f"the old text, highlighted as {OUTDATED} on pages without lines you "
+                "wrote, and wait for a later refresh:\n"
                 + "".join(
                     f"\n- {leftover['page']}: {leftover['claim']}"
                     for leftover in refreshed["leftovers"]
@@ -205,7 +205,7 @@ class SourceRefreshMiddleware(AgentMiddleware[SourceRefreshState]):
     ) -> None:
         """In a refresh run, reads the refreshed snapshot's source again with reader
         into the wiki, moves the citations it still supports there and hands the model
-        the claims it left while the user's daily budget lasts, else ends the run in
+        the claims it left while the day's repair budget lasts, else ends the run in
         code"""
         super().__init__()
         self._reader = reader

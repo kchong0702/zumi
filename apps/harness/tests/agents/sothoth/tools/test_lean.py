@@ -23,6 +23,7 @@ from pydantic import SecretStr
 from src.agents.sothoth.tools import open_lean_proofs
 from src.clients import sandbox_templates
 from src.core.config import SandboxSettings
+from tests.conftest import unbilled
 
 LEAN_IMAGE = os.environ.get("ZUMI_HARNESS_TEST_LEAN_IMAGE", "")
 """The tag to build the Lean template's Dockerfile as, for a container that stands in
@@ -226,6 +227,7 @@ async def _check(*sources: str, **limits: int) -> list[str]:
         SandboxSettings(command_timeout_s=1800, **limits),
         SecretStr("e2b-team-key"),
         RUN_ID,
+        unbilled,
     ) as tool:
         return [str(await tool.ainvoke({"source": source})) for source in sources]
 

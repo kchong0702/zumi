@@ -20,7 +20,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import SecretStr
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.agents import build_agent, load_agents
@@ -44,6 +44,7 @@ from src.core.config import (
 )
 from src.db import create_engine
 from src.infrastructure.experiments import ExperimentSlots
+from src.infrastructure.sources import SourceReader
 from tests.conftest import (
     DATABASE_URL,
     Realm,
@@ -236,6 +237,7 @@ RUN_ID = uuid4()
 class LeanSandbox:
     sandbox_id: str
     created_with: dict[str, object]
+    all_stopping: asyncio.Barrier
     written: dict[str, str | bytes] = field(default_factory=dict)
     ran: list[str] = field(default_factory=list)
     killed: bool = False
@@ -279,6 +281,9 @@ class LeanSandbox:
         self.written[path] = content
 
     async def kill(self) -> None:
+        """Stops only while every other sandbox of the run stops too"""
+        async with asyncio.timeout(5):
+            await self.all_stopping.wait()
         self.killed = True
 
 
@@ -401,16 +406,29 @@ async def test_with_an_e2b_key_sothoth_checks_a_proof_in_its_runs_lean_sandbox_o
         "leanchecker Proof",
         "lean --run /home/user/checked/Axioms.lean 50000 20000 2>&1 | head -c 10000001",
     ]
+    with database.connect() as connection:
+        costs = connection.execute(
+            text("SELECT run_id, tool, provider FROM run_tool_usage")
+        ).all()
+    assert [tuple(cost) for cost in costs] == [(RUN_ID, "sandbox", "e2b")] * 2
 
 
 @pytest.mark.postgres
 @pytest.mark.skipif(
     not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
 )
-async def test_without_an_e2b_key_sothoth_is_never_offered_lean(
+async def test_without_an_e2b_key_sothoth_is_never_offered_lean_and_closes_its_reader(
     database: Engine, monkeypatch: pytest.MonkeyPatch
 ):
+    closed: list[SourceReader] = []
+
+    async def aclose(self: SourceReader) -> None:
+        closed.append(self)
+
+    monkeypatch.setattr(SourceReader, "aclose", aclose)
+
     model, sandboxes = await _prove_in_sothoth(None, monkeypatch)
 
     assert all("check_lean_proof" not in offered for offered in model.offered_tools)
     assert sandboxes == []
+    assert len(closed) == 1

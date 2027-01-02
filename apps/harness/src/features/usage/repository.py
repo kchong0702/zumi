@@ -3,9 +3,10 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Date, cast, func, literal, select, union_all
+from sqlalchemy import ColumnElement, Date, case, cast, func, literal, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.features.runs.constants import MEMORY_AGENT
 from src.features.runs.models import Run, RunModelUsage, RunToolUsage
 from src.features.threads.enums import MessageRole, ThreadKind
 from src.features.threads.models import Message, Thread
@@ -34,13 +35,15 @@ def _used(
 async def list_days(
     session: AsyncSession, user_id: UUID, since: datetime, currency: str
 ) -> Sequence[tuple[date, int, Decimal]]:
-    """The runs of user_id's that called a model or a tool and what the calls cost, by
-    UTC day"""
+    """The runs of user_id's that called a model or a tool and what the calls, those
+    for their memories included, cost, by UTC day"""
     calls = union_all(
         *(
-            select(_day(usage).label("day"), usage.run_id, usage.cost).where(
-                _used(usage, user_id, since, currency)
-            )
+            select(
+                _day(usage).label("day"),
+                case((usage.agent != MEMORY_AGENT, usage.run_id)).label("run_id"),
+                usage.cost,
+            ).where(_used(usage, user_id, since, currency))
             for usage in (RunModelUsage, RunToolUsage)
         )
     ).subquery()

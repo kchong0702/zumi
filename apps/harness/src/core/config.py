@@ -896,6 +896,30 @@ class ModelPrice(TokenPrices):
     """What a long request costs instead, none when every request costs the same"""
 
 
+class ResultPrice(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    included: int = Field(ge=0)
+    """The results a call's price covers"""
+
+    per_result: Decimal = Field(ge=0)
+    """The price of each result more"""
+
+
+class SandboxPrice(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    per_vcpu_s: Decimal = Field(gt=0)
+    """The price of one vCPU for a second"""
+
+    per_gib_s: Decimal = Field(gt=0)
+    """The price of one GiB of memory for a second"""
+
+
 class SpendSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -908,8 +932,15 @@ class SpendSettings(BaseModel):
     """Each model's price, by its name in [models]"""
 
     tool_prices: dict[str, Decimal] = {}
-    """The price of a tool call each paid provider answers, by the provider the call
-    names, such as brave"""
+    """The price of a tool call each provider answers, by the provider the call names,
+    such as brave; 0 for a free one"""
+
+    result_prices: dict[str, ResultPrice] = {}
+    """What the results a call's price doesn't cover cost, by the providers that charge
+    for them"""
+
+    sandbox: SandboxPrice | None = None
+    """What an E2B sandbox costs while it runs"""
 
 
 class ExperimentSettings(BaseModel):
@@ -1512,14 +1543,16 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:
-        """Refuses a model [models] offers that [spend.prices] gives no price, and a
-        paid provider [spend.tool_prices] gives none"""
+        """Refuses a model, a paid provider or an E2B key that [spend] gives no price, or a
+        provider price of 0"""
         for name in self.models:
             if name not in self.spend.prices:
                 raise ValueError(f"{name} has no price in [spend.prices]")
         for provider in PAID_PROVIDERS:
-            if provider not in self.spend.tool_prices:
+            if not self.spend.tool_prices.get(provider):
                 raise ValueError(f"{provider} has no price in [spend.tool_prices]")
+        if self.e2b_api_key is not None and self.spend.sandbox is None:
+            raise ValueError("E2B_API_KEY is set but [spend.sandbox] has no price")
         return self
 
 

@@ -20,7 +20,7 @@ from pydantic import (
     create_model,
 )
 
-from src.clients.sandbox import RunSandbox, open_sandbox
+from src.clients.sandbox import BillSandbox, RunSandbox, open_sandbox
 from src.clients.sandbox_templates import LEAN_BIN, LEAN_FILES, LEAN_PROJECT
 from src.core.config import SandboxSettings
 
@@ -291,15 +291,25 @@ async def _check_lean_proof(
 
 @asynccontextmanager
 async def open_lean_proofs(
-    settings: SandboxSettings, api_key: SecretStr, run_id: UUID
+    settings: SandboxSettings,
+    api_key: SecretStr,
+    run_id: UUID,
+    bill: BillSandbox,
+    stops: list[asyncio.Task[None]] | None = None,
 ) -> AsyncIterator[BaseTool]:
-    """Yields check_lean_proof for run_id, which builds proofs in one offline Lean
-    sandbox and checks them in another that runs no proof's code"""
+    """Yields check_lean_proof, which builds proofs in one offline sandbox and checks
+    them in another that runs no proof's code; stops is open_sandbox's"""
     offline = settings.model_copy(update={"internet": False})
-    async with (
-        open_sandbox(offline, settings.lean_template, api_key, run_id) as builder,
-        open_sandbox(offline, settings.lean_template, api_key, run_id) as checker,
-    ):
+    lean_sandbox = partial(
+        open_sandbox,
+        offline,
+        settings.lean_template,
+        api_key,
+        run_id,
+        bill,
+        stops=stops,
+    )
+    async with lean_sandbox() as builder, lean_sandbox() as checker:
         yield StructuredTool.from_function(
             coroutine=update_wrapper(
                 partial(

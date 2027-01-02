@@ -34,3 +34,36 @@ def model_cost(
         + written_1h * price.cache_write_1h_per_mtok
         + usage["output_tokens"] * price.output_per_mtok
     ) / 1_000_000
+
+
+def tool_cost(settings: SpendSettings, provider: str | None, results: int) -> Decimal:
+    """What one tool call that provider answered with results cost, at its price in
+    [spend.tool_prices] and [spend.result_prices]; nothing without a provider"""
+    if provider is None:
+        return Decimal(0)
+
+    price = settings.tool_prices.get(provider)
+    if price is None:
+        structlog.stdlib.get_logger().error(
+            "a tool provider has no price", provider=provider
+        )
+        return Decimal(0)
+
+    more = settings.result_prices.get(provider)
+    if more is None:
+        return price
+    return price + max(0, results - more.included) * more.per_result
+
+
+def sandbox_cost(
+    settings: SpendSettings, seconds: float, vcpus: int, memory_mb: int
+) -> Decimal:
+    """What an E2B sandbox that ran for seconds cost, at its price in [spend.sandbox]"""
+    price = settings.sandbox
+    if price is None:
+        structlog.stdlib.get_logger().error("a sandbox has no price")
+        return Decimal(0)
+
+    return Decimal(seconds) * (
+        vcpus * price.per_vcpu_s + Decimal(memory_mb) / 1024 * price.per_gib_s
+    )

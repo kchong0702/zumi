@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager
 from datetime import datetime
+from functools import partial
 from pathlib import Path as FilePath
 from pathlib import PurePosixPath
 from typing import Any
@@ -19,6 +20,7 @@ from src.core.config import (
     ExperimentSettings,
     MathsSettings,
     SandboxSettings,
+    SpendSettings,
     WikiSettings,
 )
 from src.core.exceptions import Conflict, NotFound, ServiceUnavailable
@@ -41,6 +43,7 @@ from src.features.experiments.schemas import (
     ExperimentView,
     ShownExperiment,
 )
+from src.features.runs.usage import daily_limit_answer, save_sandbox
 from src.infrastructure.experiments import (
     EXPERIMENTS,
     ExperimentBlockEdited,
@@ -93,18 +96,20 @@ class ExperimentService:
         sandbox: SandboxSettings,
         e2b_api_key: SecretStr | None,
         settings: ExperimentSettings,
+        spend: SpendSettings,
         slots: ExperimentSlots,
         maths: MathsSettings,
     ) -> None:
         """Holds the sessions, the Zumi API that gives the wiki tokens, the wiki, the
-        sandbox and E2B's key, the experiments' limits, the experiments this process
-        runs and how a note's maths is checked"""
+        sandbox and E2B's key, the experiments' limits, what a sandbox costs, the
+        experiments this process runs and how a note's maths is checked"""
         self._sessions = sessions
         self._zumi_api = zumi_api
         self._wiki = wiki
         self._sandbox = sandbox
         self._e2b_api_key = e2b_api_key
         self._settings = settings
+        self._spend = spend
         self._slots = slots
         self._maths = maths
 
@@ -250,6 +255,15 @@ class ExperimentService:
             raise ServiceUnavailable("The harness has no sandbox")
         return self._e2b_api_key
 
+    async def daily_limit_refusal(
+        self, user_id: UUID, daily_limit: float
+    ) -> str | None:
+        """Why the user may not run an experiment once they reached daily_limit, none
+        before that"""
+        return await daily_limit_answer(
+            self._sessions, user_id, daily_limit, self._spend.currency
+        )
+
     def slot(self, user_id: UUID) -> AbstractContextManager[None]:
         """Holds a slot for the user's run; raises ExperimentUnrunnable when the process
         or the user runs as many experiments as they may"""
@@ -345,7 +359,17 @@ class ExperimentService:
 
                 async def run_in_sandbox() -> ExperimentRunRead:
                     async with open_sandbox(
-                        self._sandbox, self._sandbox.template, key, run_id
+                        self._sandbox,
+                        self._sandbox.template,
+                        key,
+                        run_id,
+                        partial(
+                            save_sandbox,
+                            self._sessions,
+                            self._spend,
+                            user_id,
+                            run_id,
+                        ),
                     ) as sandbox:
                         return await execute_experiment(
                             self._sessions,

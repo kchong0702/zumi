@@ -10,7 +10,7 @@ import httpx
 import openai
 import pytest
 from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, LLMResult
 from langchain_openai import ChatOpenAI
@@ -187,6 +187,27 @@ async def test_only_a_call_that_never_reached_its_provider_costs_nothing(
     server.close()
 
     assert len(usage.agent_usage()) == calls
+
+
+async def test_a_provider_without_a_price_is_logged_as_an_error():
+    usage = KeptUsage(get_settings().spend)
+    call = uuid4()
+
+    with capture_logs() as logs:
+        await usage.on_tool_start({"name": "web_search"}, "", run_id=call)
+        await usage.on_tool_end(
+            ToolMessage(
+                "Found.",
+                tool_call_id="call-1",
+                artifact={"structured_content": {"provider": "newcomer"}},
+            ),
+            run_id=call,
+        )
+
+    assert await usage.run_spent() == 0
+    assert [(log["log_level"], log["event"], log["provider"]) for log in logs] == [
+        ("error", "a tool provider has no price", "newcomer")
+    ]
 
 
 @pytest.mark.postgres

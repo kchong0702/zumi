@@ -50,6 +50,18 @@ async def test_a_failed_quiz_fades_by_the_next_day_until_a_pass(
     assert await _level(sessions, "Pods", later) == Level.known
 
 
+async def test_a_topic_failed_after_it_was_known_fades_at_once(
+    sessions: async_sessionmaker[AsyncSession],
+):
+    await record_quiz(sessions, UUID(USER), "Raft", True, START, SETTINGS)
+    later = START + timedelta(days=1)
+    assert await _level(sessions, "Raft", later) == Level.known
+
+    await record_quiz(sessions, UUID(USER), "Raft", False, later, SETTINGS)
+
+    assert await _level(sessions, "Raft", later + timedelta(minutes=1)) == Level.fading
+
+
 async def test_every_topic_with_a_marked_quiz_is_listed_and_only_the_users_own(
     sessions: async_sessionmaker[AsyncSession],
 ):

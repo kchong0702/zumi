@@ -105,6 +105,17 @@ def e2b_api_key(
     return service.e2b_api_key()
 
 
+async def under_daily_limit(
+    user: Annotated[User, Depends(current_user)],
+    service: Annotated[ExperimentService, Depends(experiments)],
+    daily_limit: Annotated[float, Query(alias="dailyLimit", gt=0, allow_inf_nan=False)],
+) -> None:
+    """Refuses the caller's run with 402 once they reached their daily limit"""
+    refusal = await service.daily_limit_refusal(user.id, daily_limit)
+    if refusal is not None:
+        raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, refusal)
+
+
 async def experiment_slot(
     user: Annotated[User, Depends(current_user)],
     service: Annotated[ExperimentService, Depends(experiments)],
@@ -129,7 +140,8 @@ async def run_experiment(
     name: Name,
     latest: Annotated[ExperimentRead, Depends(latest_experiment)],
     key: Annotated[SecretStr, Depends(e2b_api_key)],
-    _: Annotated[None, Depends(experiment_slot)],
+    _limit: Annotated[None, Depends(under_daily_limit)],
+    _slot: Annotated[None, Depends(experiment_slot)],
     user: Annotated[User, Depends(current_user)],
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)],
     service: Annotated[ExperimentService, Depends(experiments)],

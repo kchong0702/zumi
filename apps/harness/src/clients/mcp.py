@@ -1,33 +1,38 @@
 import hashlib
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
-from datetime import timedelta
-from typing import Literal
+from collections.abc import Collection, Mapping
 from uuid import uuid4
 
-import httpx
+import httpx2
 import structlog
+from fastmcp import Client
+from fastmcp.client.client import CallToolResult
+from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp.skills.client import SkillsClientExtension
+from fastmcp.skills.models import MCPSkill
 from langchain.agents.middleware import ToolCallRequest
-from langchain.tools import ToolRuntime
-from langchain_core.messages import ToolMessage
+from langchain.mcp import MCPAdapter
 from langchain_core.tools import BaseTool, ToolException
-from langchain_mcp_adapters.interceptors import MCPToolCallRequest, ToolCallInterceptor
-from langchain_mcp_adapters.sessions import StreamableHttpConnection, create_session
-from langchain_mcp_adapters.tools import load_mcp_tools
-from langgraph.types import Command
-from mcp.types import CallToolResult, TextResourceContents
-from pydantic import AnyUrl, BaseModel, ConfigDict, JsonValue
+from mcp.types import TextResourceContents
+from pydantic import JsonValue
 
-from src.clients.zumi_api import RunTokenAuth
+from src.clients.errors import RunTokenRefused, RunTokenUnavailable
+from src.clients.zumi_api import TOOL_CALL_ID, RunTokenAuth
 from src.core.config import McpSettings
 from src.infrastructure.observability.propagation import traced_client
 
 
 def _reason(error: BaseException) -> str:
-    """error's message, or the messages of the errors it groups; a fixed one for an
-    HTTP failure"""
+    """error's message, or the messages of the errors it groups or the run token or
+    HTTP error that caused it; a fixed one for an HTTP failure"""
+    if isinstance(error, RunTokenRefused | RunTokenUnavailable):
+        return str(error)
+    if isinstance(
+        error.__cause__, RunTokenRefused | RunTokenUnavailable | httpx2.HTTPError
+    ):
+        return _reason(error.__cause__)
     if isinstance(error, BaseExceptionGroup):
         return "; ".join(_reason(grouped) for grouped in error.exceptions)
-    if isinstance(error, httpx.HTTPError):
+    if isinstance(error, httpx2.HTTPError):
         return "The MCP server refused the call or failed"
     return str(error) or type(error).__name__
 
@@ -42,32 +47,36 @@ def mcp_tool_error(error: Exception, request: ToolCallRequest) -> str:
     return f"The MCP server could not run {request.tool_call['name']}: {_reason(error)}"
 
 
-async def _send_tool_call_id(
-    request: MCPToolCallRequest,
-    handler: Callable[
-        [MCPToolCallRequest], Awaitable[CallToolResult | ToolMessage | Command]
-    ],
-) -> CallToolResult | ToolMessage | Command:
-    """Calls the tool with its LangChain tool call id as the Idempotency-Key header"""
-    if isinstance(request.runtime, ToolRuntime) and request.runtime.tool_call_id:
-        request = request.override(
-            headers={"Idempotency-Key": request.runtime.tool_call_id}
-        )
-    return await handler(request)
+def read_only(tool: BaseTool) -> bool:
+    """Whether the MCP server marks the tool readOnlyHint"""
+    return bool(
+        (tool.metadata or {})
+        .get("mcp", {})
+        .get("tool", {})
+        .get("annotations", {})
+        .get("read_only_hint")
+    )
 
 
-def _connection(
-    mcp: McpSettings, url: str, run_tokens: RunTokenAuth
-) -> StreamableHttpConnection:
-    """How to reach the MCP server at url with the run's tokens"""
-    return StreamableHttpConnection(
-        transport="streamable_http",
-        url=url,
-        auth=run_tokens,
-        httpx_client_factory=traced_client,
+MARKETPLACE_ITEM = "com.zumi/marketplace-item"
+"""The _meta key under which the Zumi API names the marketplace item a tool is of"""
+
+
+def switched_off(tool: BaseTool, capabilities_off: Collection[str]) -> bool:
+    """Whether the tool is of a marketplace item named in capabilities_off"""
+    return (tool.metadata or {}).get("mcp", {}).get("tool", {}).get("_meta", {}).get(
+        MARKETPLACE_ITEM
+    ) in capabilities_off
+
+
+def _client(url: str, mcp: McpSettings, run_tokens: RunTokenAuth) -> Client:
+    """A client of the MCP server at url with the run's tokens"""
+    return Client(
+        StreamableHttpTransport(
+            url, auth=run_tokens, httpx_client_factory=traced_client
+        ),
         timeout=mcp.timeout_s,
-        sse_read_timeout=mcp.timeout_s,
-        session_kwargs={"read_timeout_seconds": timedelta(seconds=mcp.timeout_s)},
+        extensions=[SkillsClientExtension()],
     )
 
 
@@ -75,31 +84,21 @@ async def load_tools(
     mcp: McpSettings,
     run_tokens: RunTokenAuth | None,
     taken: Collection[str],
-    interceptors: Sequence[ToolCallInterceptor] = (),
     *,
     writes: bool = False,
 ) -> list[BaseTool]:
     """The MCP server's read-only tools, and with writes its others too, but none named
-    in taken, called through interceptors with the run's tokens; none without an MCP
-    server"""
+    in taken, called with the run's tokens; none without an MCP server"""
     if mcp.url is None or run_tokens is None:
         return []
     tools: list[BaseTool] = []
     try:
-        tools = await load_mcp_tools(
-            None,
-            connection=_connection(mcp, mcp.url, run_tokens),
-            tool_interceptors=[_send_tool_call_id, *interceptors],
-        )
+        tools = await MCPAdapter(_client(mcp.url, mcp, run_tokens)).list_tools()
     except* Exception:
         structlog.stdlib.get_logger().warning(
             "the agent runs without the MCP server's tools", exc_info=True
         )
-    withheld = [
-        tool.name
-        for tool in tools
-        if not writes and not (tool.metadata or {}).get("readOnlyHint")
-    ]
+    withheld = [tool.name for tool in tools if not writes and not read_only(tool)]
     if withheld:
         structlog.stdlib.get_logger().info(
             "the agent runs without the MCP server's tools that write", tools=withheld
@@ -124,51 +123,12 @@ async def read_tool(
     """What the MCP server's tool answers the harness itself, not a model"""
     if mcp.url is None or run_tokens is None:
         raise ToolException("There is no MCP server")
-    connection = _connection(mcp, mcp.url, run_tokens)
-    connection["headers"] = {"Idempotency-Key": uuid4().hex}
-    async with create_session(connection) as session:
-        await session.initialize()
-        return await session.call_tool(tool, args)
-
-
-class _ListSkills(BaseModel):
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
-
-    method: Literal["skills/list"] = "skills/list"
-    """The MCP Skills extension's (SEP-2640) request for every skill"""
-
-
-class _SkillFile(BaseModel):
-    model_config = ConfigDict(
-        extra="ignore", frozen=True, use_attribute_docstrings=True
-    )
-
-    uri: str
-    """Where the file is read, such as skill://daily-plan/SKILL.md"""
-
-    digest: str
-    """sha256: and the file's SHA-256 in hex"""
-
-
-class _Skill(BaseModel):
-    model_config = ConfigDict(
-        extra="ignore", frozen=True, use_attribute_docstrings=True
-    )
-
-    uri: str
-    """The URI of the skill's SKILL.md"""
-
-    resources: tuple[_SkillFile, ...]
-    """Every file of the skill"""
-
-
-class _Skills(BaseModel):
-    model_config = ConfigDict(
-        extra="ignore", frozen=True, use_attribute_docstrings=True
-    )
-
-    skills: tuple[_Skill, ...]
-    """The skills the user installed"""
+    token = TOOL_CALL_ID.set(uuid4().hex)
+    try:
+        async with _client(mcp.url, mcp, run_tokens) as client:
+            return await client.call_tool(tool, args, raise_on_error=False)
+    finally:
+        TOOL_CALL_ID.reset(token)
 
 
 async def list_skills(
@@ -178,11 +138,10 @@ async def list_skills(
     /daily-plan/SKILL.md; none without an MCP server, or when it fails"""
     if mcp.url is None or run_tokens is None:
         return {}
-    skills: tuple[_Skill, ...] = ()
+    skills: list[MCPSkill] = []
     try:
-        async with create_session(_connection(mcp, mcp.url, run_tokens)) as session:
-            await session.initialize()
-            skills = (await session.send_request(_ListSkills(), _Skills)).skills
+        async with _client(mcp.url, mcp, run_tokens) as client:
+            skills = await client.list_skills()
     except* Exception:
         structlog.stdlib.get_logger().warning(
             "the agent runs without the user's skills", exc_info=True
@@ -190,6 +149,7 @@ async def list_skills(
     return {
         file.uri.removeprefix("skill:/"): file.digest
         for skill in skills
+        if isinstance(skill.resources, list)
         for file in skill.resources
     }
 
@@ -203,14 +163,11 @@ async def read_skill_files(
     if mcp.url is None or run_tokens is None:
         return files
     try:
-        async with create_session(_connection(mcp, mcp.url, run_tokens)) as session:
-            await session.initialize()
+        async with _client(mcp.url, mcp, run_tokens) as client:
             for path, digest in digests.items():
                 text = "".join(
                     contents.text
-                    for contents in (
-                        await session.read_resource(AnyUrl(f"skill:/{path}"))
-                    ).contents
+                    for contents in await client.read_resource(f"skill:/{path}")
                     if isinstance(contents, TextResourceContents)
                 )
                 if f"sha256:{hashlib.sha256(text.encode()).hexdigest()}" != digest:

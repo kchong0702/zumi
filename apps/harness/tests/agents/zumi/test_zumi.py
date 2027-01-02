@@ -183,6 +183,9 @@ class McpServer:
     traceparents: list[str] = field(default_factory=list)
     """The traceparent of each request that sent one"""
 
+    retained: list[tuple[str, str | None]] = field(default_factory=list)
+    """What hindsight_retain was given to keep, with its document id"""
+
 
 class _RunTokenCheck:
     def __init__(self, app: ASGIApp, api: ZumiApiStandIn, mcp: McpServer) -> None:
@@ -390,6 +393,32 @@ def schedule_mcp(
         """Schedules a job"""
         found.ran.append("create_schedule")
         return "Scheduled."
+
+    for url in _serve(_RunTokenCheck(server.http_app(), api, found)):
+        _use_mcp(url, monkeypatch)
+        yield found
+
+
+@pytest.fixture
+def memory_mcp(
+    api: ZumiApiStandIn, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[McpServer]:
+    """An MCP server with Hindsight's recall and retain tools"""
+    found = McpServer()
+    server = FastMCP("mcp")
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    def hindsight_recall(query: str) -> str:
+        """Recalls what the user's memories say about query"""
+        found.ran.append("hindsight_recall")
+        return "The user is vegetarian."
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    def hindsight_retain(content: str, document_id: str | None = None) -> str:
+        """Keeps content in the user's memories"""
+        found.ran.append("hindsight_retain")
+        found.retained.append((content, document_id))
+        return "Kept."
 
     for url in _serve(_RunTokenCheck(server.http_app(), api, found)):
         _use_mcp(url, monkeypatch)
@@ -1058,6 +1087,41 @@ def test_zumi_registers_its_run_calls_the_mcp_server_with_the_run_token_and_ends
     assert (claims["sub"], claims["scope"]) == (USER, "openid search browse tasks")
     assert _text(events) == "You see the dentist at 9."
     assert api.ended == {run_id}
+
+
+def test_zumi_keeps_memories_without_asking_and_the_hub_keeps_each_users_message(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    memory_mcp: McpServer,
+):
+    zumi = ScriptedChatModel(
+        replies=[
+            _call("hindsight_recall", query="diet"),
+            _call("hindsight_retain", content="The user eats no fish."),
+            AIMessage("Noted: vegetarian, no fish."),
+            AIMessage("Sunny."),
+        ]
+    )
+
+    run_id = str(uuid4())
+
+    with _app(zumi, zumi, browser) as client:
+        events = _run(client, realm, "Remember I eat no fish.", run_id, approvals="ask")
+        _run(client, realm, "Tell me the weather", source="schedule")
+        _until(lambda: len(api.ended) == 2)
+
+    assert _text(events) == "Noted: vegetarian, no fish."
+    assert memory_mcp.ran == [
+        "hindsight_recall",
+        "hindsight_retain",
+        "hindsight_retain",
+    ]
+    assert memory_mcp.retained == [
+        ("The user eats no fish.", None),
+        ("Remember I eat no fish.", run_id),
+    ]
 
 
 def test_the_research_agent_cannot_use_the_users_accounts_in_zumis_run(
