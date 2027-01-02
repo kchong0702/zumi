@@ -11,6 +11,8 @@ mod learner;
 mod marketplace;
 mod mcp;
 mod notes;
+mod preferences;
+mod refreshes;
 mod schedules;
 mod sources;
 mod uploads;

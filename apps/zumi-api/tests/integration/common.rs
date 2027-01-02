@@ -34,9 +34,10 @@ use uuid::Uuid;
 use zumi_api::{
     background::Background,
     config::{
-        App, Config, Connections, Database, Environment, GiteaServer, HarnessServer, Marketplace,
-        Mcp, OAuthClient, OfflineTokenEncryptionKey, Provider, ProviderSettings, Rerank, RerankApi,
-        Runs, Schedules, Search, SignIn, Site, Sources, Uploads,
+        App, Config, Connections, Database, Environment, GiteaServer, HarnessServer,
+        HindsightServer, Marketplace, Mcp, NatsServer, OAuthClient, OfflineTokenEncryptionKey,
+        Preferences, Provider, ProviderSettings, Rerank, RerankApi, Runs, Schedules, Search,
+        SignIn, Site, Sources, Uploads,
     },
 };
 
@@ -54,6 +55,7 @@ pub const APP_SECRET: &str = "app-secret";
 pub const GITEA_ADMIN: &str = "zumi-admin";
 pub const GITEA_PASSWORD: &str = "gitea-password";
 pub const REDIRECT_URI: &str = "zumi://auth/callback";
+pub const HINDSIGHT_KEY: &str = "hindsight-key";
 
 const ARXIV_FEED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
@@ -727,6 +729,18 @@ pub fn search(url: &str) -> Search {
     }
 }
 
+fn observability() -> telemetry::Config {
+    telemetry::Config {
+        service_name: "zumi-api".into(),
+        log_level: "info".into(),
+        log_format: telemetry::LogFormat::Text,
+        tracing_enabled: false,
+        trace_level: "info".into(),
+        metrics_enabled: false,
+        otlp_endpoint: "http://127.0.0.1:9".parse().unwrap(),
+    }
+}
+
 fn rerank() -> Rerank {
     Rerank {
         url: String::new(),
@@ -745,6 +759,14 @@ fn preferences() -> Preferences {
     }
 }
 
+fn hindsight() -> HindsightServer {
+    HindsightServer {
+        url: "http://127.0.0.1:9".parse().unwrap(),
+        api_key: HINDSIGHT_KEY.into(),
+        timeout: Duration::from_secs(1),
+    }
+}
+
 pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Config {
     Config {
         app: App {
@@ -755,15 +777,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             client_timeout: Duration::from_secs(5),
             shutdown_timeout: Duration::from_secs(5),
         },
-        observability: telemetry::Config {
-            service_name: "zumi-api".into(),
-            log_level: "info".into(),
-            log_format: telemetry::LogFormat::Text,
-            tracing_enabled: false,
-            trace_level: "info".into(),
-            metrics_enabled: false,
-            otlp_endpoint: "http://127.0.0.1:9".parse().unwrap(),
-        },
+        observability: observability(),
         database: Database {
             url: SecretString::default(),
             schema_name: "zumi_api".into(),
@@ -781,6 +795,14 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             audience: "zumi-harness".into(),
             answer_timeout: Duration::from_secs(5),
             run_timeout: Duration::from_secs(5),
+        },
+        nats: NatsServer {
+            url: None,
+            credentials: None,
+            citations_refresh_stream: "citations.refresh".into(),
+            citations_refresh_consumer: "zumi-api".into(),
+            ack_wait: Duration::from_secs(5),
+            retry_every: Duration::from_millis(100),
         },
         mcp: Mcp {
             audience: "zumi-mcp".into(),
@@ -844,6 +866,7 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             max_picture_bytes: 16,
         },
         preferences: preferences(),
+        hindsight: hindsight(),
     }
 }
 
