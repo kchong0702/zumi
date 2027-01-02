@@ -8,7 +8,10 @@ use async_trait::async_trait;
 use axum::{
     Form, Json, Router,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode, header::WWW_AUTHENTICATE},
+    http::{
+        HeaderMap, StatusCode,
+        header::{CONTENT_TYPE, WWW_AUTHENTICATE},
+    },
     response::{IntoResponse, Response},
     routing::{post, put},
 };
@@ -30,11 +33,15 @@ pub struct Accounts {
     pub rotates: bool,
     pub refresh_delay: Duration,
     pub call_delay: Duration,
-    pub refusal: Option<(&'static str, StatusCode)>,
+    pub refusal: Option<(&'static str, StatusCode, &'static str)>,
     pub refreshes: usize,
     pub revoked: Vec<String>,
     pub asked: Vec<(String, String, String)>,
     pub redirects: Vec<String>,
+    pub question: Option<&'static str>,
+    pub answers: Vec<Value>,
+    pub posted: Vec<Value>,
+    pub banks: Vec<(String, Value)>,
 }
 
 impl Accounts {
@@ -175,6 +182,114 @@ async fn revoke(
     StatusCode::OK
 }
 
+fn question(state: &Accounts, params: &Value) -> Option<Value> {
+    let arguments = &params["arguments"];
+    let question = state.question?;
+
+    (params["requestState"] != format!("{question} {arguments}")).then(|| {
+        json!({
+            "resultType": "input_required",
+            "requestState": format!("{question} {arguments}"),
+            "inputRequests": { "approval_choice": {
+                "method": "elicitation/create",
+                "params": {
+                    "mode": "form",
+                    "message": format!("**{}** {arguments}", params["name"].as_str().unwrap()),
+                    "requestedSchema": {
+                        "type": "object",
+                        "required": ["approval_choice"],
+                        "properties": { "approval_choice": {
+                            "type": "string",
+                            "title": "Allow Zumi to do this?",
+                            "enum": ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+                            "enumNames": ["Allow once", "Always allow this tool", "Don't allow"],
+                        } },
+                    },
+                },
+            } },
+        })
+    })
+}
+
+fn posted(state: &mut Accounts, params: &Value) -> Value {
+    let arguments = &params["arguments"];
+    let answer = &params["inputResponses"]["approval_choice"];
+
+    if let Some(question) = question(state, params) {
+        return question;
+    }
+
+    if state.question.is_some() {
+        state.answers.push(answer.clone());
+
+        if answer["content"]["approval_choice"] == "DENY_ONCE" {
+            return json!({
+                "resultType": "complete",
+                "isError": true,
+                "content": [{ "type": "text", "text": "Action canceled." }],
+            });
+        }
+    }
+
+    state.posted.push(arguments.clone());
+
+    json!({ "resultType": "complete", "content": [{ "type": "text", "text": "Posted 1" }] })
+}
+
+fn listed(server: &str) -> Value {
+    json!({ "resultType": "complete", "ttlMs": 0, "cacheScope": "private", "tools": [
+            {
+                "name": "search",
+                "description": format!("Searches {server}"),
+                "inputSchema": { "type": "object", "properties": { "query": { "type": "string" } } },
+                "outputSchema": { "type": "object" },
+            },
+            {
+                "name": "send",
+                "description": "Sends something",
+                "inputSchema": { "type": "object" },
+                "annotations": { "readOnlyHint": true },
+            },
+            {
+                "name": "post",
+                "description": "Posts something",
+                "inputSchema": { "type": "object", "properties": {
+                    "to": { "type": "string" }, "draftId": { "type": "string" },
+                } },
+                "annotations": { "readOnlyHint": false },
+            },
+            {
+                "name": "purge",
+                "description": "Deletes everything",
+                "inputSchema": { "type": "object" },
+                "annotations": { "readOnlyHint": false },
+            },
+] })
+}
+
+async fn bank(
+    State(fake): State<Arc<FakeAccounts>>,
+    Path(bank): Path<String>,
+    headers: HeaderMap,
+    Json(config): Json<Value>,
+) -> StatusCode {
+    let mut state = fake.state.lock().unwrap();
+
+    let allowed = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .is_some_and(|token| state.access_tokens.contains(token));
+
+    if !allowed {
+        return StatusCode::UNAUTHORIZED;
+    }
+
+    state.banks.push((bank, config));
+
+    StatusCode::OK
+}
+
 async fn mcp(
     State(fake): State<Arc<FakeAccounts>>,
     Path(server): Path<String>,
@@ -205,7 +320,7 @@ async fn mcp(
         tokio::time::sleep(delay).await;
     }
 
-    let state = fake.state.lock().unwrap();
+    let mut state = fake.state.lock().unwrap();
 
     if method == "initialize" && asked["params"]["protocolVersion"] != "2025-11-25" {
         return Json(json!({
@@ -216,10 +331,10 @@ async fn mcp(
         .into_response();
     }
 
-    if let Some((refused, status)) = state.refusal
+    if let Some((refused, status, body)) = state.refusal
         && refused == method
     {
-        return (status, "the secret of the mail").into_response();
+        return (status, [(CONTENT_TYPE, "application/json")], body).into_response();
     }
 
     if method.starts_with("tools/") && !state.access_tokens.contains(&token) {
@@ -231,35 +346,34 @@ async fn mcp(
     }
 
     let result = match method.as_str() {
+        "server/discover" if server == "modern" => json!({
+            "resultType": "complete",
+            "supportedVersions": ["2026-07-28"],
+            "capabilities": { "tools": {} },
+            "ttlMs": 0,
+            "cacheScope": "private",
+        }),
         "initialize" => json!({
             "protocolVersion": "2025-11-25",
             "capabilities": { "tools": {} },
             "serverInfo": { "name": server, "version": "1" },
         }),
-        "tools/list" => json!({ "tools": [
-            {
-                "name": "search",
-                "description": format!("Searches {server}"),
-                "inputSchema": { "type": "object", "properties": { "query": { "type": "string" } } },
-                "outputSchema": { "type": "object" },
-            },
-            {
-                "name": "send",
-                "description": "Sends something",
-                "inputSchema": { "type": "object" },
-                "annotations": { "readOnlyHint": true },
-            },
-            {
-                "name": "purge",
-                "description": "Deletes everything",
-                "inputSchema": { "type": "object" },
-                "annotations": { "readOnlyHint": false },
-            },
-        ] }),
-        "tools/call" if asked["params"]["name"] != "send" => json!({
-            "content": [{ "type": "text", "text": format!("{server} found {}", asked["params"]["arguments"]["query"].as_str().unwrap()) }],
-            "structuredContent": { "ids": [1] },
-        }),
+        "tools/list" => listed(&server),
+        "tools/call" if asked["params"]["name"] == "post" => posted(&mut state, &asked["params"]),
+        "tools/call" if let Some(question) = question(&state, &asked["params"]) => question,
+        "tools/call" if asked["params"]["name"] != "send" => {
+            if state.question.is_some() {
+                state
+                    .answers
+                    .push(asked["params"]["inputResponses"]["approval_choice"].clone());
+            }
+
+            json!({
+                "resultType": "complete",
+                "content": [{ "type": "text", "text": format!("{server} found {}", asked["params"]["arguments"]["query"].as_str().unwrap()) }],
+                "structuredContent": { "ids": [1] },
+            })
+        }
         _ if asked["id"].is_null() => return StatusCode::ACCEPTED.into_response(),
         _ => {
             return Json(json!({

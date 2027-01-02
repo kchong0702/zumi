@@ -18,6 +18,7 @@ from src.auth.dependencies import current_user
 from src.auth.schemas import User
 from src.db.session import database
 from src.features.approvals.enums import ApprovalStatus
+from src.features.approvals.schemas import ApprovalQuestion
 from src.features.approvals.service import ApprovalService
 from src.features.threads.repository import get_thread
 
@@ -54,6 +55,10 @@ class ShownApproval(BaseModel):
     reason: str | None
     """What to know about the call, in one sentence to the user; none when it wasn't
     checked"""
+
+    question: ApprovalQuestion | None
+    """What the account's provider, such as Google, asked the user about the call; its
+    choices are then the answers"""
 
     can_always_allow: bool
     """Whether the user may allow every later call too"""
@@ -94,7 +99,9 @@ async def thread_approvals(
         ShownApproval(
             **approval.model_dump(exclude={"tool_call_id", "expires_at"}),
             thread_id=thread_id,
-            can_always_allow=not asks_all and POLICY.can_always_allow(approval.tool),
+            can_always_allow=not asks_all
+            and approval.question is None
+            and POLICY.can_always_allow(approval.tool),
         )
         for approval in await service.list(thread_id, before, limit)
     ]

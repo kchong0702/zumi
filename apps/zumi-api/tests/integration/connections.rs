@@ -868,7 +868,7 @@ async fn a_failed_listing_is_not_repeated_at_once_and_keeps_the_tools_known_befo
     assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
 
     api.accounts.state.lock().unwrap().refusal =
-        Some(("tools/list", StatusCode::INTERNAL_SERVER_ERROR));
+        Some(("tools/list", StatusCode::INTERNAL_SERVER_ERROR, "down"));
 
     assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
     assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
@@ -969,12 +969,15 @@ async fn a_refused_request_is_said_so_and_its_body_is_not_logged(
         .with(tracing_subscriber::fmt::layer().with_writer(move || written.clone()))
         .set_default();
 
+    let _other = tracing::Dispatch::new(tracing_subscriber::registry());
+
     for (method, status) in [
         ("tools/call", StatusCode::FORBIDDEN),
         ("tools/call", StatusCode::TOO_MANY_REQUESTS),
         ("initialize", StatusCode::BAD_REQUEST),
     ] {
-        api.accounts.state.lock().unwrap().refusal = Some((method, status));
+        api.accounts.state.lock().unwrap().refusal =
+            Some((method, status, "the secret of the mail"));
 
         assert_eq!(
             said(&api.search("mail_search").await),
@@ -1033,4 +1036,508 @@ async fn an_approved_tool_its_server_says_writes_is_neither_offered_nor_called(
     );
     assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
     assert_eq!(api.accounts.state.lock().unwrap().calls("tools/call"), 0);
+}
+
+impl Api {
+    async fn start_with_writes(options: PgConnectOptions) -> Self {
+        let mut api = Self::start(options).await;
+        let url = format!("{}/mcp/modern", api.accounts.url);
+
+        api.catalog(&[server("mail", "1.0", &url, "google", "mail").replace(
+            "tools: [search]",
+            "tools: [search]\n    writes: [{ name: post, arguments: [to] }]",
+        )]);
+
+        api.restart().await;
+        api.connect(ME, "mail", "me@example.com", "mail").await;
+
+        api
+    }
+
+    async fn call(&self, tool: &str, call: &str, arguments: Value, answer: Option<Value>) -> Value {
+        let mut params = json!({
+            "name": tool,
+            "arguments": arguments,
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": { "elicitation": { "form": {} } },
+            },
+        });
+
+        if let Some(Value::Object(answer)) = answer {
+            params.as_object_mut().unwrap().extend(answer);
+        }
+
+        reqwest::Client::new()
+            .post(format!("http://{}/api/mcp", self.address))
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", "tools/call")
+            .header("mcp-name", tool)
+            .header(RUN_ID, MY_RUN.to_string())
+            .header(TOOL_CALL_ID, call)
+            .bearer_auth(self.keycloak.run_token(ME, "openid connections"))
+            .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
+    async fn post(&self, call: &str, arguments: Value, answer: Option<Value>) -> Value {
+        self.call("mail_post", call, arguments, answer).await
+    }
+
+    async fn kept(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM zumi_api.tool_idempotency_keys")
+            .fetch_one(&self.db)
+            .await
+            .unwrap()
+    }
+
+    fn posted(&self) -> Vec<Value> {
+        self.accounts.state.lock().unwrap().posted.clone()
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_tool_the_catalog_lists_as_writing_is_offered_as_one_with_only_the_arguments_it_names(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+
+    let tools = api.tools(ME, "openid connections").await;
+    let left_out = api.post("one", json!({ "draftId": "r1" }), None).await;
+    let unknown = api.post("two", json!({ "draft_id": "r1" }), None).await;
+
+    assert_eq!(api.item("mail").await["tools"], json!(["search", "post"]));
+
+    let post = tools
+        .iter()
+        .find(|tool| tool["name"] == "mail_post")
+        .unwrap();
+
+    assert_eq!(post["annotations"]["readOnlyHint"], false);
+    assert_eq!(
+        post["inputSchema"]["properties"],
+        json!({ "to": { "type": "string" } })
+    );
+    assert_eq!(
+        said(&left_out),
+        ("Zumi can't use draftId here. Leave it out.", true)
+    );
+    assert_eq!(
+        said(&unknown),
+        ("Zumi can't use draft_id here. Leave it out.", true)
+    );
+    assert_eq!(api.posted(), [] as [Value; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_repeated_write_answers_the_same_and_runs_once(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    let email = json!({ "to": "ana@example.com" });
+
+    let first = api.post("one", email.clone(), None).await;
+    let repeated = api.post("one", email.clone(), None).await;
+    api.post("two", email.clone(), None).await;
+
+    assert_eq!(said(&first), ("Posted 1", false));
+    assert_eq!(first["result"], repeated["result"]);
+    assert_eq!(api.posted(), [email.clone(), email]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_call_id_used_for_another_call_is_refused_and_not_sent(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    let email = json!({ "to": "ana@example.com" });
+    let first = api.post("one", email.clone(), None).await;
+
+    for (tool, arguments) in [
+        ("mail_post", json!({ "to": "ben@example.com" })),
+        ("mail_search", email.clone()),
+    ] {
+        let refused = api.call(tool, "one", arguments, None).await;
+
+        assert_eq!(
+            said(&refused),
+            (
+                "This wasn't done, because its tool call id was already used for another call. \
+                 Call the tool again.",
+                true
+            ),
+            "{tool}"
+        );
+    }
+
+    let repeated = api.post("one", email.clone(), None).await;
+
+    assert_eq!(first["result"], repeated["result"]);
+    assert_eq!(api.posted(), [email]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_write_that_may_have_run_is_not_run_again(_: PgPoolOptions, options: PgConnectOptions) {
+    let api = Api::start_with_writes(options).await;
+    let email = json!({ "to": "ana@example.com" });
+
+    let unknown = "Mail didn't answer, so this may or may not have been done. Don't do it again. \
+                   Ask the user to check in Mail.";
+
+    for (call, status, body) in [
+        ("one", StatusCode::INTERNAL_SERVER_ERROR, "down"),
+        ("two", StatusCode::OK, "not JSON"),
+        (
+            "three",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            r#"{ "jsonrpc": "2.0", "id": 1, "error": { "code": -32603, "message": "Internal" } }"#,
+        ),
+    ] {
+        api.accounts.state.lock().unwrap().refusal = Some(("tools/call", status, body));
+        let failed = api.post(call, email.clone(), None).await;
+        api.accounts.state.lock().unwrap().refusal = None;
+        let repeated = api.post(call, email.clone(), None).await;
+
+        assert_eq!(said(&failed), (unknown, true), "{call}");
+        assert_eq!(said(&repeated), (unknown, true), "{call}");
+    }
+
+    assert_eq!(api.posted(), [] as [Value; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_write_the_server_refused_can_be_tried_again(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    let email = json!({ "to": "ana@example.com" });
+    api.accounts.state.lock().unwrap().refusal = Some(("tools/call", StatusCode::FORBIDDEN, "no"));
+
+    let refused = api.post("one", email.clone(), None).await;
+    api.accounts.state.lock().unwrap().refusal = None;
+    let repeated = api.post("one", email, None).await;
+
+    assert_eq!(said(&refused), ("Mail refused the request.", true));
+    assert_eq!(said(&repeated), ("Posted 1", false));
+}
+
+fn answer(asked: &Value, choice: &str) -> Value {
+    json!({
+        "inputResponses": { "approval_choice": {
+            "action": "accept",
+            "content": { "approval_choice": choice },
+        } },
+        "requestState": asked["result"]["requestState"],
+    })
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_servers_question_is_handed_over_unchanged_and_only_its_answer_is_sent_on(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    let email = json!({ "to": "ana@example.com" });
+    api.accounts.state.lock().unwrap().question = Some("first");
+
+    let asked = api.post("one", email.clone(), None).await;
+    let calls = api.accounts.state.lock().unwrap().calls("tools/call");
+    let repeated = api.post("one", email.clone(), None).await;
+
+    let forged = api
+        .post(
+            "one",
+            email.clone(),
+            Some(json!({
+                "inputResponses": answer(&asked, "ALLOW_ONCE")["inputResponses"],
+                "requestState": "made up",
+            })),
+        )
+        .await;
+
+    assert_eq!(
+        asked["result"],
+        json!({
+            "resultType": "input_required",
+            "requestState": "first {\"to\":\"ana@example.com\"}",
+            "inputRequests": { "approval_choice": {
+                "method": "elicitation/create",
+                "params": {
+                    "mode": "form",
+                    "message": "**post** {\"to\":\"ana@example.com\"}",
+                    "requestedSchema": {
+                        "type": "object",
+                        "required": ["approval_choice"],
+                        "properties": { "approval_choice": {
+                            "type": "string",
+                            "title": "Allow Zumi to do this?",
+                            "enum": ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+                            "enumNames": ["Allow once", "Always allow this tool", "Don't allow"],
+                        } },
+                    },
+                },
+            } },
+        })
+    );
+    assert_eq!(asked["result"], repeated["result"]);
+    assert_eq!(asked["result"], forged["result"]);
+    assert_eq!(
+        api.accounts.state.lock().unwrap().calls("tools/call"),
+        calls
+    );
+    assert_eq!(api.posted(), [] as [Value; 0]);
+
+    let allowed = api
+        .post("one", email.clone(), Some(answer(&asked, "ALLOW_ONCE")))
+        .await;
+
+    let again = api
+        .post("one", email.clone(), Some(answer(&asked, "ALLOW_ONCE")))
+        .await;
+
+    assert_eq!(said(&allowed), ("Posted 1", false));
+    assert_eq!(allowed["result"], again["result"]);
+    assert_eq!(
+        api.accounts.state.lock().unwrap().answers,
+        [json!({ "action": "accept", "content": { "approval_choice": "ALLOW_ONCE" } })]
+    );
+    assert_eq!(api.posted(), [email]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_no_to_the_servers_question_stands_when_it_no_longer_asks(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    let email = json!({ "to": "ana@example.com" });
+    api.accounts.state.lock().unwrap().question = Some("first");
+    let asked = api.post("one", email.clone(), None).await;
+
+    let denied = api
+        .post("one", email.clone(), Some(answer(&asked, "DENY_ONCE")))
+        .await;
+
+    api.accounts.state.lock().unwrap().question = None;
+    let repeated = api.post("one", email, None).await;
+
+    assert_eq!(said(&denied), ("Action canceled.", true));
+    assert_eq!(denied["result"], repeated["result"]);
+    assert_eq!(api.posted(), [] as [Value; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_second_question_is_handed_over_and_takes_only_its_own_answer(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    let email = json!({ "to": "ana@example.com" });
+    api.accounts.state.lock().unwrap().question = Some("first");
+    let first = api.post("one", email.clone(), None).await;
+    api.accounts.state.lock().unwrap().question = Some("second");
+
+    let second = api
+        .post("one", email.clone(), Some(answer(&first, "ALLOW_ONCE")))
+        .await;
+
+    let calls = api.accounts.state.lock().unwrap().calls("tools/call");
+
+    let repeated = api
+        .post("one", email.clone(), Some(answer(&first, "ALLOW_ONCE")))
+        .await;
+
+    assert_eq!(
+        second["result"]["requestState"],
+        "second {\"to\":\"ana@example.com\"}"
+    );
+    assert_eq!(second["result"], repeated["result"]);
+    assert_eq!(
+        api.accounts.state.lock().unwrap().calls("tools/call"),
+        calls
+    );
+    assert_eq!(api.posted(), [] as [Value; 0]);
+
+    let allowed = api
+        .post("one", email.clone(), Some(answer(&second, "ALLOW_ONCE")))
+        .await;
+
+    assert_eq!(said(&allowed), ("Posted 1", false));
+    assert_eq!(api.posted(), [email]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_answer_to_a_question_no_row_holds_is_not_sent_with_a_new_write(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    let email = json!({ "to": "ana@example.com" });
+    api.accounts.state.lock().unwrap().question = Some("first");
+    let asked = api.post("one", email.clone(), None).await;
+
+    let other = api
+        .post("two", email, Some(answer(&asked, "ALLOW_ONCE")))
+        .await;
+
+    assert_eq!(other["result"]["resultType"], "input_required");
+    assert_eq!(api.accounts.state.lock().unwrap().answers, [] as [Value; 0]);
+    assert_eq!(api.posted(), [] as [Value; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reads_question_is_handed_over_and_its_answer_sent_on_without_keeping_either(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    let query = json!({ "query": "lunch" });
+    api.accounts.state.lock().unwrap().question = Some("first");
+
+    let asked = api.call("mail_search", "one", query.clone(), None).await;
+    let kept = api.kept().await;
+
+    let found = api
+        .call(
+            "mail_search",
+            "one",
+            query,
+            Some(answer(&asked, "ALLOW_ONCE")),
+        )
+        .await;
+
+    assert_eq!(asked["result"]["resultType"], "input_required");
+    assert_eq!(kept, 0);
+    assert_eq!(said(&found), ("modern found lunch", false));
+    assert_eq!(
+        api.accounts.state.lock().unwrap().answers,
+        [json!({ "action": "accept", "content": { "approval_choice": "ALLOW_ONCE" } })]
+    );
+    assert_eq!(api.kept().await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_older_client_is_refused_the_servers_question(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start_with_writes(options).await;
+    api.accounts.state.lock().unwrap().question = Some("first");
+
+    let refused = api
+        .mcp(
+            ME,
+            "openid connections",
+            "tools/call",
+            json!({ "name": "mail_search", "arguments": { "query": "lunch" } }),
+        )
+        .await;
+
+    assert_eq!(
+        refused["error"],
+        json!({
+            "code": -32600,
+            "message": "InputRequiredResult requires negotiated protocol version 2026-07-28 or newer",
+        })
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn every_run_gets_the_memory_tools_of_its_own_users_bank(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let mut api = Api::start(options).await;
+    api.memory = true;
+    api.restart().await;
+    api.accounts.state.lock().unwrap().allow(HINDSIGHT_KEY);
+
+    assert_eq!(
+        api.names(ME, "openid connections").await,
+        [
+            "hindsight_search",
+            "hindsight_send",
+            "hindsight_post",
+            "hindsight_purge"
+        ]
+    );
+    assert_eq!(api.names(ME, "openid search").await, ["web_search"]);
+
+    let recalled = api.search("hindsight_search").await;
+    let again = api.search("hindsight_search").await;
+
+    let theirs = api
+        .mcp(
+            SOMEONE_ELSE,
+            "openid connections",
+            "tools/call",
+            json!({ "name": "hindsight_search", "arguments": { "query": "lunch" } }),
+        )
+        .await;
+
+    assert_eq!(
+        said(&recalled),
+        (format!("{ME} found lunch").as_str(), false)
+    );
+    assert_eq!(
+        said(&theirs),
+        (format!("{SOMEONE_ELSE} found lunch").as_str(), false)
+    );
+    assert!(
+        api.accounts
+            .state
+            .lock()
+            .unwrap()
+            .asked
+            .iter()
+            .all(
+                |(bank, _, token)| [ME.to_string(), SOMEONE_ELSE.to_string()].contains(bank)
+                    && token == HINDSIGHT_KEY
+            )
+    );
+    assert_eq!(said(&again), said(&recalled));
+    assert_eq!(api.stored().await, 0);
+
+    let mission = include_str!("../../src/mcp/connected/retain_mission.md");
+
+    assert_eq!(
+        api.accounts.state.lock().unwrap().banks,
+        [
+            (ME.to_string(), json!({ "retain_mission": mission })),
+            (
+                SOMEONE_ELSE.to_string(),
+                json!({ "retain_mission": mission })
+            ),
+        ]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn memory_that_refuses_the_key_takes_away_only_its_own_tools(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let mut api = Api::start(options).await;
+    api.memory = true;
+    api.restart().await;
+    api.connect(ME, "mail", "me@example.com", "mail").await;
+
+    assert_eq!(api.names(ME, "openid connections").await, ["mail_search"]);
+
+    let failed = api.search("hindsight_search").await;
+
+    assert_eq!(
+        said(&failed),
+        ("Memory didn't answer. Try again later.", true)
+    );
 }

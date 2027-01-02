@@ -17,12 +17,8 @@ from agent_runtime import (
     ThreadNotFound,
     ThreadStatus,
 )
-from langchain.agents.middleware.human_in_the_loop import (
-    Action,
-    ApproveDecision,
-    EditDecision,
-)
-from pydantic import Field, TypeAdapter, ValidationError
+from langchain.agents.middleware.human_in_the_loop import Action, EditDecision
+from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
@@ -37,6 +33,7 @@ from src.auth.schemas import User
 from src.core.config import SpendSettings
 from src.core.exceptions import Conflict, InvalidInput, NotFound
 from src.core.runners.runner import Runner
+from src.features.approvals.schemas import Approval
 from src.features.approvals.service import ApprovalService
 from src.features.runs.constants import RESEARCH, SCHEDULE
 from src.features.runs.enums import Delivery
@@ -68,6 +65,47 @@ _APPROVAL_ANSWER: TypeAdapter[Allow | AllowEdited | Deny] = TypeAdapter(
     Annotated[Allow | AllowEdited | Deny, Field(discriminator="type")]
 )
 """How a user answers an action that waits for them"""
+
+
+def _decision(shown: Approval, answer: Allow | AllowEdited | Deny) -> JsonValue:
+    """The answer as the graph takes it for what shown asks; 422 for a yes to a
+    provider's question that has no default for one of its answers"""
+    if shown.requests is None:
+        if isinstance(answer, AllowEdited):
+            return EditDecision(
+                type="edit", edited_action=Action(name=shown.tool, args=answer.args)
+            )
+        return {"type": answer.type}
+    if isinstance(answer, Deny):
+        return {"responses": {key: {"action": "decline"} for key in shown.requests}}
+    responses: dict[str, JsonValue] = {}
+    for key, request in shown.requests.items():
+        if isinstance(answer, AllowEdited):
+            responses[key] = {"action": "accept", "content": answer.args.get(key)}
+            continue
+        schema = request.get("requested_schema") or {}
+        properties = schema.get("properties", {})
+        if missing := set(schema.get("required", [])) - {
+            name for name, field in properties.items() if "default" in field
+        }:
+            raise InvalidInput(
+                f"{shown.tool} needs an answer for {', '.join(sorted(missing))}"
+            )
+        responses[key] = {
+            "action": "accept",
+            **(
+                {}
+                if request["mode"] == "url"
+                else {
+                    "content": {
+                        name: field["default"]
+                        for name, field in properties.items()
+                        if "default" in field
+                    }
+                }
+            ),
+        }
+    return {"responses": responses}
 
 
 def _stamped(
@@ -147,11 +185,10 @@ class RunService:
         message: UserMessage | None,
         props: ForwardedProps,
         thread: ThreadRead,
-        served: Executable,
     ) -> Answers:
         """The user's answers: the run's resume, or a yes to the action they were shown
         when the whole message is one, 409 while a run holds the thread; else none"""
-        if not served.asks_approval or await self._runner.get_run(user_id, run_id):
+        if await self._runner.get_run(user_id, run_id):
             return Answers(resume=run.resume or [])
         waiting = await self._approvals.waiting(thread.id)
         if message is not None:
@@ -172,13 +209,13 @@ class RunService:
                     raise RunRefused("Another run is running on this thread", active)
             if shown is None:
                 return Answers(resume=[])
+            try:
+                yes = _decision(shown, Allow(type="approve"))
+            except InvalidInput:
+                return Answers(resume=[])
             return Answers(
                 resume=[
-                    ResumeEntry(
-                        interrupt_id=shown.id,
-                        status="resolved",
-                        payload=ApproveDecision(type="approve"),
-                    )
+                    ResumeEntry(interrupt_id=shown.id, status="resolved", payload=yes)
                 ]
             )
         resume: list[ResumeEntry] = []
@@ -196,16 +233,7 @@ class RunService:
                     raise InvalidInput(f"{shown.tool} asks every time")
                 always.add(shown.tool)
             resume.append(
-                entry.model_copy(
-                    update={
-                        "payload": EditDecision(
-                            type="edit",
-                            edited_action=Action(name=shown.tool, args=answer.args),
-                        )
-                        if isinstance(answer, AllowEdited)
-                        else {"type": answer.type}
-                    }
-                )
+                entry.model_copy(update={"payload": _decision(shown, answer)})
             )
         return Answers(resume=resume, always_allowed=frozenset(always))
 
@@ -235,9 +263,7 @@ class RunService:
         if run_id is None or str(run_id) != run.run_id:
             raise InvalidInput("A run id must be a UUID, lowercase with hyphens")
         saving = await self._answer_to_save(message, props, thread, served)
-        answered = await self._answers(
-            user.id, run_id, run, message, props, thread, served
-        )
+        answered = await self._answers(user.id, run_id, run, message, props, thread)
         found = await self._runner.get_run(user.id, run_id)
         if found is not None and found.thread_id == thread.id:
             return run_id
