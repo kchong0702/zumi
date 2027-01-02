@@ -20,6 +20,7 @@ from src.core.config import BrowserServer, get_settings
 from src.features.tasks.service import TaskService
 from tests.agents.zumi import test_zumi
 from tests.agents.zumi.test_zumi import (
+    TASK_TOOLS,
     HandingOverChatModel,
     McpServer,
     _ActingChatModel,
@@ -192,6 +193,12 @@ def test_a_deep_research_task_waits_for_its_plan_then_reports_to_zumi(
     )
     assert _text(events) == f"Launched async subagent. task_id: {task_id}"
     assert zumi.tool_choices == ["start_async_task", None, None, None]
+    assert [offered & TASK_TOOLS for offered in zumi.offered_tools] == [
+        TASK_TOOLS,
+        TASK_TOOLS,
+        set(),
+        set(),
+    ]
     assert isinstance(waiting, HumanMessage)
     assert get_notification_metadata(waiting)["data"]["status"] == "waiting"
     assert isinstance(done, HumanMessage)

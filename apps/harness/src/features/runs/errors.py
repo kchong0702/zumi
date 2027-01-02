@@ -23,3 +23,15 @@ class InvalidAnswer(Exception):
 class DailyLimitReached(ServiceException):
     status_code = 402
     """The user's runs spent their daily limit today, so no run starts"""
+
+
+class ResearchOff(Conflict):
+    code = "research_off"
+    """What the response says the refusal is, beside its text"""
+
+    def __init__(self) -> None:
+        """Says the run needs research, which the user switched off"""
+        super().__init__(
+            "Research is switched off, so I can't do this. You can turn it on in "
+            "Capabilities."
+        )

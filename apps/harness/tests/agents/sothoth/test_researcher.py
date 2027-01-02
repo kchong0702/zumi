@@ -1,7 +1,5 @@
 import hashlib
-from collections import Counter
 from collections.abc import Sequence
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, override
 from uuid import UUID
@@ -9,7 +7,10 @@ from uuid import UUID
 import httpx
 import pytest
 from deepagents.backends import FilesystemBackend
-from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langchain.agents.middleware import (
+    HumanInTheLoopMiddleware,
+    ToolCallLimitMiddleware,
+)
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -22,9 +23,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents import build_agent, load_agents
 from src.agents.sothoth.middlewares.deep_research import DeepResearchMiddleware
-from src.agents.sothoth.middlewares.research_limits_middleware import (
-    ResearchLimitsMiddleware,
-)
 from src.agents.sothoth.middlewares.sources_middleware import (
     UnreadSearchResultsMiddleware,
 )
@@ -34,8 +32,10 @@ from src.agents.sothoth.subagents import researcher_subagent
 from src.agents.sothoth.tools import fetch_source_tool, note_tools
 from src.core.config import (
     DeepResearchSettings,
-    QuickResearchSettings,
+    ModelPrice,
+    ResearchLimitSettings,
     SourcesSettings,
+    SpendSettings,
     WikiSettings,
     get_settings,
 )
@@ -43,7 +43,6 @@ from src.core.wiki import WIKI_PERMISSIONS
 from src.infrastructure.sources import SourceReader
 from tests.agents.sothoth.test_citation_checks import PODS
 from tests.agents.sothoth.test_deep_research import _kept
-from tests.agents.sothoth.test_research_limits import SPEND
 from tests.agents.sothoth.test_sources import FILE_TOOLS, _call, _reader
 from tests.conftest import DATABASE_URL, KeptUsage, ScriptedChatModel, with_usage
 from tests.infrastructure.sources.test_reader import ARTICLE_LINES, Uploads
@@ -58,6 +57,17 @@ pytestmark = [
 CONFIG = {"configurable": {"thread_id": "t"}, "recursion_limit": 100}
 QUESTIONS = [f"Sub-question {number}?" for number in range(1, 6)]
 RUNS_TEXT = f"A pod runs one or more containers [{PODS}:2]."
+SPEND = SpendSettings(
+    prices={
+        "gpt-6-luna": ModelPrice(
+            input_per_mtok=1000,
+            output_per_mtok=1000,
+            cached_read_per_mtok=1000,
+            cache_write_per_mtok=1000,
+            cache_write_1h_per_mtok=1000,
+        )
+    },
+)
 
 
 class _Researchers(ScriptedChatModel):
@@ -135,20 +145,6 @@ def _plan(*sub_questions: str) -> AIMessage:
     )
 
 
-def _marked(count: int) -> AIMessage:
-    return AIMessage(
-        "",
-        tool_calls=[
-            {
-                "name": "mark_sub_question",
-                "args": {"number": number, "status": "not_found"},
-                "id": f"mark-{number}",
-            }
-            for number in range(1, count + 1)
-        ],
-    )
-
-
 def _stand_ins(ran: list[tuple[str, str]]) -> list[BaseTool]:
     """Stand-ins for web_search and fetch_source that note each call by its tool and
     the researcher its query names"""
@@ -172,14 +168,13 @@ def _graph(
     lead: ScriptedChatModel,
     researchers: _Researchers,
     tools: Sequence[BaseTool] | None = None,
-    spent_before: str = "0",
     writer: BaseChatModel | None = None,
     skill_tools: Sequence[BaseTool] = (),
 ) -> tuple[CompiledStateGraph, KeptUsage]:
     settings = get_settings()
     reader = _reader(sessions, run_id, wiki)
     deep = DeepResearchSettings()
-    usage = KeptUsage(SPEND, Decimal(spent_before))
+    usage = KeptUsage(SPEND)
 
     research_tools = tools or [fetch_source_tool(reader, 2000, 100)]
     return build_agent(
@@ -206,8 +201,11 @@ def _graph(
             ),
             TagEvidenceMiddleware(reader, 3),
             DeepResearchMiddleware(deep, _kept),
-            ResearchLimitsMiddleware(
-                QuickResearchSettings(), deep, SPEND, usage.spent_today
+            UnreadSearchResultsMiddleware(reader),
+            ToolCallLimitMiddleware(
+                tool_name="task",
+                run_limit=deep.tasks_per_sub_question * deep.max_subagents,
+                exit_behavior="continue",
             ),
         ],
         subagents=[
@@ -218,10 +216,8 @@ def _graph(
                     *(tool for tool in skill_tools if tool.name == "web_search"),
                 ],
                 [UnreadSearchResultsMiddleware(reader)],
-                deep,
+                ResearchLimitSettings(),
                 3,
-                SPEND,
-                usage.spent_today,
             )
         ],
         routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
@@ -272,7 +268,6 @@ async def test_a_researcher_reads_the_file_its_task_names(
         replies=[
             _plan("When is the release?"),
             AIMessage("", tool_calls=_research(task)),
-            _marked(1),
             AIMessage("On Friday."),
         ]
     )
@@ -301,94 +296,26 @@ async def test_a_researcher_reads_the_file_its_task_names(
     assert "The release moves to Friday." in researchers.asked[task][-1][-1].text
 
 
-async def test_a_plan_of_five_sub_questions_runs_at_most_five_researchers(
+async def test_deep_research_runs_at_most_two_researchers_a_sub_question_it_may_plan(
     sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
 ):
+    asked = [f"Part {number}?" for number in range(11)]
     lead = ScriptedChatModel(
         replies=[
             _plan(*QUESTIONS),
-            AIMessage(
-                "",
-                tool_calls=[
-                    *_research(*QUESTIONS, "Sub-question 1, again?"),
-                    {
-                        "name": "fetch_source",
-                        "args": {"url": "https://example.org/pods"},
-                        "id": "lead-read",
-                    },
-                ],
-            ),
-            _marked(5),
+            AIMessage("", tool_calls=_research(*asked)),
             AIMessage("Nothing answers them."),
         ]
     )
-    researchers = _Researchers(
-        routes={
-            question: [_findings()]
-            for question in [*QUESTIONS, "Sub-question 1, again?"]
-        }
-    )
+    researchers = _Researchers(routes={question: [_findings()] for question in asked})
     graph, _ = _graph(sessions, run_id, tmp_path, lead, researchers)
 
     state = await _researched(graph)
 
     results = _results(state)
-    assert sorted(researchers.asked) == QUESTIONS
-    assert results["task-5"].status == "error"
-    assert "at most 5 researchers" in results["task-5"].text
-    assert results["lead-read"].status == "error"
-    assert "fetch_source" not in lead.offered_tools[1]
-    assert all(
-        results[f"task-{number}"].text
-        == "The researcher found nothing that answers it."
-        for number in range(5)
-    )
-
-
-async def test_the_lead_is_offered_no_source_tool_by_a_skill_once_its_plan_started(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    web_search, _ = _stand_ins([])
-    lead = ScriptedChatModel(
-        replies=[
-            _plan("What does a pod run?"),
-            _call("read_file", "read", file_path="/find-sources/SKILL.md"),
-            _marked(1),
-            AIMessage("Nothing answers it."),
-        ]
-    )
-    graph, _ = _graph(
-        sessions,
-        run_id,
-        tmp_path,
-        lead,
-        _Researchers(routes={}),
-        skill_tools=[web_search],
-    )
-
-    await _researched(graph)
-
-    assert "web_search" not in lead.offered_tools[2]
-    assert "**find-sources**" not in lead.requests[2][0].text
-
-
-async def test_a_plan_of_more_sub_questions_than_researchers_is_sent_back(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    lead = ScriptedChatModel(
-        replies=[_plan(*QUESTIONS, "Sub-question 6?"), _plan(*QUESTIONS)]
-    )
-    graph, _ = _graph(sessions, run_id, tmp_path, lead, _Researchers(routes={}))
-
-    await graph.ainvoke(
-        {"messages": [HumanMessage("What is a pod?")], "deep_research": True}, CONFIG
-    )
-
-    told = lead.requests[1][-1]
-    assert isinstance(told, ToolMessage)
-    assert told.text == (
-        "Plan at most 5 sub-questions: each goes to its own researcher."
-    )
+    assert sorted(researchers.asked) == sorted(asked[:10])
+    assert results["task-10"].status == "error"
+    assert "limit" in results["task-10"].text
 
 
 async def test_a_researcher_that_ends_without_findings_returns_none_to_the_lead(
@@ -398,7 +325,6 @@ async def test_a_researcher_that_ends_without_findings_returns_none_to_the_lead(
         replies=[
             _plan("What does a pod run?"),
             AIMessage("", tool_calls=_research("What does a pod run?")),
-            _marked(1),
             AIMessage("Nothing answers it."),
         ]
     )
@@ -420,7 +346,6 @@ async def test_a_researcher_stops_at_its_own_limits_without_stopping_the_others(
         replies=[
             _plan("Busy?", "Light?"),
             AIMessage("", tool_calls=_research("Busy?", "Light?")),
-            _marked(2),
             AIMessage("Nothing answers them."),
         ]
     )
@@ -454,130 +379,7 @@ async def test_a_researcher_stops_at_its_own_limits_without_stopping_the_others(
         if isinstance(message, ToolMessage) and message.status == "error"
     ]
     assert len(refused) == 2
-    assert "A researcher reads at most 15 pages" in refused[1]
-
-
-async def test_a_researchers_tokens_count_toward_the_live_spend_check_at_its_calls(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    ran: list[tuple[str, str]] = []
-    lead = ScriptedChatModel(
-        replies=[
-            _plan("What does a pod run?"),
-            AIMessage("", tool_calls=_research("What does a pod run?")),
-            _marked(1),
-            AIMessage("Nothing answers it."),
-        ]
-    )
-    researchers = _Researchers(
-        routes={
-            "What does a pod run?": [
-                _calls("fetch_source", 1, tokens=100, query="pods"),
-                _findings(),
-            ]
-        }
-    )
-    graph, usage = _graph(
-        sessions,
-        run_id,
-        tmp_path,
-        lead,
-        researchers,
-        tools=_stand_ins(ran),
-        spent_before="0.9",
-    )
-
-    state = await _researched(graph)
-
-    assert ran == []
-    assert sum(call["inputTokens"] for call in usage.agent_usage()) == 100
-    assert (
-        "the user's daily limit" in researchers.asked["What does a pod run?"][1][0].text
-    )
-    assert state["research_limit"] == "spend"
-
-
-async def test_a_researcher_past_both_limits_gets_one_result_for_each_call(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    ran: list[tuple[str, str]] = []
-    lead = ScriptedChatModel(
-        replies=[
-            _plan("What does a pod run?"),
-            AIMessage("", tool_calls=_research("What does a pod run?")),
-            _marked(1),
-            AIMessage("Nothing answers it."),
-        ]
-    )
-    researchers = _Researchers(
-        routes={
-            "What does a pod run?": [
-                _calls("web_search", 11, tokens=100, query="pods"),
-                _findings(),
-            ]
-        }
-    )
-    graph, _ = _graph(
-        sessions,
-        run_id,
-        tmp_path,
-        lead,
-        researchers,
-        tools=_stand_ins(ran),
-        spent_before="0.9",
-    )
-
-    await _researched(graph)
-
-    answered = Counter(
-        message.tool_call_id
-        for message in researchers.asked["What does a pod run?"][-1]
-        if isinstance(message, ToolMessage)
-    )
-    assert answered == {f"web_search-{number}": 1 for number in range(11)}
-    assert ran == []
-
-
-async def test_a_researcher_at_the_spend_limit_can_only_return_its_findings(
-    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
-):
-    ran: list[tuple[str, str]] = []
-    web_search, fetch_source = _stand_ins(ran)
-    lead = ScriptedChatModel(
-        replies=[
-            _plan("What does a pod run?"),
-            AIMessage("", tool_calls=_research("What does a pod run?")),
-            _marked(1),
-            AIMessage("Nothing answers it."),
-        ]
-    )
-    researchers = _Researchers(
-        routes={
-            "What does a pod run?": [
-                _call("read_file", "read", file_path="/find-sources/SKILL.md"),
-                _calls("fetch_source", 1, tokens=100, query="pods"),
-                _findings(),
-            ]
-        }
-    )
-    graph, _ = _graph(
-        sessions,
-        run_id,
-        tmp_path,
-        lead,
-        researchers,
-        tools=[fetch_source],
-        spent_before="0.9",
-        skill_tools=[web_search],
-    )
-
-    await _researched(graph)
-
-    assert "web_search" in researchers.offered_tools[1]
-    assert researchers.offered_tools[2] == {"Findings"}
-    assert (
-        "**find-sources**" not in researchers.asked["What does a pod run?"][2][0].text
-    )
+    assert all("limit" in text for text in refused)
 
 
 async def test_a_researcher_reads_only_the_find_sources_skill_and_its_tool(
@@ -590,7 +392,6 @@ async def test_a_researcher_reads_only_the_find_sources_skill_and_its_tool(
         replies=[
             _plan("What does a pod run?"),
             AIMessage("", tool_calls=_research("What does a pod run?")),
-            _marked(1),
             AIMessage("Nothing answers it."),
         ]
     )
@@ -638,13 +439,6 @@ async def test_the_leads_note_rests_only_on_lines_the_researchers_returned(
         replies=[
             _plan("What does a pod run?"),
             AIMessage("", tool_calls=_research("What does a pod run?")),
-            _call(
-                "mark_sub_question",
-                "call-mark",
-                number=1,
-                status="answered",
-                citation=f"[{PODS}:2]",
-            ),
             *(
                 _call(
                     "plan_note",

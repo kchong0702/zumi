@@ -174,6 +174,7 @@ researcher_max_page_reads = 15
 [spend]
 currency = "USD"
 
+
 [spend.tool_prices]
 tavily = 0.008
 exa = 0.007
