@@ -27,16 +27,34 @@ The compiler checks every query against the answers saved in `.sqlx/`, so a buil
 
 The `Migrations` GitHub workflow applies the migrations to a fresh Postgres, reverts them, applies them again and checks that `.sqlx/` matches the queries.
 
+## The Python package
+
+`uv sync --all-packages --all-groups` at the root builds the package into the root `.venv` with maturin, so `.venv/bin/agent-runtime` is the binary and `agent_runtime` imports from `python/`. uv builds it again when a file in its `cache-keys` changes: the crate's Rust code, protos, migrations, `.sqlx/`, `config.toml` and `pyproject.toml`, the `lib/telemetry` crate, and the root `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml`.
+
+After you change a proto, run `pnpm exec nx run agent-runtime:proto` and commit `python/agent_runtime/generated/`. It runs `protoc` from `grpcio-tools`, with `mypy-protobuf` for the gRPC types. It then moves each package to `generated/<domain>/v1/` and points the stubs' `agent_runtime.<domain>.v1` imports at `agent_runtime.generated.<domain>.v1`, since `agent_runtime` is our own package. `check-generated` fails when they are stale.
+
+`pnpm exec nx run agent-runtime:wheel` builds the wheel into `dist/agent-runtime/`.
+
 ## Checks
 
-From the root, `pnpm exec nx run-many -t lint format:check test -p agent-runtime` runs:
+From the root, `pnpm exec nx run-many -t lint format:check typecheck test check-generated -p agent-runtime` runs:
 
-- `lint`: `cargo clippy -p agent-runtime --all-targets -- -D warnings`, with the workspace's `clippy::pedantic` lints.
-- `format:check`: `cargo fmt --check`. `format` runs `cargo fmt`.
-- `test`: `cargo test -p agent-runtime`, on the database in `AGENT_RUNTIME_DATABASE__URL` unless `DATABASE_URL` names another.
+- `lint`: `buf-lint` first, which runs `buf lint` with Buf's `STANDARD` rules, then `cargo clippy -p agent-runtime --all-targets -- -D warnings`, with the workspace's `clippy::pedantic` lints, then `ruff check`.
+- `format:check`: `cargo fmt --check` and `ruff format --check`. `format` runs both formatters.
+- `typecheck`: `pyright` on `python/`.
+- `test`: `cargo test -p agent-runtime`, then `pytest`, on the database in `AGENT_RUNTIME_DATABASE__URL` unless `DATABASE_URL` names another.
+- `check-generated`: runs `proto` and fails when `python/agent_runtime/generated/` changed.
+
+`pnpm exec nx run agent-runtime:buf-breaking` runs `buf breaking` with the `FILE` rules against the protos on `main`, so it fails when a change renames, moves or renumbers a file, message or field.
 
 `#[sqlx::test]` creates a database per test, named `_sqlx_test_*`. Each test migrates it, starts the server on a socket in a temporary directory and calls it with the generated clients. The race tests start two runtimes on one test database and hold row, table or advisory locks from a test connection, so a call waits at a known point. One test runs the built binary to check that it serves a database one migration ahead and exits when its stdin closes.
 
 ```bash
 DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi cargo test -p agent-runtime
+```
+
+The pytest tests start the built binary with `start_test_runtime` from `python/tests/conftest.py`, which migrates a new `agent_runtime_<uuid>` schema in the database and drops it afterwards. They run fake graphs only, never a model, and LangGraph's checkpointer conformance suite. Run them in `lib/agent-runtime`, where their pytest settings are:
+
+```bash
+cd lib/agent-runtime && DATABASE_URL=postgresql://zumi:zumi@127.0.0.1:5433/zumi uv run pytest
 ```

@@ -1,0 +1,80 @@
+[project]
+name = "agent-runtime"
+version = "0.1.0"
+description = "Starts the agent runtime as a child process and calls it over gRPC"
+requires-python = ">=3.13"
+dependencies = [
+    "googleapis-common-protos>=1.76.0",
+    "grpcio>=1.86.1",
+    "grpcio-health-checking>=1.86.1",
+    "opentelemetry-api>=1.45.2",
+    "protobuf>=7.35.1",
+    "pydantic>=2.14.4",
+]
+
+[project.optional-dependencies]
+langgraph = ["langchain>=1.5.0", "langgraph>=1.2.25", "langgraph-checkpoint>=4.4.0"]
+
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+bindings = "bin"
+module-name = "agent_runtime"
+python-source = "python"
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "build.rs" },
+    { file = "config.toml" },
+    { file = "src/**/*.rs" },
+    { file = "proto/**/*.proto" },
+    { file = "migrations/*.sql" },
+    { file = ".sqlx/*.json" },
+    { file = "../telemetry/Cargo.toml" },
+    { file = "../telemetry/src/**/*.rs" },
+    { file = "../../Cargo.toml" },
+    { file = "../../Cargo.lock" },
+    { file = "../../rust-toolchain.toml" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["python/tests"]
+pythonpath = ["python"]
+addopts = "-ra --strict-markers --strict-config --import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+
+[tool.ruff]
+extend-exclude = ["python/agent_runtime/generated"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["agent_runtime", "tests"]
+
+[dependency-groups]
+dev = [
+    "agent-runtime[langgraph]",
+    "grpcio-tools>=1.86.1",
+    "langgraph-checkpoint-conformance>=0.0.3",
+    "mypy-protobuf>=5.1.0",
+    "psycopg[binary]>=3.3.9",
+    "pyright>=1.1.414",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+    "ruff>=0.16.10",
+    "types-grpcio>=1.0.0",
+    "types-protobuf>=7.35.0",
+    "uuid-utils>=0.19.0",
+]
+
+[tool.pyright]
+venvPath = "../.."
+venv = ".venv"
+include = ["python"]
+ignore = ["python/agent_runtime/generated"]
+typeCheckingMode = "standard"
+reportImplicitOverride = "error"

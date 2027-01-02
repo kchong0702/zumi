@@ -2,6 +2,7 @@ packages:
   - apps/*
   - lib/*
 allowBuilds:
+  "@bufbuild/buf": false
   core-js: false
   es5-ext: false
   esbuild: true
