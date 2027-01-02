@@ -34,7 +34,7 @@ impl Cli {
         );
 
         match self.command {
-            None => server::serve(config).await,
+            None => server::serve(config, pool).await,
             Some(Command::Migrate) => db::migrate(&pool, &config.database.schema_name)
                 .await
                 .context("failed to migrate"),

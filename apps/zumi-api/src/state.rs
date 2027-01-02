@@ -1,0 +1,86 @@
+use std::sync::Arc;
+
+use anyhow::Context;
+use axum::extract::FromRef;
+use keycloak_auth::Keycloak;
+use sqlx::PgPool;
+
+use crate::{
+    auth::Auth,
+    clients::harness::Harness,
+    config::Config,
+    search::{Reranker, Search},
+};
+
+#[derive(Clone, FromRef)]
+pub(crate) struct AppState {
+    pub(crate) keycloak: Arc<Keycloak>,
+    pub(crate) pool: PgPool,
+    pub(crate) auth: Arc<Auth>,
+    pub(crate) harness: Arc<Harness>,
+    pub(crate) search: Arc<Search>,
+}
+
+impl AppState {
+    pub(crate) fn new(config: Config, pool: PgPool) -> anyhow::Result<Self> {
+        let Config {
+            app,
+            auth,
+            harness,
+            search,
+            rerank,
+            sign_in,
+            runs,
+            ..
+        } = config;
+
+        let client = || {
+            reqwest::Client::builder().user_agent(concat!("zumi-api/", env!("CARGO_PKG_VERSION")))
+        };
+
+        let http = client()
+            .timeout(app.client_timeout)
+            .build()
+            .context("failed to build the HTTP client")?;
+
+        let endpoint = format!(
+            "{}/realms/{}/protocol/openid-connect",
+            auth.url.as_str().trim_end_matches('/'),
+            auth.realm
+        );
+
+        let keycloak = Arc::new(
+            Keycloak::new(auth, http.clone()).context("failed to build the Keycloak client")?,
+        );
+
+        let auth = Arc::new(Auth::new(
+            Arc::clone(&keycloak),
+            pool.clone(),
+            http.clone(),
+            endpoint,
+            sign_in,
+            runs,
+        ));
+
+        let harness = Arc::new(Harness::new(Arc::clone(&keycloak), http.clone(), harness));
+
+        let harness = Arc::new(Harness::new(Arc::clone(&keycloak), http, harness));
+
+        let search = Arc::new(Search::new(
+            client()
+                .timeout(search.timeout)
+                .build()
+                .context("failed to build the search client")?,
+            search,
+            Reranker::new(http.clone(), rerank),
+        ));
+
+        Ok(Self {
+            keycloak,
+            pool,
+            auth,
+            harness,
+            search,
+        })
+    }
+}
