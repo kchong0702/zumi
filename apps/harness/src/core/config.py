@@ -321,6 +321,44 @@ class AuthSettings(BaseModel):
     in as the harness"""
 
 
+class McpSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: str | None = None
+    """The Zumi API's MCP endpoint, such as http://127.0.0.1:8500/api/mcp; no MCP tools
+    are loaded when it is not set"""
+
+    api_url: str | None = None
+    """The Zumi API's base URL, such as http://127.0.0.1:8500, which registers runs and
+    issues their run tokens"""
+
+    audience: str = "zumi-api"
+    """The Zumi API's client, which the caller's token is exchanged for to register a
+    run"""
+
+    timeout_s: float = Field(default=30, gt=0)
+    """Longest wait on the MCP server's or the Zumi API's answer to one request"""
+
+    renew_before_s: float = Field(default=30, ge=0)
+    """How long before a run token or the harness's own token expires that it is
+    fetched again"""
+
+
+class ZumiApiSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    register_attempts: int = Field(default=3, ge=1)
+    """Most times the harness tries to register a user's run, trying again only after
+    a network error or a 5xx answer, before it ends as tools_unavailable"""
+
+    register_backoff_s: float = Field(default=2, ge=0)
+    """How long the harness waits between two tries at registering a run"""
+
+
 PAID_PROVIDERS = ("tavily", "exa", "brave")
 """The providers a tool's call can cost money at"""
 
@@ -476,6 +514,13 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     """How callers' Keycloak tokens are checked"""
 
+    mcp: McpSettings = Field(default_factory=McpSettings)
+    """The Zumi API's MCP server, which holds the tools that need credentials, such as
+    web search, and the user's own tools"""
+
+    zumi_api: ZumiApiSettings = Field(default_factory=ZumiApiSettings)
+    """How the harness registers runs at the Zumi API"""
+
     nats: NatsSettings = Field(default_factory=NatsSettings)
     """NATS JetStream, which carries the messages to other services"""
 
@@ -491,6 +536,15 @@ class Settings(BaseSettings):
 
     model_gateway: ModelGatewaySettings = Field(default_factory=ModelGatewaySettings)
     """The model gateway that models whose provider is gateway go through"""
+
+    client_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "KEYCLOAK_HARNESS_CLIENT_SECRET", "client_secret"
+        ),
+    )
+    """The secret of the harness's client in the realm, which exchanging a token and
+    signing in as the harness need"""
 
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
@@ -522,6 +576,16 @@ class Settings(BaseSettings):
             ),
             file_secret_settings,
         )
+
+    @model_validator(mode="after")
+    def _mcp_has_api_and_client_secret(self) -> Self:
+        """Refuses an MCP server without the Zumi API that issues its run tokens or the
+        client secret the harness signs in with"""
+        if self.mcp.url is not None and self.client_secret is None:
+            raise ValueError("mcp.url is set but KEYCLOAK_HARNESS_CLIENT_SECRET is not")
+        if self.mcp.url is not None and self.mcp.api_url is None:
+            raise ValueError("mcp.url is set but mcp.api_url is not")
+        return self
 
     @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:
