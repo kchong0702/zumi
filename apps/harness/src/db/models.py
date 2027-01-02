@@ -5,6 +5,7 @@ from src.features.quizzes.models import (
     QuizOption,
     QuizQuestion,
     QuizResponse,
+    TopicExpertise,
 )
 from src.features.runs.models import Run, RunModelUsage, RunToolUsage
 from src.features.sources.models import (
@@ -38,4 +39,5 @@ __all__ = [
     "RunModelUsage",
     "RunToolUsage",
     "Thread",
+    "TopicExpertise",
 ]

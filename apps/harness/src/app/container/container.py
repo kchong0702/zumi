@@ -1,3 +1,5 @@
+from functools import partial
+
 from agent_runtime import AgentRuntime, RuntimeObservabilitySettings, RuntimeSettings
 from agent_runtime.langgraph import GrpcCheckpointer
 from dependency_injector import containers, providers
@@ -6,12 +8,26 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.agents import load_agents
+from src.app.agui.handler import graph_handler
 from src.app.container.clients import ClientsContainer
+from src.app.container.sothoth import SothothContainer
+from src.app.container.zumi import ZumiContainer
+from src.clients.llm_providers import llm_provider
 from src.core.config import Settings, get_settings
+from src.core.runners.runner import Runner
 from src.db import create_engine
 from src.db.engine import psycopg_url
+from src.features.experiments.service import ExperimentService
+from src.features.sources.service import SourceService, record_cited_sources
+from src.features.tasks.service import TaskService
+from src.infrastructure.experiments import ExperimentSlots
 from src.infrastructure.message_queues import NatsMessageQueue
+from src.infrastructure.sources import (
+    PublicTransport,
+    youtube_transcript,
+)
 from src.shared.outbox.constants import QUEUE_SUBJECTS
+from src.shared.outbox.enums import Subject
 from src.shared.outbox.worker import OutboxWorker
 
 
@@ -60,12 +76,27 @@ class Container(containers.DeclarativeContainer):
     """Where agents keep each user's lifelong conversation, in the agent runtime; made
     inside the running event loop, as GrpcCheckpointer must be"""
 
+    label_model = providers.Factory(
+        llm_provider,
+        settings.provided.labels.model,
+        models=settings.provided.models,
+        reasoning_effort=settings.provided.labels.reasoning_effort,
+        max_tokens=settings.provided.labels.max_tokens,
+        gateway=settings.provided.model_gateway,
+    )
+    """A new chat model that writes short labels, such as a message's topics"""
+
     jwks = providers.Singleton(PyJWKClient, settings.provided.auth.jwks_url)
     """The realm's signing keys, fetched once and again only for an unknown key or
     every five minutes"""
 
     clients = providers.Container(ClientsContainer, settings=settings)
     """Clients of the services outside the harness"""
+
+    experiment_slots = providers.Singleton(
+        ExperimentSlots, settings.provided.experiments
+    )
+    """The experiments this process runs, by who runs them"""
 
     message_queue = providers.Singleton(NatsMessageQueue, settings.provided.nats)
     """Where the outbox's messages to other services go"""
@@ -82,6 +113,100 @@ class Container(containers.DeclarativeContainer):
     )
     """Sends the outbox's messages to other services through the message queue"""
 
-    executables = providers.List()
+    runner = providers.Singleton(
+        Runner,
+        sessions=sessions,
+        runtime=runtime,
+        registry=clients.zumi_api,
+        relay=relay,
+        database=settings.provided.database,
+        settings=settings.provided.runs,
+        mcp=settings.provided.mcp,
+        on_end=providers.Factory(
+            partial,
+            record_cited_sources,
+            settings.provided.source_refresh.first_check_days,
+        ),
+    )
+    """What keeps the agents' runs, handles their ends and wakes threads"""
+
+    task_service = providers.Singleton(
+        TaskService,
+        sessions=sessions,
+        runner=runner,
+        max_report_chars=settings.provided.deep_research.max_report_chars,
+    )
+    """Serves Zumi's deep research tasks over the Agent Protocol and tells a wake its
+    task's news"""
+
+    wakes = providers.Singleton(
+        OutboxWorker,
+        sessions,
+        (Subject.threads_wake,),
+        runner.provided.wake,
+        heartbeat_s=settings.provided.runs.heartbeat_s,
+        dead_after_s=settings.provided.runs.dead_after_s,
+        look_s=settings.provided.runs.poll_s,
+        retry_s=settings.provided.runs.wake_retry_s,
+    )
+    """Wakes the threads whose task runs ended"""
+
+    sothoth = providers.Container(
+        SothothContainer,
+        settings=settings,
+        registry=registry,
+        checkpointer=checkpointer,
+        sessions=sessions,
+        label_model=label_model.provider,
+        experiment_slots=experiment_slots,
+    )
+    """sothoth, the research agent"""
+
+    zumi = providers.Container(
+        ZumiContainer,
+        settings=settings,
+        registry=registry,
+        checkpointer=checkpointer,
+        open_research_agent=sothoth.agent_executable.provided.open_graph,
+    )
+    """zumi, the orchestrator"""
+
+    executables = providers.List(zumi.agent_executable, sothoth.agent_executable)
     """Agents served over AG-UI; add an agent's container above and its Executable
     provider here"""
+
+    graph_handlers = providers.Callable(
+        lambda executables, *handled: {
+            served.name: graph_handler(served, *handled) for served in executables
+        },
+        executables,
+        runner,
+        sessions,
+        clients.zumi_api,
+        settings.provided.spend,
+        task_service,
+    )
+    """The handler of each agent's graph, by its name"""
+
+    source_service = providers.Singleton(
+        SourceService,
+        sessions=sessions,
+        sources=settings.provided.sources,
+        settings=settings.provided.source_refresh,
+        transport=providers.Singleton(PublicTransport),
+        captions=providers.Object(youtube_transcript),
+    )
+    """What checks whether cited sources still have their newest version's text"""
+
+    experiments = providers.Singleton(
+        ExperimentService,
+        sessions=sessions,
+        zumi_api=clients.zumi_api,
+        wiki=settings.provided.wiki,
+        sandbox=settings.provided.sandbox,
+        e2b_api_key=settings.provided.e2b_api_key,
+        settings=settings.provided.experiments,
+        slots=experiment_slots,
+        maths=settings.provided.maths,
+    )
+    """How the experiment endpoints run and file the users' experiments"""

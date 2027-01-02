@@ -115,6 +115,15 @@ def test_a_browser_on_e2b_comes_with_the_sandbox_settings_and_key_that_start_it(
     assert browser.sandbox.timeout_s == 60
 
 
+def test_a_support_model_the_config_does_not_offer_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ZUMI_HARNESS_CITATIONS__SUPPORT_MODEL", "glm-9")
+
+    with pytest.raises(ValidationError, match="support checks run glm-9"):
+        Settings()
+
+
 def test_a_model_with_no_price_is_refused(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv(
         "ZUMI_HARNESS_MODELS", '{"gpt-9": {"family": "openai", "provider": "openai"}}'
@@ -133,4 +142,17 @@ def test_a_paid_provider_with_no_price_is_refused(
     monkeypatch.setenv("ZUMI_HARNESS_CONFIG", str(toml))
 
     with pytest.raises(ValidationError, match="exa has no price"):
+        Settings()
+
+
+@pytest.mark.parametrize(
+    "setting",
+    ["LABELS__MODEL", "QUIZ__MARK_MODEL"],
+)
+def test_a_side_model_the_harness_has_no_price_for_is_refused(
+    setting: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv(f"ZUMI_HARNESS_{setting}", "glm-9")
+
+    with pytest.raises(ValidationError, match="glm-9, which .models. does not offer"):
         Settings()

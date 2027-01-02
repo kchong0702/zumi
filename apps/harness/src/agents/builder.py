@@ -8,7 +8,9 @@ from deepagents.backends import (
     FilesystemBackend,
     StateBackend,
 )
+from deepagents.graph import DeepAgentState
 from deepagents.middleware.skills import SkillsMiddleware
+from deepagents.middleware.subagents import SubAgent
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
@@ -39,8 +41,12 @@ def build_agent(
     tools: Sequence[BaseTool] = (),
     skill_tools: Sequence[BaseTool] = (),
     middleware: Sequence[AgentMiddleware] = (),
+    subagents: Sequence[SubAgent] = (),
     routes: Mapping[str, BackendProtocol] = {},
     permissions: Sequence[FilesystemPermission] = (),
+    context_schema: type | None = None,
+    state_schema: type[DeepAgentState] | None = None,
+    prompt: str = "",
 ) -> CompiledStateGraph:
     """Builds a registered agent on model as a deep agent that reads its skills and
     routes, writes only where permissions allow, and is offered skill_tools by skill"""
@@ -58,7 +64,9 @@ def build_agent(
     built = create_deep_agent(
         model=model,
         tools=[described(tool, descriptions) for tool in tools],
-        system_prompt=read_prompt(agent.system_prompt),
+        system_prompt="\n\n".join(
+            filter(None, [read_prompt(agent.system_prompt), prompt])
+        ),
         middleware=[
             *middleware,
             *(
@@ -79,8 +87,11 @@ def build_agent(
                 else []
             ),
         ],
+        subagents=list(subagents),
         permissions=rules,
         backend=backend,
+        context_schema=context_schema,
+        state_schema=state_schema,
         name=agent.name,
     )
     return built.with_config(recursion_limit=recursion_limit)

@@ -55,7 +55,7 @@ from tests.conftest import (
     unstamped,
 )
 from tests.features.conftest import Event, _ended, _events, _rows, _text, _thread
-from tests.infrastructure.sources.test_refresh import OLD, PAGE, Site
+from tests.features.sources.test_source_checks import OLD, PAGE, Site
 
 pytestmark = [
     pytest.mark.postgres,

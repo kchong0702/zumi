@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from datetime import timedelta
 from decimal import Decimal
 from functools import lru_cache
@@ -505,6 +506,346 @@ class ZumiApiSettings(BaseModel):
     """How long the harness waits between two tries at registering a run"""
 
 
+class WikiSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    dir: Path = Path(tempfile.gettempdir()) / "zumi-harness-wiki"
+    """Where each run keeps its checkout of its user's wiki and its search index while
+    it lasts"""
+
+    branch: str = "main"
+    """The branch of a user's wiki repo that runs read and push to"""
+
+    author_name: str = "Research agent"
+    """The author and committer name of every commit the research agent makes"""
+
+    author_email: str = "research-agent@zumi.invalid"
+    """The author and committer email of every commit the research agent makes"""
+
+    commit_message: str = "Research agent edits"
+    """The message of the commit that holds a run's wiki edits"""
+
+    lfs_patterns: tuple[str, ...] = (
+        "*.png",
+        "*.jpg",
+        "*.jpeg",
+        "*.gif",
+        "*.webp",
+        "*.mp4",
+        "*.mov",
+        "*.webm",
+        "*.pdf",
+    )
+    """The files a new wiki repo keeps in Git LFS, such as images and videos"""
+
+    max_media_bytes: int = Field(default=5_000_000, gt=0)
+    """Largest Git LFS image of the wiki a run downloads to open with read_file"""
+
+    git_env: tuple[str, ...] = ()
+    """The harness's environment variables git and git-lfs get besides PATH, HOME and
+    LANG, such as HTTPS_PROXY, NO_PROXY or SSL_CERT_FILE"""
+
+    git_timeout_s: float = Field(default=60, gt=0)
+    """Longest wait for one git command"""
+
+    max_push_attempts: int = Field(default=5, ge=1)
+    """Most times a run pushes its edits, rebasing them on the edits that landed
+    meanwhile after each rejected push"""
+
+    search_limit: int = Field(default=10, gt=0)
+    """Most pages one wiki search returns"""
+
+    notes_max_chars: int = Field(default=100000, gt=0)
+    """Most characters of the pages a research call wrote that its notes show; each page
+    past it shows as None"""
+
+    writer_model: str = "gpt-6-luna"
+    """The model that writes each section of a note; one [models] offers"""
+
+    writer_reasoning_effort: ReasoningEffort = "low"
+    """How hard the note writer reasons before answering; glm ignores it"""
+
+    writer_max_tokens: int = Field(default=8_000, gt=0)
+    """Most tokens the writer may write for one section, reasoning included"""
+
+    max_section_chars: int = Field(default=20_000, gt=0)
+    """Most characters of snapshot lines one section of a note's plan may rest on"""
+
+    max_section_failures: int = Field(default=3, gt=0)
+    """Most times the writer may fail one section of a note's plan before the section
+    waits for a new plan"""
+
+    writer_note_chars: int = Field(default=20_000, gt=0)
+    """Most characters of the page so far the writer is given, from its end"""
+
+    @field_validator("dir")
+    @classmethod
+    def _from_app_folder(cls, path: Path) -> Path:
+        """Reads a relative path from the app folder"""
+        return path if path.is_absolute() else _ROOT_PATH / path
+
+
+class SourcesSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    fetch_timeout_s: float = Field(default=30, gt=0)
+    """Longest wait for one source's download, redirects included"""
+
+    max_bytes: int = Field(default=50_000_000, gt=0)
+    """Largest file a source may be; a bigger one is refused"""
+
+    user_agent: str = "Mozilla/5.0 (compatible; zumi-research-agent)"
+    """The User-Agent the research agent fetches sources with"""
+
+    page_chars: int = Field(default=20_000, gt=0)
+    """Most characters of a source's text one fetch_source or reuse_source answer
+    shows: one page; a longer source is shown as its pages' notes"""
+
+    note_model: str = "glm-5.3"
+    """The model that notes each page of a long source; one [models] offers"""
+
+    note_reasoning_effort: ReasoningEffort = "low"
+    """How hard the page note model reasons before answering; glm ignores it"""
+
+    note_max_tokens: int = Field(default=2_000, gt=0)
+    """Most tokens the note model may write for one page"""
+
+    max_concurrent_notes: int = Field(default=4, gt=0)
+    """Most pages of one source noted at once"""
+
+    max_noted_pages: int = Field(default=20, gt=0)
+    """Most pages of one source noted, its first; the rest are listed with no note"""
+
+    max_listed_pages: int = Field(default=100, gt=0)
+    """Most pages of one source a page list shows, its first"""
+
+    passage_chars: int = Field(default=1_000, gt=0)
+    """Most characters of one passage search_source shows"""
+
+    search_results: int = Field(default=5, gt=0)
+    """Most passages one search_source answer shows"""
+
+    split_chars: int = Field(default=10_000, gt=0)
+    """Longest piece of a paragraph pySBD splits into sentences at once; a longer
+    paragraph is cut at spaces into pieces this long first, since pySBD's time grows
+    with the square of a paragraph's sentences"""
+
+    render_timeout_s: int = Field(default=60, gt=0)
+    """Longest the sandbox's browser may take to render a page that needs
+    JavaScript"""
+
+    render_budget_s: int = Field(default=10, gt=0)
+    """How long, in the page's own time, Chromium lets a page's scripts run before it
+    reads the page"""
+
+    pdf_timeout_s: int = Field(default=900, gt=0)
+    """Longest Docling may take to read one PDF in the sandbox"""
+
+    pdf_formulas: bool = True
+    """Whether Docling reads a PDF's formulas into LaTeX, which is slower"""
+
+    transcript_languages: tuple[str, ...] = ("en",)
+    """The caption languages to prefer for a video, best first; another is taken
+    when none of them exists"""
+
+    video_url: str = "https://www.youtube.com/watch?v="
+    """The address of a YouTube video, without its id"""
+
+    embed_url: str = "https://www.youtube-nocookie.com/embed/"
+    """The address a note's video part plays a YouTube video from, without its id"""
+
+    oembed_url: str = "https://www.youtube.com/oembed"
+    """YouTube's oEmbed endpoint, which answers only for a video that exists and may
+    be embedded"""
+
+    commons_url: str = "https://commons.wikimedia.org/w/api.php"
+    """Wikimedia Commons' API, which finds and describes its files"""
+
+    openverse_url: str = "https://api.openverse.org/v1/images/"
+    """Openverse's image API, which finds and describes openly licensed images"""
+
+    image_results: int = Field(default=10, gt=0)
+    """Most images one search of an image library lists"""
+
+    max_video_parts: int = Field(default=5, gt=0)
+    """Most video parts one page may add in a run"""
+
+    upload_max_bytes: int = Field(default=20_000_000, gt=0)
+    """Largest file the user may upload for the research agent to read"""
+
+    upload_max_pages: int = Field(default=300, gt=0)
+    """Most pages a PDF the user uploads may have"""
+
+
+class VisualsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    render_timeout_s: int = Field(default=300, gt=0)
+    """Longest the sandbox may take to draw one plot or scene"""
+
+    max_bytes: int = Field(default=20_000_000, gt=0)
+    """Largest plot or animation the research agent may save to the wiki"""
+
+    max_scene_s: float = Field(default=60, gt=0)
+    """Longest a maths animation may last"""
+
+
+class MathsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    timeout_s: float = Field(default=10, gt=0)
+    """Longest MathJax may take to render the maths one save adds or one scene holds;
+    its process is killed then, and the maths fails"""
+
+    max_chars: int = Field(default=4000, gt=0)
+    """Longest one piece of maths may be; a longer one fails without being rendered"""
+
+    max_per_page: int = Field(default=200, gt=0)
+    """Most pieces of maths one page may add in a save, or one scene hold; past it the
+    page or scene fails without being rendered"""
+
+
+class SourceRefreshSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    first_check_days: int = Field(default=7, gt=0)
+    """Days from the run that first cited a source to its first check, half the wait
+    after a first check that finds it unchanged"""
+
+    max_check_days: int = Field(default=180, gt=0)
+    """Most days between two checks of a source that keeps not changing"""
+
+    daily_repair_tokens: int = Field(default=200_000, ge=0)
+    """Most model tokens one user's refresh runs may use in a UTC day; past it, the
+    claims a changed source no longer supports wait for the next day"""
+
+    max_repairs: int = Field(default=2, ge=0)
+    """Most times a refresh run sends the model back to fix the claims still citing
+    an old snapshot on pages it may change"""
+
+    max_refresh_retries: int = Field(default=3, ge=0)
+    """Most times one user's refresh of a changed source is sent again, once a day
+    from the next midnight UTC, while no refresh run finished it"""
+
+
+class ResearchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    uncited_keep_days: int = Field(default=7, ge=0)
+    """Days an uncited read is kept after its run ended"""
+
+
+class CitationSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_cited_lines: int = Field(default=3, gt=0)
+    """Most snapshot lines one citation may name"""
+
+    max_repairs: int = Field(default=2, ge=0)
+    """Most times a research call is sent back to fix the claims that fail their
+    checks or the pages its wiki save can't land, before the claims are marked
+    unverified or the pages left unsaved"""
+
+    max_concurrent_checks: int = Field(default=4, gt=0)
+    """Most support checks one answer runs at once"""
+
+    support_model: str = "glm-5.3"
+    """The model that checks whether the lines a claim cites support it; one [models]
+    offers"""
+
+    support_reasoning_effort: ReasoningEffort = "low"
+    """How hard the support model reasons before answering; glm ignores it"""
+
+    support_max_tokens: int = Field(default=4_000, gt=0)
+    """Most tokens one support check may write, its reasoning included; a verdict cut
+    there fails support_unchecked"""
+
+
+class FeatureFlagSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    citation_support_check: bool = True
+    """Whether a second model checks that the lines each claim cites support it, after
+    the code checks"""
+
+
+class CrossrefSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    url: HttpUrl = HttpUrl("https://api.crossref.org/")
+    """Crossref's REST API, which fetch_source asks whether a paper it reads is
+    retracted"""
+
+    timeout_s: float = Field(default=10, gt=0)
+    """Most seconds one lookup of a DOI may take, from asking to the whole answer read"""
+
+    max_connections: int = Field(default=4, gt=0)
+    """Most lookups that run at once; the rest wait"""
+
+    retraction_types: tuple[str, ...] = (
+        "retraction",
+        "partial_retraction",
+        "withdrawal",
+        "removal",
+    )
+    """The types of update, in a work's updated-by, that make it retracted"""
+
+
+class DeepResearchSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_report_chars: int = Field(default=20000, ge=1)
+    """Most characters of a deep research report Zumi is shown when told of it or
+    checking it; a longer one is cut there"""
+
+    max_subagents: int = Field(default=5, ge=1)
+    """Most sub-questions a deep research plan has, each given to its own
+    researcher"""
+
+    tasks_per_sub_question: int = Field(default=2, ge=1)
+    """Most task calls a deep research job makes per sub-question its plan may have"""
+
+
+class ResearchLimitSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_searches: int = Field(default=3, ge=0)
+    """Most web_search calls the research agent makes in one run"""
+
+    max_page_reads: int = Field(default=5, ge=0)
+    """Most fetch_source calls, and most browser_navigate calls, the research agent
+    makes in one run"""
+
+    researcher_max_searches: int = Field(default=10, ge=0)
+    """Most web_search calls one researcher subagent makes"""
+
+    researcher_max_page_reads: int = Field(default=15, ge=0)
+    """Most fetch_source calls, and most browser_navigate calls, one researcher
+    subagent makes"""
+
+
 PAID_PROVIDERS = ("tavily", "exa", "brave")
 """The providers a tool's call can cost money at"""
 
@@ -560,6 +901,71 @@ class SpendSettings(BaseModel):
     names, such as brave"""
 
 
+class ExperimentSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    timeout_s: int = Field(default=300, gt=0)
+    """Most seconds an experiment's script may run"""
+
+    max_code_bytes: int = Field(default=200_000, gt=0)
+    """Most bytes of code one experiment may hold, its files together"""
+
+    max_output_chars: int = Field(default=20_000, gt=0)
+    """Most characters of what a run printed that its log keeps, its last ones, and
+    that the editor's stream of it holds unsent"""
+
+    max_metrics_bytes: int = Field(default=10_000, gt=0)
+    """Most bytes of metrics.json a run reads"""
+
+    metrics_timeout_s: int = Field(default=30, gt=0)
+    """Most seconds reading a run's metrics.json may take"""
+
+    folder: str = "/tmp/zumi-experiments"
+    """The sandbox folder that holds each run's code, in a folder of the run's own"""
+
+    max_running: int = Field(default=8, gt=0)
+    """Most experiments this process runs at once, each in a sandbox of its own"""
+
+    max_running_per_user: int = Field(default=2, gt=0)
+    """Most experiments one user runs at once in this process, from the editor and
+    runs together"""
+
+    max_running_per_run: int = Field(default=3, gt=0)
+    """Most experiments one run runs at once"""
+
+    retry_after_s: int = Field(default=5, gt=0)
+    """The Retry-After an editor run refused at max_running or max_running_per_user
+    gets"""
+
+
+class DiagramSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    model: str = "gpt-6-luna"
+    """Exact model the diagrammer runs on, one [models] offers"""
+
+    reasoning_effort: ReasoningEffort = "low"
+    """How hard the diagrammer reasons before answering; glm ignores it"""
+
+    render_timeout_s: int = Field(default=120, gt=0)
+    """Longest one drawing or Graphviz layout may take in the sandbox"""
+
+    max_bytes: int = Field(default=5_000_000, gt=0)
+    """Largest drawing, its picture included, the sandbox may hand back"""
+
+    max_renders: int = Field(default=4, gt=0)
+    """Most drawings the diagrammer may render for one diagram before the fallbacks
+    take over"""
+
+    max_questions: int = Field(default=2, ge=0)
+    """Most questions the diagrammer may ask about one diagram's spec in a run, after
+    which it draws its best reading"""
+
+
 class SummarizationSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -570,6 +976,136 @@ class SummarizationSettings(BaseModel):
 
     keep_messages: int = Field(default=20, gt=0)
     """The latest messages a summary leaves as they are"""
+
+
+class LabelSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    model: str = "glm-5.3"
+    """The model that writes short labels, such as a message's topics; one [models]
+    offers"""
+
+    reasoning_effort: ReasoningEffort = "low"
+    """How hard the label model reasons before answering; glm ignores it"""
+
+    max_tokens: int = Field(default=2_000, gt=0)
+    """Most tokens that model may write for one label answer"""
+
+
+class LearnerSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_topics: int = Field(default=5, gt=0)
+    """Most topics get_topic_levels names in one question"""
+
+    max_listed_topics: int = Field(default=500, gt=0)
+    """Most of the user's topics the labels model is shown and the levels endpoint
+    lists"""
+
+    known_retrievability: float = Field(default=0.9, gt=0, lt=1)
+    """FSRS's chance the user still recalls a topic at or below which it is fading,
+    and the retention its schedule aims for"""
+
+
+class QuizSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    max_questions: int = Field(default=10, gt=0)
+    """Most questions one quiz may hold"""
+
+    pass_share: float = Field(default=0.8, gt=0, le=1)
+    """Share of a quiz's questions answered right at which it passes"""
+
+    mark_model: str = "glm-5.3"
+    """The model that marks an open answer against its reference; one [models]
+    offers"""
+
+    mark_reasoning_effort: ReasoningEffort = "low"
+    """How hard the marking model reasons before answering; glm ignores it"""
+
+    mark_max_tokens: int = Field(default=2_000, gt=0)
+    """Most tokens the marking model may write for one answer"""
+
+
+class EvalsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    experiment: str = "zumi"
+    """The MLflow experiment that holds every run's trace, real and eval"""
+
+    review_queue: str = "failures"
+    """The MLflow review queue that gets each trace with false feedback, such as a
+    thumbs-down or a failed check"""
+
+    max_comment_chars: int = Field(default=2_000, gt=0)
+    """Most characters a user's comment on an answer may hold"""
+
+    mlflow_timeout_s: int = Field(default=5, gt=0)
+    """Seconds MLflow waits for its server to answer one request"""
+
+    mlflow_retries: int = Field(default=0, ge=0)
+    """Times MLflow tries a failed request to its server again"""
+
+    mlflow_workers: int = Field(default=2, gt=0)
+    """Threads that send ended runs' traces to review, apart from the runs"""
+
+    shutdown_grace_s: float = Field(default=5, ge=0)
+    """Longest the app waits as it stops for those threads and the queued traces"""
+
+    reconnect_s: float = Field(default=30, gt=0)
+    """Seconds between asking MLflow again while it doesn't answer"""
+
+    dataset: str = "research-cases"
+    """The MLflow evaluation dataset that holds the test cases"""
+
+    draft_max_tokens: int = Field(default=4_000, gt=0)
+    """Most tokens the drafting model writes for one case"""
+
+    trace_wait_s: float = Field(default=60, gt=0)
+    """Longest an eval command waits for a run's trace to reach MLflow"""
+
+    run_timeout_s: float = Field(default=1_800, gt=0)
+    """Longest an eval command waits for one run to finish"""
+
+    trials: int = Field(default=3, gt=0)
+    """Times the gate runs each case"""
+
+    case_pass_percent: float = Field(default=66, ge=0, le=100)
+    """A case passes when at least this percent of its trials pass; 66 passes 2 of
+    3"""
+
+    gate_max_regressed_percent: float = Field(default=0, ge=0, le=100)
+    """The gate fails when more than this percent of the cases that passed at the last
+    gate run now fail; 0 fails it on any"""
+
+    calibration_agreement_percent: float = Field(default=90, ge=0, le=100)
+    """A judge is calibrated when it agrees with at least this percent of the user's
+    labels"""
+
+    calibration_min_labels: int = Field(default=50, gt=0)
+    """Fewest labels a judge is calibrated on"""
+
+
+class JudgeSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    name: str = Field(pattern=r"^[a-z][a-z_]*$")
+    """Judge name, such as answered, which names its prompt file in src/evals/prompts,
+    its registered MLflow judge and its MLflow AI Gateway endpoint"""
+
+    sample_rate: float | None = Field(default=None, gt=0, le=1)
+    """Share of real runs' traces the MLflow server grades with an eval judge once it
+    is live; none for a judge only the eval workflows use"""
 
 
 class ModelSettings(BaseModel):
@@ -693,8 +1229,63 @@ class Settings(BaseSettings):
     summarization: SummarizationSettings = Field(default_factory=SummarizationSettings)
     """When a thread is summarised"""
 
+    wiki: WikiSettings = Field(default_factory=WikiSettings)
+    """Where runs keep their checkouts of each user's wiki and how they save it"""
+
+    sources: SourcesSettings = Field(default_factory=SourcesSettings)
+    """How the research agent fetches and reads its sources"""
+
+    visuals: VisualsSettings = Field(default_factory=VisualsSettings)
+    """How the research agent draws plots and maths animations"""
+
+    maths: MathsSettings = Field(default_factory=MathsSettings)
+    """How the maths a run writes is checked"""
+
+    feature_flags: FeatureFlagSettings = Field(default_factory=FeatureFlagSettings)
+    """Features turned on or off"""
+
+    citations: CitationSettings = Field(default_factory=CitationSettings)
+    """How the research agent's answers are checked before the user sees them"""
+
+    learner: LearnerSettings = Field(default_factory=LearnerSettings)
+    """What the user knows, per topic, which shapes the research agent's answers"""
+
+    labels: LabelSettings = Field(default_factory=LabelSettings)
+    """The model that writes short labels, such as a message's topics"""
+
+    quiz: QuizSettings = Field(default_factory=QuizSettings)
+    """How quizzes and check questions are built and marked"""
+
+    deep_research: DeepResearchSettings = Field(default_factory=DeepResearchSettings)
+    """How deep research runs its plan"""
+
+    research_limits: ResearchLimitSettings = Field(
+        default_factory=ResearchLimitSettings
+    )
+    """How far quick research goes on one question"""
+
     spend: SpendSettings = Field(default_factory=SpendSettings)
     """What each model costs and how much one user may spend a day"""
+
+    crossref: CrossrefSettings = Field(default_factory=CrossrefSettings)
+    """Where fetch_source looks up whether a paper it reads is retracted"""
+
+    experiments: ExperimentSettings = Field(default_factory=ExperimentSettings)
+    """How long the research agent's experiments may run and how much of them is
+    logged"""
+
+    diagrams: DiagramSettings = Field(default_factory=DiagramSettings)
+    """How the research agent's diagrammer draws diagrams"""
+
+    research: ResearchSettings = Field(default_factory=ResearchSettings)
+    """How long uncited reads are kept"""
+
+    source_refresh: SourceRefreshSettings = Field(default_factory=SourceRefreshSettings)
+    """How often cited sources are checked, and the model budget for fixing the notes
+    of those that changed"""
+
+    evals: EvalsSettings = Field(default_factory=EvalsSettings)
+    """Where runs are traced in MLflow"""
 
     models: dict[str, ModelSettings] = {}
     """The models agents can run on, by exact name, read from config.toml's
@@ -703,8 +1294,67 @@ class Settings(BaseSettings):
     agents: tuple[AgentSettings, ...] = ()
     """Every agent the app builds, read from config.toml's [[agents]] tables"""
 
+    judges: tuple[JudgeSettings, ...] = ()
+    """Every judge that grades the agents' answers, read from config.toml's [[judges]]
+    tables"""
+
     model_gateway: ModelGatewaySettings = Field(default_factory=ModelGatewaySettings)
     """The model gateway that models whose provider is gateway go through"""
+
+    evals_keycloak_client_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "EVALS_KEYCLOAK_CLIENT_ID", "evals_keycloak_client_id"
+        ),
+    )
+    """The Keycloak client the eval commands sign in to the harness as"""
+
+    evals_keycloak_client_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "EVALS_KEYCLOAK_CLIENT_SECRET", "evals_keycloak_client_secret"
+        ),
+    )
+    """That client's secret"""
+
+    evals_keycloak_token_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "EVALS_KEYCLOAK_TOKEN_URL", "evals_keycloak_token_url"
+        ),
+    )
+    """Keycloak's token endpoint the eval commands get tokens from; [auth] token_url
+    when unset"""
+
+    evals_harness_url: HttpUrl = Field(
+        default=HttpUrl("http://127.0.0.1:8300"),
+        validation_alias=AliasChoices("EVALS_HARNESS_URL", "evals_harness_url"),
+    )
+    """The harness the eval commands ask, as the eval user"""
+
+    evals_model_base_url: HttpUrl | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_MODEL_BASE_URL", "evals_model_base_url"),
+    )
+    """The OpenAI-compatible endpoint the eval judges and the case drafter call"""
+
+    evals_model_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_MODEL_API_KEY", "evals_model_api_key"),
+    )
+    """Its key"""
+
+    evals_model_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("EVALS_MODEL_NAME", "evals_model_name"),
+    )
+    """The model the eval judges and the case drafter run on there"""
+
+    mlflow_tracking_uri: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("MLFLOW_TRACKING_URI", "mlflow_tracking_uri"),
+    )
+    """The MLflow server every run is traced to; none traces nothing"""
 
     e2b_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("E2B_API_KEY", "e2b_api_key")
@@ -722,12 +1372,39 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _agents_run_offered_models(self) -> Self:
-        """Refuses an agent on a model [models] does not offer"""
+        """Refuses an agent, the wiki's merge or writer model, the completion gate's
+        support model, the page note model, the topic tagger or the quiz marker on a
+        model [models] does not offer"""
         for agent in self.agents:
             if agent.model not in self.models:
                 raise ValueError(
                     f"{agent.name} runs {agent.model}, which [models] does not offer"
                 )
+        citations = self.citations
+        if citations.support_model not in self.models:
+            raise ValueError(
+                f"support checks run {citations.support_model}, which [models] does not offer"
+            )
+        if self.sources.note_model not in self.models:
+            raise ValueError(
+                f"page notes run {self.sources.note_model}, which [models] does not offer"
+            )
+        if self.diagrams.model not in self.models:
+            raise ValueError(
+                f"diagrams are drawn by {self.diagrams.model}, which [models] does not offer"
+            )
+        if self.wiki.writer_model not in self.models:
+            raise ValueError(
+                f"note sections are written by {self.wiki.writer_model}, which [models] does not offer"
+            )
+        if self.labels.model not in self.models:
+            raise ValueError(
+                f"labels are written by {self.labels.model}, which [models] does not offer"
+            )
+        if self.quiz.mark_model not in self.models:
+            raise ValueError(
+                f"quiz answers are marked by {self.quiz.mark_model}, which [models] does not offer"
+            )
         return self
 
     @classmethod
@@ -779,6 +1456,14 @@ class Settings(BaseSettings):
                 browser=self.browser, sandbox=self.sandbox, api_key=self.e2b_api_key
             )
         return self.browser
+
+    @model_validator(mode="after")
+    def _judges_have_their_own_names(self) -> Self:
+        """Refuses two judges of one name"""
+        names = [judge.name for judge in self.judges]
+        if len(names) != len(set(names)):
+            raise ValueError("two [[judges]] share a name")
+        return self
 
     @model_validator(mode="after")
     def _whatever_costs_has_a_price(self) -> Self:

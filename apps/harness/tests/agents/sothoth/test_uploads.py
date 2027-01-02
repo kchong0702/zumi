@@ -1,0 +1,248 @@
+import hashlib
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+from deepagents.backends import FilesystemBackend
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.graph.state import CompiledStateGraph
+from sqlalchemy import Engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.agents import build_agent, load_agents
+from src.agents.middlewares import ForceToolContext
+from src.agents.sothoth.checks.citation_checker import NOTICE
+from src.agents.sothoth.middlewares.sources_middleware import (
+    UnreadSearchResultsMiddleware,
+    without_source_list,
+)
+from src.agents.sothoth.tools import fetch_source_tool
+from src.core.config import (
+    CitationSettings,
+    SourcesSettings,
+    get_settings,
+)
+from src.core.wiki import WIKI_PERMISSIONS
+from src.infrastructure.sources import SourceReader
+from src.infrastructure.sources.lines import source_id, text_sha256
+from tests.agents.sothoth.test_citation_checks import Support
+from tests.agents.sothoth.test_sources import _call, _ledger, _wrapped
+from tests.agents.sothoth.test_unverified_notice import _no_results
+from tests.agents.zumi.test_research_agent import zumi_graph
+from tests.agents.zumi.test_zumi import HandingOverChatModel
+from tests.conftest import DATABASE_URL, ScriptedChatModel
+from tests.infrastructure.sources.conftest import FakeSandbox, started
+from tests.infrastructure.sources.test_reader import BLOCKS, Uploads
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not DATABASE_URL, reason="ZUMI_HARNESS_TEST_DATABASE_URL is not set"
+    ),
+]
+
+SLIDES = b"%PDF-1.4 lecture slides"
+ASSET = f"asset:{hashlib.sha256(SLIDES).hexdigest()}"
+SLIDES_ID = source_id(
+    text_sha256(
+        "Attention is all you need.\nIt says so.\n$$\\mathrm{softmax}(QK^T)V$$\n"
+        "Model | BLEU\nBig | 28.4"
+    )
+)
+ANSWER = f"The slides say attention is all you need [{SLIDES_ID}:1]."
+
+
+def _sothoth(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    wiki: Path,
+    model: ScriptedChatModel,
+    uploads: Uploads,
+    support: Support,
+) -> CompiledStateGraph:
+    reader = SourceReader(
+        sessions,
+        run_id,
+        SourcesSettings(),
+        httpx.MockTransport(lambda request: pytest.fail("no link is fetched")),
+        lambda video, languages: pytest.fail("no video is read"),
+        started(FakeSandbox({"blocks.json": json.dumps(BLOCKS).encode()})),
+        None,
+        uploads,
+        wiki,
+        None,
+    )
+    settings = get_settings()
+    return _wrapped(
+        build_agent(
+            load_agents(settings.agents, settings.models)["sothoth"],
+            model=model,
+            recursion_limit=load_agents(settings.agents, settings.models)[
+                "sothoth"
+            ].profile.recursion_limit,
+            tools=[fetch_source_tool(reader, 2000, 100)],
+            middleware=[UnreadSearchResultsMiddleware(reader)],
+            routes={"/wiki/": FilesystemBackend(root_dir=wiki, virtual_mode=True)},
+            permissions=WIKI_PERMISSIONS,
+        ),
+        sessions,
+        run_id,
+        wiki,
+        reader,
+        citations=CitationSettings(max_repairs=1),
+        support=support,
+        results=_no_results,
+    )
+
+
+async def _ask(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    wiki: Path,
+    prompts: list[str],
+    replies: list[AIMessage],
+    uploads: Uploads,
+) -> tuple[dict[str, Any], Support]:
+    support = Support()
+    graph = _sothoth(
+        sessions, run_id, wiki, ScriptedChatModel(replies=replies), uploads, support
+    )
+    state: dict[str, Any] = {}
+    for prompt in prompts:
+        state = await graph.ainvoke(
+            {"messages": [HumanMessage(prompt)]}, {"configurable": {"thread_id": "t"}}
+        )
+    return state, support
+
+
+async def test_a_pdf_the_user_uploaded_is_cited_and_its_read_marked_theirs(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    database: Engine,
+    tmp_path: Path,
+):
+    state, support = await _ask(
+        sessions,
+        run_id,
+        tmp_path,
+        [f"What do my slides say? {ASSET}"],
+        [_call("fetch_source", "call-1", url=ASSET), AIMessage(ANSWER)],
+        Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)}),
+    )
+
+    assert without_source_list(state["messages"][-1].text) == ANSWER
+    assert state["repairs"] == 0
+    assert not state["messages"][-1].text.startswith(NOTICE)
+    assert support.asked == [(ANSWER, [f"[{SLIDES_ID}:1] Attention is all you need."])]
+    assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
+
+
+async def test_an_upload_from_an_earlier_message_of_the_thread_is_read_again(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    database: Engine,
+    tmp_path: Path,
+):
+    later = f"Slide 5 says attention is all you need [{SLIDES_ID}:1]."
+
+    state, _ = await _ask(
+        sessions,
+        run_id,
+        tmp_path,
+        [f"What do my slides say? {ASSET}", "What does slide 5 say?"],
+        [
+            _call("fetch_source", "call-1", url=ASSET),
+            AIMessage(ANSWER),
+            _call("fetch_source", "call-2", url=ASSET),
+            AIMessage(later),
+        ],
+        Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)}),
+    )
+
+    assert without_source_list(state["messages"][-1].text) == later
+    assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
+
+
+async def test_a_research_mode_turn_reads_an_upload_from_an_earlier_turn_of_zumis_thread(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    database: Engine,
+    tmp_path: Path,
+):
+    later = f"Slide 5 says attention is all you need [{SLIDES_ID}:1]."
+    model = ScriptedChatModel(
+        replies=[
+            _call("fetch_source", "call-1", url=ASSET),
+            AIMessage(ANSWER),
+            _call("fetch_source", "call-2", url=ASSET),
+            AIMessage(later),
+        ]
+    )
+    uploads = Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)})
+
+    @asynccontextmanager
+    async def open_research_agent() -> AsyncIterator[CompiledStateGraph]:
+        yield _sothoth(sessions, run_id, tmp_path, model, uploads, Support())
+
+    zumi = zumi_graph(open_research_agent, HandingOverChatModel(replies=[]))
+    for prompt in [f"What do my slides say? {ASSET}", "What does slide 5 say?"]:
+        state = await zumi.ainvoke(
+            {"messages": [HumanMessage(prompt)]},
+            {"configurable": {"thread_id": "zumi"}},
+            context=ForceToolContext(force_tool="ask_research_agent"),
+        )
+
+    assert without_source_list(state["messages"][-1].text) == later
+    assert [row[:4] for row in _ledger(database)] == [("pdf", ASSET, SLIDES_ID, True)]
+
+
+@pytest.mark.parametrize(
+    ("prompt", "uploads", "refusal"),
+    [
+        (
+            "What do my slides say?",
+            Uploads({ASSET.removeprefix("asset:"): ("application/pdf", SLIDES)}),
+            f"{ASSET} isn't a file the user gave in this conversation, so it can't be read",
+        ),
+        (
+            f"What do my slides say? {ASSET}",
+            Uploads({}),
+            f"{ASSET} isn't a file this user uploaded",
+        ),
+        (
+            f"What does my photo show? {ASSET}",
+            Uploads({ASSET.removeprefix("asset:"): ("image/png", SLIDES)}),
+            f"{ASSET} is image/png, which can't be read",
+        ),
+    ],
+)
+async def test_an_upload_that_cannot_be_read_reaches_the_model_as_an_error(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    database: Engine,
+    tmp_path: Path,
+    prompt: str,
+    uploads: Uploads,
+    refusal: str,
+):
+    state, _ = await _ask(
+        sessions,
+        run_id,
+        tmp_path,
+        [prompt],
+        [
+            _call("fetch_source", "call-1", url=ASSET),
+            AIMessage("The file could not be read."),
+        ],
+        uploads,
+    )
+
+    [read] = [m for m in state["messages"] if isinstance(m, ToolMessage)]
+    assert read.status == "error"
+    assert read.text.startswith(refusal)
+    assert _ledger(database) == []

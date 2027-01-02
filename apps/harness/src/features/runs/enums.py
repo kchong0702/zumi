@@ -14,10 +14,6 @@ class RunErrorCode(StrEnum):
     call_timeout = "call_timeout"
     """A call the run made timed out"""
 
-    plan_refused = "plan_refused"
-    """The research agent's proposed plans kept failing their checks, so deep research
-    ended with no plan"""
-
     invalid_resume = "invalid_resume"
     """The decision the run resumed with doesn't fit what the agent waits for, which
     still waits"""

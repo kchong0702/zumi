@@ -136,3 +136,32 @@ class QuizResponse(AuditMixin, Base):
     correct: Mapped[bool]
     reason: Mapped[str]
     answered_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class TopicExpertise(AuditMixin, Base):
+    """How well each user knows each topic, as the FSRS card of their marked quizzes
+    on it"""
+
+    __tablename__ = "topic_expertise"
+
+    user_id: Mapped[UUID] = mapped_column(primary_key=True)
+    topic: Mapped[str] = mapped_column(primary_key=True)
+    """The topic's label, trimmed and lowercased, as its quizzes name it"""
+
+    state: Mapped[int]
+    """FSRS's card state: 1 learning, 2 review, 3 relearning"""
+
+    step: Mapped[int | None]
+    """FSRS's learning or relearning step, none in review"""
+
+    stability: Mapped[float | None]
+    """FSRS's stability, none before the first review"""
+
+    difficulty: Mapped[float | None]
+    """FSRS's difficulty, none before the first review"""
+
+    due: Mapped[datetime]
+    """When FSRS next schedules a quiz on the topic"""
+
+    last_review: Mapped[datetime | None]
+    """When a quiz on the topic was last marked"""

@@ -57,9 +57,9 @@ from src.db.base import Base
 from src.db.engine import create_engine as create_async_engine
 from src.db.engine import psycopg_url
 from src.features.runs.schemas import ModelUsage, ToolUsage
+from src.features.sources.service import record_cited_sources
 from src.infrastructure import configure_run_traces, shutdown_run_traces
 from src.infrastructure.observability import instrumentation, metrics, tracing
-from src.infrastructure.sources.refresh import record_cited_sources
 from src.shared.outbox.schemas import OutboxMessageRead
 from src.shared.outbox.worker import OutboxWorker
 from tests.fixtures.local_e2b import LocalE2B
@@ -249,6 +249,7 @@ class ScriptedChatModel(BaseChatModel):
     requests: list[list[BaseMessage]] = Field(default_factory=list)
     offered_tools: list[set[str]] = Field(default_factory=list)
     tool_descriptions: dict[str, str] = Field(default_factory=dict)
+    tool_choices: list[object] = Field(default_factory=list)
 
     @property
     @override
@@ -265,6 +266,7 @@ class ScriptedChatModel(BaseChatModel):
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> Runnable:
         functions = [convert_to_openai_tool(tool)["function"] for tool in tools]
         self.offered_tools.append({function["name"] for function in functions})
+        self.tool_choices.append(kwargs.get("tool_choice"))
         self.tool_descriptions.update(
             {
                 function["name"]: function.get("description", "")
@@ -369,7 +371,7 @@ class WaitingChatModel(ScriptedChatModel):
 
 
 def support_verdict(verdict: str, reason: str = "The lines say so.") -> AIMessage:
-    """A support checker's reply giving verdict, as the completion gate asks for it"""
+    """A support checker's reply giving verdict, as the citation checks ask for it"""
     return AIMessage(
         content="",
         tool_calls=[
