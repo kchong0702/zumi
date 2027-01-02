@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::{
     auth::Auth,
+    clients::harness::Harness,
     config::{Config, GiteaServer},
 };
 
@@ -14,14 +15,21 @@ use super::{domain::WikiToken, error::Error, gitea::Gitea};
 #[derive(Clone)]
 pub(crate) struct Wiki {
     auth: Arc<Auth>,
-    gitea: Arc<Gitea>,
+    pub(super) harness: Arc<Harness>,
+    pub(super) gitea: Arc<Gitea>,
     token_ttl: Duration,
 }
 
 impl Wiki {
-    pub(crate) fn new(auth: Arc<Auth>, http: reqwest::Client, config: GiteaServer) -> Self {
+    pub(crate) fn new(
+        auth: Arc<Auth>,
+        harness: Arc<Harness>,
+        http: reqwest::Client,
+        config: GiteaServer,
+    ) -> Self {
         Self {
             auth,
+            harness,
             token_ttl: config.token_ttl,
             gitea: Arc::new(Gitea::new(http, config)),
         }

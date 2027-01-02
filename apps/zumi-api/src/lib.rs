@@ -6,6 +6,7 @@ pub mod config;
 pub mod db;
 mod domain;
 mod history;
+mod learner;
 mod mcp;
 mod router;
 mod search;
