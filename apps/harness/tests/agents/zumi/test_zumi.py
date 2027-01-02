@@ -180,6 +180,9 @@ class McpServer:
     results: list[dict[str, str]] = field(default_factory=list)
     """What web_search finds"""
 
+    traceparents: list[str] = field(default_factory=list)
+    """The traceparent of each request that sent one"""
+
 
 class _RunTokenCheck:
     def __init__(self, app: ASGIApp, api: ZumiApiStandIn, mcp: McpServer) -> None:
@@ -198,6 +201,8 @@ class _RunTokenCheck:
         run_id = headers.get(b"run-id", b"").decode()
         self.mcp.seen.append(token)
         self.mcp.run_ids.append(run_id)
+        if b"traceparent" in headers:
+            self.mcp.traceparents.append(headers[b"traceparent"].decode())
         if b"idempotency-key" in headers:
             self.mcp.keys.append(headers[b"idempotency-key"].decode())
         try:
@@ -1365,6 +1370,53 @@ def test_a_run_the_zumi_api_refuses_ends_as_tools_unavailable_without_another_tr
         log["attempt"] for log in logs if log["event"] == ("registering the run failed")
     ] == [1]
     assert api.ended == set()
+
+
+def test_a_run_and_what_it_calls_are_in_the_trace_of_the_request_that_sent_it(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    mcp: McpServer,
+):
+    trace = uuid4().hex
+    zumi = ScriptedChatModel(
+        replies=[_call("list_events", day="today"), AIMessage("The dentist at 9.")]
+    )
+
+    with _app(zumi, zumi, browser) as client:
+        client.headers["traceparent"] = f"00-{trace}-00f067aa0ba902b7-01"
+        _run(client, realm, "What's on today?")
+
+    assert len(api.traceparents) == len(api.registered + api.asked) + len(api.ended)
+    assert len(mcp.traceparents) == len(mcp.seen)
+    assert {sent.split("-")[1] for sent in api.traceparents + mcp.traceparents} == {
+        trace
+    }
+
+
+def test_a_run_taken_over_stays_in_the_trace_of_the_request_that_sent_it(
+    database: Engine,
+    realm: Realm,
+    browser: BrowserServer,
+    api: ZumiApiStandIn,
+    mcp: McpServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    trace = uuid4().hex
+    dying = WaitingChatModel(replies=[AIMessage("Hi!")])
+    zumi = ScriptedChatModel(replies=[AIMessage("Hi!")])
+    client = _app(dying, dying, browser)
+    client.headers["traceparent"] = f"00-{trace}-00f067aa0ba902b7-01"
+
+    _crashed(client, realm, monkeypatch, dying.called, "hi", RUN_ID)
+    dying.answers.set()
+    api.traceparents.clear()
+    with _app(zumi, zumi, browser) as other:
+        events = _events(other.get(f"/runs/{RUN_ID}/events", headers=realm.headers()))
+
+    assert any(event.get("name") == "run_resumed" for _, event in events)
+    assert {sent.split("-")[1] for sent in api.traceparents} == {trace}
 
 
 def test_a_registration_that_fails_once_is_tried_again(

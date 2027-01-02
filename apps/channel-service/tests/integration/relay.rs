@@ -1,9 +1,12 @@
 use std::{collections::BTreeMap, sync::atomic::Ordering, time::Duration};
 
 use axum::http::StatusCode;
+use opentelemetry::{global, trace::TracerProvider};
+use opentelemetry_sdk::{propagation::TraceContextPropagator, trace::SdkTracerProvider};
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::time::timeout;
+use tracing_subscriber::layer::SubscriberExt;
 use uuid::Uuid;
 
 use crate::common::{
