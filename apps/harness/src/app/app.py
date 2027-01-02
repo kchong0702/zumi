@@ -2,7 +2,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from src.app.handlers.exception import run_refused, service_exception
 from src.core.config import get_settings
+from src.core.exceptions import ServiceException
+from src.features.runs.errors import RunRefused
 from src.infrastructure import (
     configure_logging,
     configure_metrics,
@@ -38,6 +41,10 @@ def create_app() -> FastAPI:
         title=_settings.app.name.upper(),
         version=_settings.app.version,
         lifespan=lifespan,
+        exception_handlers={
+            ServiceException: service_exception,
+            RunRefused: run_refused,
+        },
     )
     app.add_api_route(path="/health", endpoint=health_check, methods=["GET"])
     return app

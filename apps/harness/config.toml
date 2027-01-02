@@ -5,6 +5,7 @@ version = "0.1.0"
 
 host = "127.0.0.1"
 port = 8300
+url = "http://127.0.0.1:8300"
 workers = 1
 log_level = "info"
 access_log = true
@@ -26,6 +27,26 @@ hide_outputs = false
 url = "postgresql+psycopg://zumi:zumi@localhost:5433/zumi"
 schema_name = "harness"
 pool_size = 5
+
+[agent_runtime]
+schema_name = "agent_runtime"
+overrides = {}
+
+[runs]
+heartbeat_s = 10
+dead_after_s = 30
+poll_s = 5
+max_workers = 4
+wake_retry_s = 30
+
+[auth]
+issuer = "http://localhost:8180/realms/zumi"
+jwks_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/certs"
+audience = "zumi-harness"
+leeway_s = 30
+algorithms = ["RS256"]
+token_url = "http://localhost:8180/realms/zumi/protocol/openid-connect/token"
+client_id = "zumi-harness"
 
 [models."glm-5.3"]
 family = "glm"

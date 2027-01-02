@@ -72,6 +72,9 @@ class AppSettings(BaseModel):
     port: int = 8300
     """Port to listen on"""
 
+    url: HttpUrl = HttpUrl("http://127.0.0.1:8300")
+    """Where the harness is reached"""
+
     workers: int = 1
     """Number of uvicorn worker processes"""
 
@@ -199,6 +202,78 @@ class DatabaseSettings(BaseModel):
     """Connections each pool keeps open"""
 
 
+class AgentRuntimeSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    schema_name: str = Field(default="agent_runtime", pattern=r"^[a-z_][a-z0-9_]*$")
+    """The schema in the harness's database that holds the runtime's tables"""
+
+    overrides: dict[str, str] = {}
+    """More runtime settings by section and key, such as leases.heartbeat = 10s"""
+
+
+class RunSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    heartbeat_s: float = Field(default=10, gt=0)
+    """How often a process holds the outbox messages it works on for longer, and
+    probes its connection listening for wakes"""
+
+    dead_after_s: float = Field(default=30, gt=0)
+    """An outbox message not held for this long is taken by another process"""
+
+    poll_s: float = Field(default=5, gt=0)
+    """How often a process looks for due wakes in case a notification was missed, and
+    longest it backs off before listening for wakes again"""
+
+    max_workers: int = Field(default=4, ge=1)
+    """Most runs one process works on at once"""
+
+    wake_retry_s: float = Field(default=30, gt=0)
+    """How long after a wake's run could not be created it is tried again"""
+
+    @model_validator(mode="after")
+    def _lease_outlives_heartbeats(self) -> Self:
+        """Refuses a dead_after_s shorter than two heartbeats"""
+        if self.dead_after_s < 2 * self.heartbeat_s:
+            raise ValueError("runs.dead_after_s must be at least twice heartbeat_s")
+        return self
+
+
+class AuthSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    issuer: str = "http://localhost:8180/realms/zumi"
+    """The Keycloak realm every token must be issued by, its iss claim"""
+
+    jwks_url: str = "http://localhost:8180/realms/zumi/protocol/openid-connect/certs"
+    """Where the realm's signing keys are fetched from, which inside Docker is
+    Keycloak's own address rather than the issuer's"""
+
+    audience: str = "zumi-harness"
+    """The audience every token must name in its aud claim"""
+
+    leeway_s: float = Field(default=30, ge=0)
+    """Seconds of clock skew allowed when checking exp and nbf"""
+
+    algorithms: tuple[str, ...] = ("RS256",)
+    """The signing algorithms a token may use"""
+
+    token_url: str = "http://localhost:8180/realms/zumi/protocol/openid-connect/token"
+    """Where the harness exchanges a caller's token for one another service accepts,
+    which inside Docker is Keycloak's own address rather than the issuer's"""
+
+    client_id: str = "zumi-harness"
+    """The harness's own client in the realm, which exchanges callers' tokens and signs
+    in as the harness"""
+
+
 class ModelSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -288,6 +363,16 @@ class Settings(BaseSettings):
 
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     """The Postgres that keeps threads, runs, transcripts and checkpoints"""
+
+    agent_runtime: AgentRuntimeSettings = Field(default_factory=AgentRuntimeSettings)
+    """The agent runtime, which keeps runs and checkpoints in the harness's database"""
+
+    runs: RunSettings = Field(default_factory=RunSettings)
+    """How many runs a process works on at once, how it holds and retries the outbox's
+    wakes, and how long a cancelled task is waited for"""
+
+    auth: AuthSettings = Field(default_factory=AuthSettings)
+    """How callers' Keycloak tokens are checked"""
 
     models: dict[str, ModelSettings] = {}
     """The models agents can run on, by exact name, read from config.toml's
