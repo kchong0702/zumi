@@ -7,7 +7,7 @@ import subprocess
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
-from contextlib import aclosing, suppress
+from contextlib import suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import partial
@@ -24,7 +24,6 @@ from agent_runtime import AgentRuntime, RuntimeExited
 from cryptography.hazmat.primitives.asymmetric import rsa
 from e2b import AsyncSandbox
 from fastapi.testclient import TestClient
-from hindsight_client import Hindsight
 from langchain_core.language_models import BaseChatModel, LangSmithParams
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.messages.ai import UsageMetadata
@@ -70,7 +69,6 @@ USER = "4f8e2a6c-1b3d-4c5e-9f7a-2b4c6d8e0a1f"
 HARNESS_ACCOUNT = "9c1d7e3a-5b2f-4a6c-8d0e-1f3a5c7e9b2d"
 CLIENT_SECRET = "test-harness-secret"
 DATABASE_URL = os.environ.get("ZUMI_HARNESS_TEST_DATABASE_URL", "")
-HINDSIGHT_URL = os.environ.get("ZUMI_HARNESS_TEST_HINDSIGHT_URL", "")
 NATS_URL = os.environ.get("ZUMI_HARNESS_TEST_NATS_URL", "")
 
 
@@ -114,28 +112,6 @@ class FakeMetricExporter(MetricExporter):
 def pytest_configure(config: pytest.Config) -> None:
     os.environ["ZUMI_HARNESS_OBSERVABILITY__TRACING_ENABLED"] = "false"
     os.environ["ZUMI_HARNESS_OBSERVABILITY__METRICS_ENABLED"] = "false"
-
-
-def pytest_report_header() -> str:
-    """Names the Hindsight the tests call and how it extracts what they retain"""
-    if not HINDSIGHT_URL:
-        return "hindsight: none, so the tests that need it are skipped"
-
-    async def extraction_mode() -> str:
-        bank = f"pytest-header-{uuid4()}"
-        async with aclosing(Hindsight(HINDSIGHT_URL)) as client:
-            await client.acreate_bank(bank)
-            try:
-                config = await client.aget_bank_config(bank)
-            finally:
-                await client.adelete_bank(bank)
-        return config["config"]["retain_extraction_mode"]
-
-    try:
-        mode = asyncio.run(extraction_mode())
-    except OSError:
-        return f"hindsight: {HINDSIGHT_URL}, unreachable"
-    return f"hindsight: {HINDSIGHT_URL}, retain extraction mode {mode}"
 
 
 @pytest.fixture
@@ -414,23 +390,6 @@ def topic_tags(topics: Sequence[str] = ()) -> AIMessage:
             {"name": "TopicTags", "args": {"topics": list(topics)}, "id": "tags"}
         ],
     )
-
-
-@dataclass
-class RememberingStore:
-    memories: dict[UUID, list[str]] = field(default_factory=dict)
-    queries: list[str] = field(default_factory=list)
-    retained: list[tuple[str, str]] = field(default_factory=list)
-
-    async def recall(self, user_id: UUID, query: str) -> list[str]:
-        """Every memory the user has, whatever the query, which it records"""
-        self.queries.append(query)
-        return list(self.memories.get(user_id, []))
-
-    async def retain(self, user_id: UUID, message_id: str, text: str) -> None:
-        """Records the message and keeps its text as a memory"""
-        self.retained.append((message_id, text))
-        self.memories.setdefault(user_id, []).append(text)
 
 
 @dataclass
