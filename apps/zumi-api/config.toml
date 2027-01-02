@@ -78,3 +78,16 @@ session_idle = "30d"
 client_id = "zumi-harness"
 max_age = "24h"
 scopes = ["search", "browse"]
+
+[gitea]
+url = "http://localhost:3300"
+username = "zumi-admin"
+token_ttl = "1d"
+
+[sources]
+url = "http://localhost:9000"
+bucket = "zumi-sources"
+region = "auto"
+max_bytes = 50_000_000
+link_ttl = "5m"
+upload_timeout = "25s"
