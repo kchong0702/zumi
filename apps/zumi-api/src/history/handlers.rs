@@ -1,0 +1,70 @@
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    extract::{
+        Path, Query, State,
+        rejection::{PathRejection, QueryRejection},
+    },
+    routing::get,
+};
+use keycloak_auth::User;
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::{
+    clients::harness::{Error, Harness},
+    domain::{Thread, ThreadKind},
+    state::AppState,
+};
+
+use super::domain::Message;
+
+#[derive(Serialize, Deserialize)]
+struct ThreadsQuery {
+    kind: Option<ThreadKind>,
+    subject: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct MessagesQuery {
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    before: Option<OffsetDateTime>,
+    limit: Option<u32>,
+}
+
+async fn threads(
+    State(harness): State<Arc<Harness>>,
+    user: User,
+    query: Result<Query<ThreadsQuery>, QueryRejection>,
+) -> Result<Json<Vec<Thread>>, Error> {
+    let Query(query) = query?;
+
+    Ok(Json(harness.get(&user, "threads", &query).await?))
+}
+
+async fn messages(
+    State(harness): State<Arc<Harness>>,
+    user: User,
+    path: Result<Path<String>, PathRejection>,
+    query: Result<Query<MessagesQuery>, QueryRejection>,
+) -> Result<Json<Vec<Message>>, Error> {
+    let Path(thread_id) = path?;
+    let Query(query) = query?;
+    let thread_id = Uuid::parse_str(&thread_id).map_err(|_| Error::NotFound)?;
+
+    Ok(Json(
+        harness
+            .get(&user, &format!("threads/{thread_id}/messages"), &query)
+            .await?,
+    ))
+}
+
+pub(crate) fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/threads", get(threads))
+        .route("/api/threads/{thread_id}/messages", get(messages))
+}
