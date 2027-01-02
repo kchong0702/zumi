@@ -4,8 +4,11 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_core import PydanticCustomError
+
+live_prompts: dict[Path, str] = {}
+"""The production text MLflow last gave for each prompt file"""
 
 
 class PromptMeta(BaseModel):
@@ -13,8 +16,8 @@ class PromptMeta(BaseModel):
         extra="forbid", frozen=True, use_attribute_docstrings=True
     )
 
-    version: str
-    """The prompt's version, raised with each change"""
+    version: str = Field(pattern=r"^\d+\.\d+$")
+    """The prompt's version, such as 1.0, raised with each change"""
 
     description: str
     """What the prompt is for"""
@@ -39,28 +42,30 @@ class PromptMeta(BaseModel):
         return version
 
 
-def _split(path: Path) -> tuple[PromptMeta, str]:
-    """The file's YAML front matter as a PromptMeta, and the text after it"""
+def read_file(path: Path) -> tuple[PromptMeta, str]:
+    """The prompt file's YAML front matter, and the text after it"""
     found = re.fullmatch(r"---\n(.*?)\n---(?:\n(.*))?", path.read_text(), re.DOTALL)
     if found is None:
         raise ValueError(f"{path} doesn't start with --- front matter")
-    return PromptMeta.model_validate(yaml.safe_load(found[1])), found[2] or ""
+    return PromptMeta.model_validate(yaml.safe_load(found[1])), (found[2] or "").strip()
 
 
 def is_active(path: Path) -> bool:
     """Whether the prompt file's front matter says it is in use"""
-    return _split(path)[0].status == "active"
+    return read_file(path)[0].status == "active"
 
 
 def prompt_version(path: Path) -> str:
     """The version the prompt file's front matter gives"""
-    return _split(path)[0].version
+    return read_file(path)[0].version
 
 
 def read_prompt(path: Path) -> str:
-    """The prompt text after the file's YAML front matter, which must be a
-    PromptMeta whose status is active"""
-    meta, text = _split(path)
+    """The prompt's production text once MLflow gave it, else the file's; raises
+    ValueError for an archived file"""
+    if path in live_prompts:
+        return live_prompts[path]
+    meta, text = read_file(path)
     if meta.status == "archived":
         raise ValueError(f"{path} is archived")
-    return text.strip()
+    return text

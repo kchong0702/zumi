@@ -1,5 +1,4 @@
 from collections.abc import Mapping
-from functools import cache
 from pathlib import Path
 from string import Template
 from typing import Any
@@ -50,7 +49,6 @@ RESEARCH_GRAPH = "sothoth"
 """The graph a task's runs run on"""
 
 
-@cache
 def _cut_prompt() -> Template:
     """What Zumi is told after a report cut to fit"""
     return Template(read_prompt(Path(__file__).parent / "prompts/report_cut.md"))

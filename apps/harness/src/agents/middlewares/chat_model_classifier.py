@@ -1,5 +1,4 @@
 from collections.abc import Mapping
-from functools import cache
 from pathlib import Path
 from string import Template
 from typing import override
@@ -34,7 +33,6 @@ class LabelPick(BaseModel):
     """The label of the one choice that fits the message best"""
 
 
-@cache
 def _pick_prompt() -> Template:
     """What the chat model is asked to pick a label with"""
     return Template(

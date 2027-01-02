@@ -1,6 +1,5 @@
 import re
 from collections.abc import Awaitable, Callable
-from functools import cache
 from pathlib import Path
 from string import Template
 from typing import Any, NotRequired, TypedDict, override
@@ -88,7 +87,6 @@ class _PlanArgs(BaseModel):
         return note
 
 
-@cache
 def discarded() -> str:
     """The research agent's answer when the user discards its plan"""
     return read_prompt(
@@ -96,13 +94,11 @@ def discarded() -> str:
     )
 
 
-@cache
 def todos_prompt() -> str:
     """What the model is told about its todos"""
     return read_prompt(Path(__file__).parents[1] / "prompts/middlewares/write_todos.md")
 
 
-@cache
 def _deep_research_prompt() -> Template:
     """What the model is told when the user asked for deep research"""
     return Template(
@@ -110,7 +106,6 @@ def _deep_research_prompt() -> Template:
     )
 
 
-@cache
 def _note_prompt() -> Template:
     """What the model is told about the plan's note once the plan starts in a run with
     the wiki"""

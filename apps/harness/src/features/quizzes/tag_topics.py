@@ -1,5 +1,4 @@
 from collections.abc import Callable, Sequence
-from functools import cache
 from pathlib import Path
 from string import Template
 
@@ -23,7 +22,6 @@ class TopicTags(BaseModel):
     """The topics the message asks or talks about, most central first"""
 
 
-@cache
 def _tag_prompt() -> Template:
     """What the model is asked to name a message's topics with"""
     return Template(read_prompt(Path(__file__).parent / "prompts/tag_topics.md"))

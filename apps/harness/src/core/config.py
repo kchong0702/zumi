@@ -1135,6 +1135,19 @@ class ApprovalSettings(BaseModel):
     """How much of the chat the checker reads"""
 
 
+class PromptsSettings(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid", frozen=True, use_attribute_docstrings=True
+    )
+
+    source: Literal["mlflow", "files"] = "mlflow"
+    """Where prompts are read: MLflow's production versions, or only the files, for
+    a developer's own machine"""
+
+    refresh_s: float = Field(default=60, gt=0)
+    """Seconds between reading the production versions again"""
+
+
 class EvalsSettings(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, use_attribute_docstrings=True
@@ -1420,6 +1433,9 @@ class Settings(BaseSettings):
     source_refresh: SourceRefreshSettings = Field(default_factory=SourceRefreshSettings)
     """How often cited sources are checked, and the model budget for fixing the notes
     of those that changed"""
+
+    prompts: PromptsSettings = Field(default_factory=PromptsSettings)
+    """Where the agents' prompts are read"""
 
     evals: EvalsSettings = Field(default_factory=EvalsSettings)
     """Where runs are traced in MLflow"""

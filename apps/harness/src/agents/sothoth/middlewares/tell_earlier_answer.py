@@ -1,5 +1,4 @@
 from collections.abc import Awaitable, Callable
-from functools import cache
 from pathlib import Path
 from string import Template
 from typing import NotRequired
@@ -22,7 +21,6 @@ class EarlierAnswerState(AgentState):
     app's Save to wiki action, none otherwise"""
 
 
-@cache
 def _save_prompt() -> Template:
     """What the model is told when the user asks to save an earlier answer"""
     return Template(

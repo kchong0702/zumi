@@ -1,5 +1,4 @@
 from collections.abc import Callable, Sequence
-from functools import cache
 from pathlib import Path
 from string import Template
 
@@ -31,7 +30,6 @@ class AnswerMark(BaseModel):
     """Whether the answer agrees with the reference answer"""
 
 
-@cache
 def _mark_prompt() -> Template:
     """What the model is asked to mark an open answer with"""
     return Template(
