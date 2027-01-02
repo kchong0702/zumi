@@ -26,7 +26,7 @@ from agent_runtime.generated.checkpoint.v1 import checkpoint_pb2 as agent__runti
 from agent_runtime.generated.checkpoint.v1 import write_pb2 as agent__runtime_dot_checkpoint_dot_v1_dot_write__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n4agent_runtime/checkpoint/v1/checkpoint_service.proto\x12\x1b\x61gent_runtime.checkpoint.v1\x1a,agent_runtime/checkpoint/v1/checkpoint.proto\x1a\'agent_runtime/checkpoint/v1/write.proto\"\x99\x01\n\x19GetCheckpointTupleRequest\x12\x1b\n\tthread_id\x18\x01 \x01(\tR\x08threadId\x12#\n\rcheckpoint_ns\x18\x02 \x01(\tR\x0c\x63heckpointNs\x12(\n\rcheckpoint_id\x18\x03 \x01(\tH\x00R\x0c\x63heckpointId\x88\x01\x01\x42\x10\n\x0e_checkpoint_id\"o\n\x1aGetCheckpointTupleResponse\x12G\n\x05tuple\x18\x01 \x01(\x0b\x32,.agent_runtime.checkpoint.v1.CheckpointTupleH\x00R\x05tuple\x88\x01\x01\x42\x08\n\x06_tuple\"\xbb\x02\n\x16ListCheckpointsRequest\x12 \n\tthread_id\x18\x01 \x01(\tH\x00R\x08threadId\x88\x01\x01\x12(\n\rcheckpoint_ns\x18\x02 \x01(\tH\x01R\x0c\x63heckpointNs\x88\x01\x01\x12,\n\x0fmetadata_filter\x18\x03 \x01(\x0cH\x02R\x0emetadataFilter\x88\x01\x01\x12\x35\n\x14\x62\x65\x66ore_checkpoint_id\x18\x04 \x01(\tH\x03R\x12\x62\x65\x66oreCheckpointId\x88\x01\x01\x12\x19\n\x05limit\x18\x05 \x01(\x05H\x04R\x05limit\x88\x01\x01\x42\x0c\n\n_thread_idB\x10\n\x0e_checkpoint_nsB\x12\n\x10_metadata_filterB\x17\n\x15_before_checkpoint_idB\x08\n\x06_limit\"]\n\x17ListCheckpointsResponse\x12\x42\n\x05tuple\x18\x01 \x01(\x0b\x32,.agent_runtime.checkpoint.v1.CheckpointTupleR\x05tuple\"\xb9\x01\n\x1dGetDeltaChannelHistoryRequest\x12\x1b\n\tthread_id\x18\x01 \x01(\tR\x08threadId\x12#\n\rcheckpoint_ns\x18\x02 \x01(\tR\x0c\x63heckpointNs\x12(\n\rcheckpoint_id\x18\x03 \x01(\tH\x00R\x0c\x63heckpointId\x88\x01\x01\x12\x1a\n\x08\x63hannels\x18\x04 \x03(\tR\x08\x63hannelsB\x10\n\x0e_checkpoint_id\"\xf1\x01\n\x1eGetDeltaChannelHistoryResponse\x12\x65\n\x08\x63hannels\x18\x01 \x03(\x0b\x32I.agent_runtime.checkpoint.v1.GetDeltaChannelHistoryResponse.ChannelsEntryR\x08\x63hannels\x1ah\n\rChannelsEntry\x12\x10\n\x03key\x18\x01 \x01(\tR\x03key\x12\x41\n\x05value\x18\x02 \x01(\x0b\x32+.agent_runtime.checkpoint.v1.ChannelHistoryR\x05value:\x02\x38\x01\"\x7f\n\x14PutCheckpointRequest\x12\x1b\n\tthread_id\x18\x01 \x01(\tR\x08threadId\x12J\n\ncheckpoint\x18\x02 \x01(\x0b\x32*.agent_runtime.checkpoint.v1.PutCheckpointR\ncheckpoint\"\x17\n\x15PutCheckpointResponse\"o\n\x10PutWritesRequest\x12\x1b\n\tthread_id\x18\x01 \x01(\tR\x08threadId\x12>\n\x06writes\x18\x02 \x01(\x0b\x32&.agent_runtime.checkpoint.v1.PutWritesR\x06writes\"\x13\n\x11PutWritesResponse\"=\n\x1e\x44\x65leteThreadCheckpointsRequest\x12\x1b\n\tthread_id\x18\x01 \x01(\tR\x08threadId\"!\n\x1f\x44\x65leteThreadCheckpointsResponse2\xaa\x06\n\x11\x43heckpointService\x12\x85\x01\n\x12GetCheckpointTuple\x12\x36.agent_runtime.checkpoint.v1.GetCheckpointTupleRequest\x1a\x37.agent_runtime.checkpoint.v1.GetCheckpointTupleResponse\x12~\n\x0fListCheckpoints\x12\x33.agent_runtime.checkpoint.v1.ListCheckpointsRequest\x1a\x34.agent_runtime.checkpoint.v1.ListCheckpointsResponse0\x01\x12\x91\x01\n\x16GetDeltaChannelHistory\x12:.agent_runtime.checkpoint.v1.GetDeltaChannelHistoryRequest\x1a;.agent_runtime.checkpoint.v1.GetDeltaChannelHistoryResponse\x12v\n\rPutCheckpoint\x12\x31.agent_runtime.checkpoint.v1.PutCheckpointRequest\x1a\x32.agent_runtime.checkpoint.v1.PutCheckpointResponse\x12j\n\tPutWrites\x12-.agent_runtime.checkpoint.v1.PutWritesRequest\x1a..agent_runtime.checkpoint.v1.PutWritesResponse\x12\x94\x01\n\x17\x44\x65leteThreadCheckpoints\x12;.agent_runtime.checkpoint.v1.DeleteThreadCheckpointsRequest\x1a<.agent_runtime.checkpoint.v1.DeleteThreadCheckpointsResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n4agent_runtime/checkpoint/v1/checkpoint_service.proto\x12\x1b\x61gent_runtime.checkpoint.v1\x1a,agent_runtime/checkpoint/v1/checkpoint.proto\x1a\'agent_runtime/checkpoint/v1/write.proto\"s\n\x19GetCheckpointTupleRequest\x12\x11\n\tthread_id\x18\x01 \x01(\t\x12\x15\n\rcheckpoint_ns\x18\x02 \x01(\t\x12\x1a\n\rcheckpoint_id\x18\x03 \x01(\tH\x00\x88\x01\x01\x42\x10\n\x0e_checkpoint_id\"h\n\x1aGetCheckpointTupleResponse\x12@\n\x05tuple\x18\x01 \x01(\x0b\x32,.agent_runtime.checkpoint.v1.CheckpointTupleH\x00\x88\x01\x01\x42\x08\n\x06_tuple\"\xf8\x01\n\x16ListCheckpointsRequest\x12\x16\n\tthread_id\x18\x01 \x01(\tH\x00\x88\x01\x01\x12\x1a\n\rcheckpoint_ns\x18\x02 \x01(\tH\x01\x88\x01\x01\x12\x1c\n\x0fmetadata_filter\x18\x03 \x01(\x0cH\x02\x88\x01\x01\x12!\n\x14\x62\x65\x66ore_checkpoint_id\x18\x04 \x01(\tH\x03\x88\x01\x01\x12\x12\n\x05limit\x18\x05 \x01(\x05H\x04\x88\x01\x01\x42\x0c\n\n_thread_idB\x10\n\x0e_checkpoint_nsB\x12\n\x10_metadata_filterB\x17\n\x15_before_checkpoint_idB\x08\n\x06_limit\"V\n\x17ListCheckpointsResponse\x12;\n\x05tuple\x18\x01 \x01(\x0b\x32,.agent_runtime.checkpoint.v1.CheckpointTuple\"\x89\x01\n\x1dGetDeltaChannelHistoryRequest\x12\x11\n\tthread_id\x18\x01 \x01(\t\x12\x15\n\rcheckpoint_ns\x18\x02 \x01(\t\x12\x1a\n\rcheckpoint_id\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x10\n\x08\x63hannels\x18\x04 \x03(\tB\x10\n\x0e_checkpoint_id\"\xdb\x01\n\x1eGetDeltaChannelHistoryResponse\x12[\n\x08\x63hannels\x18\x01 \x03(\x0b\x32I.agent_runtime.checkpoint.v1.GetDeltaChannelHistoryResponse.ChannelsEntry\x1a\\\n\rChannelsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12:\n\x05value\x18\x02 \x01(\x0b\x32+.agent_runtime.checkpoint.v1.ChannelHistory:\x02\x38\x01\"i\n\x14PutCheckpointRequest\x12\x11\n\tthread_id\x18\x01 \x01(\t\x12>\n\ncheckpoint\x18\x02 \x01(\x0b\x32*.agent_runtime.checkpoint.v1.PutCheckpoint\"\x17\n\x15PutCheckpointResponse\"]\n\x10PutWritesRequest\x12\x11\n\tthread_id\x18\x01 \x01(\t\x12\x36\n\x06writes\x18\x02 \x01(\x0b\x32&.agent_runtime.checkpoint.v1.PutWrites\"\x13\n\x11PutWritesResponse\"3\n\x1e\x44\x65leteThreadCheckpointsRequest\x12\x11\n\tthread_id\x18\x01 \x01(\t\"!\n\x1f\x44\x65leteThreadCheckpointsResponse2\xaa\x06\n\x11\x43heckpointService\x12\x85\x01\n\x12GetCheckpointTuple\x12\x36.agent_runtime.checkpoint.v1.GetCheckpointTupleRequest\x1a\x37.agent_runtime.checkpoint.v1.GetCheckpointTupleResponse\x12~\n\x0fListCheckpoints\x12\x33.agent_runtime.checkpoint.v1.ListCheckpointsRequest\x1a\x34.agent_runtime.checkpoint.v1.ListCheckpointsResponse0\x01\x12\x91\x01\n\x16GetDeltaChannelHistory\x12:.agent_runtime.checkpoint.v1.GetDeltaChannelHistoryRequest\x1a;.agent_runtime.checkpoint.v1.GetDeltaChannelHistoryResponse\x12v\n\rPutCheckpoint\x12\x31.agent_runtime.checkpoint.v1.PutCheckpointRequest\x1a\x32.agent_runtime.checkpoint.v1.PutCheckpointResponse\x12j\n\tPutWrites\x12-.agent_runtime.checkpoint.v1.PutWritesRequest\x1a..agent_runtime.checkpoint.v1.PutWritesResponse\x12\x94\x01\n\x17\x44\x65leteThreadCheckpoints\x12;.agent_runtime.checkpoint.v1.DeleteThreadCheckpointsRequest\x1a<.agent_runtime.checkpoint.v1.DeleteThreadCheckpointsResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -35,32 +35,32 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_GETDELTACHANNELHISTORYRESPONSE_CHANNELSENTRY']._loaded_options = None
   _globals['_GETDELTACHANNELHISTORYRESPONSE_CHANNELSENTRY']._serialized_options = b'8\001'
-  _globals['_GETCHECKPOINTTUPLEREQUEST']._serialized_start=173
-  _globals['_GETCHECKPOINTTUPLEREQUEST']._serialized_end=326
-  _globals['_GETCHECKPOINTTUPLERESPONSE']._serialized_start=328
-  _globals['_GETCHECKPOINTTUPLERESPONSE']._serialized_end=439
-  _globals['_LISTCHECKPOINTSREQUEST']._serialized_start=442
-  _globals['_LISTCHECKPOINTSREQUEST']._serialized_end=757
-  _globals['_LISTCHECKPOINTSRESPONSE']._serialized_start=759
-  _globals['_LISTCHECKPOINTSRESPONSE']._serialized_end=852
-  _globals['_GETDELTACHANNELHISTORYREQUEST']._serialized_start=855
-  _globals['_GETDELTACHANNELHISTORYREQUEST']._serialized_end=1040
-  _globals['_GETDELTACHANNELHISTORYRESPONSE']._serialized_start=1043
-  _globals['_GETDELTACHANNELHISTORYRESPONSE']._serialized_end=1284
-  _globals['_GETDELTACHANNELHISTORYRESPONSE_CHANNELSENTRY']._serialized_start=1180
-  _globals['_GETDELTACHANNELHISTORYRESPONSE_CHANNELSENTRY']._serialized_end=1284
-  _globals['_PUTCHECKPOINTREQUEST']._serialized_start=1286
-  _globals['_PUTCHECKPOINTREQUEST']._serialized_end=1413
-  _globals['_PUTCHECKPOINTRESPONSE']._serialized_start=1415
-  _globals['_PUTCHECKPOINTRESPONSE']._serialized_end=1438
-  _globals['_PUTWRITESREQUEST']._serialized_start=1440
-  _globals['_PUTWRITESREQUEST']._serialized_end=1551
-  _globals['_PUTWRITESRESPONSE']._serialized_start=1553
-  _globals['_PUTWRITESRESPONSE']._serialized_end=1572
-  _globals['_DELETETHREADCHECKPOINTSREQUEST']._serialized_start=1574
-  _globals['_DELETETHREADCHECKPOINTSREQUEST']._serialized_end=1635
-  _globals['_DELETETHREADCHECKPOINTSRESPONSE']._serialized_start=1637
-  _globals['_DELETETHREADCHECKPOINTSRESPONSE']._serialized_end=1670
-  _globals['_CHECKPOINTSERVICE']._serialized_start=1673
-  _globals['_CHECKPOINTSERVICE']._serialized_end=2483
+  _globals['_GETCHECKPOINTTUPLEREQUEST']._serialized_start=172
+  _globals['_GETCHECKPOINTTUPLEREQUEST']._serialized_end=287
+  _globals['_GETCHECKPOINTTUPLERESPONSE']._serialized_start=289
+  _globals['_GETCHECKPOINTTUPLERESPONSE']._serialized_end=393
+  _globals['_LISTCHECKPOINTSREQUEST']._serialized_start=396
+  _globals['_LISTCHECKPOINTSREQUEST']._serialized_end=644
+  _globals['_LISTCHECKPOINTSRESPONSE']._serialized_start=646
+  _globals['_LISTCHECKPOINTSRESPONSE']._serialized_end=732
+  _globals['_GETDELTACHANNELHISTORYREQUEST']._serialized_start=735
+  _globals['_GETDELTACHANNELHISTORYREQUEST']._serialized_end=872
+  _globals['_GETDELTACHANNELHISTORYRESPONSE']._serialized_start=875
+  _globals['_GETDELTACHANNELHISTORYRESPONSE']._serialized_end=1094
+  _globals['_GETDELTACHANNELHISTORYRESPONSE_CHANNELSENTRY']._serialized_start=1002
+  _globals['_GETDELTACHANNELHISTORYRESPONSE_CHANNELSENTRY']._serialized_end=1094
+  _globals['_PUTCHECKPOINTREQUEST']._serialized_start=1096
+  _globals['_PUTCHECKPOINTREQUEST']._serialized_end=1201
+  _globals['_PUTCHECKPOINTRESPONSE']._serialized_start=1203
+  _globals['_PUTCHECKPOINTRESPONSE']._serialized_end=1226
+  _globals['_PUTWRITESREQUEST']._serialized_start=1228
+  _globals['_PUTWRITESREQUEST']._serialized_end=1321
+  _globals['_PUTWRITESRESPONSE']._serialized_start=1323
+  _globals['_PUTWRITESRESPONSE']._serialized_end=1342
+  _globals['_DELETETHREADCHECKPOINTSREQUEST']._serialized_start=1344
+  _globals['_DELETETHREADCHECKPOINTSREQUEST']._serialized_end=1395
+  _globals['_DELETETHREADCHECKPOINTSRESPONSE']._serialized_start=1397
+  _globals['_DELETETHREADCHECKPOINTSRESPONSE']._serialized_end=1430
+  _globals['_CHECKPOINTSERVICE']._serialized_start=1433
+  _globals['_CHECKPOINTSERVICE']._serialized_end=2243
 # @@protoc_insertion_point(module_scope)

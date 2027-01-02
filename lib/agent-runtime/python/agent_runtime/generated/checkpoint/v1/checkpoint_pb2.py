@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from agent_runtime.generated.checkpoint.v1 import write_pb2 as agent__runtime_dot_checkpoint_dot_v1_dot_write__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,agent_runtime/checkpoint/v1/checkpoint.proto\x12\x1b\x61gent_runtime.checkpoint.v1\x1a\'agent_runtime/checkpoint/v1/write.proto\"6\n\nTypedValue\x12\x12\n\x04type\x18\x01 \x01(\tR\x04type\x12\x14\n\x05value\x18\x02 \x01(\x0cR\x05value\"s\n\x04\x42lob\x12\x18\n\x07\x63hannel\x18\x01 \x01(\tR\x07\x63hannel\x12\x18\n\x07version\x18\x02 \x01(\tR\x07version\x12\x12\n\x04type\x18\x03 \x01(\tR\x04type\x12\x19\n\x05value\x18\x04 \x01(\x0cH\x00R\x05value\x88\x01\x01\x42\x08\n\x06_value\"\xf2\x02\n\rPutCheckpoint\x12#\n\rcheckpoint_ns\x18\x01 \x01(\tR\x0c\x63heckpointNs\x12#\n\rcheckpoint_id\x18\x02 \x01(\tR\x0c\x63heckpointId\x12\x35\n\x14parent_checkpoint_id\x18\x03 \x01(\tH\x00R\x12parentCheckpointId\x88\x01\x01\x12G\n\ncheckpoint\x18\x04 \x01(\x0b\x32\'.agent_runtime.checkpoint.v1.TypedValueR\ncheckpoint\x12)\n\x10\x63hannel_versions\x18\x05 \x01(\x0cR\x0f\x63hannelVersions\x12\x1a\n\x08metadata\x18\x06 \x01(\x0cR\x08metadata\x12\x37\n\x05\x62lobs\x18\x07 \x03(\x0b\x32!.agent_runtime.checkpoint.v1.BlobR\x05\x62lobsB\x17\n\x15_parent_checkpoint_id\"\xe3\x03\n\x0f\x43heckpointTuple\x12\x1b\n\tthread_id\x18\x01 \x01(\tR\x08threadId\x12#\n\rcheckpoint_ns\x18\x02 \x01(\tR\x0c\x63heckpointNs\x12#\n\rcheckpoint_id\x18\x03 \x01(\tR\x0c\x63heckpointId\x12\x35\n\x14parent_checkpoint_id\x18\x04 \x01(\tH\x00R\x12parentCheckpointId\x88\x01\x01\x12G\n\ncheckpoint\x18\x05 \x01(\x0b\x32\'.agent_runtime.checkpoint.v1.TypedValueR\ncheckpoint\x12)\n\x10\x63hannel_versions\x18\x06 \x01(\x0cR\x0f\x63hannelVersions\x12\x1a\n\x08metadata\x18\x07 \x01(\x0cR\x08metadata\x12\x37\n\x05\x62lobs\x18\x08 \x03(\x0b\x32!.agent_runtime.checkpoint.v1.BlobR\x05\x62lobs\x12P\n\x0epending_writes\x18\t \x03(\x0b\x32).agent_runtime.checkpoint.v1.PendingWriteR\rpendingWritesB\x17\n\x15_parent_checkpoint_id\"\x9e\x01\n\x0e\x43hannelHistory\x12@\n\x04seed\x18\x01 \x01(\x0b\x32\'.agent_runtime.checkpoint.v1.TypedValueH\x00R\x04seed\x88\x01\x01\x12\x41\n\x06writes\x18\x02 \x03(\x0b\x32).agent_runtime.checkpoint.v1.PendingWriteR\x06writesB\x07\n\x05_seedb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,agent_runtime/checkpoint/v1/checkpoint.proto\x12\x1b\x61gent_runtime.checkpoint.v1\x1a\'agent_runtime/checkpoint/v1/write.proto\")\n\nTypedValue\x12\x0c\n\x04type\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\x0c\"T\n\x04\x42lob\x12\x0f\n\x07\x63hannel\x18\x01 \x01(\t\x12\x0f\n\x07version\x18\x02 \x01(\t\x12\x0c\n\x04type\x18\x03 \x01(\t\x12\x12\n\x05value\x18\x04 \x01(\x0cH\x00\x88\x01\x01\x42\x08\n\x06_value\"\x94\x02\n\rPutCheckpoint\x12\x15\n\rcheckpoint_ns\x18\x01 \x01(\t\x12\x15\n\rcheckpoint_id\x18\x02 \x01(\t\x12!\n\x14parent_checkpoint_id\x18\x03 \x01(\tH\x00\x88\x01\x01\x12;\n\ncheckpoint\x18\x04 \x01(\x0b\x32\'.agent_runtime.checkpoint.v1.TypedValue\x12\x18\n\x10\x63hannel_versions\x18\x05 \x01(\x0c\x12\x10\n\x08metadata\x18\x06 \x01(\x0c\x12\x30\n\x05\x62lobs\x18\x07 \x03(\x0b\x32!.agent_runtime.checkpoint.v1.BlobB\x17\n\x15_parent_checkpoint_id\"\xec\x02\n\x0f\x43heckpointTuple\x12\x11\n\tthread_id\x18\x01 \x01(\t\x12\x15\n\rcheckpoint_ns\x18\x02 \x01(\t\x12\x15\n\rcheckpoint_id\x18\x03 \x01(\t\x12!\n\x14parent_checkpoint_id\x18\x04 \x01(\tH\x00\x88\x01\x01\x12;\n\ncheckpoint\x18\x05 \x01(\x0b\x32\'.agent_runtime.checkpoint.v1.TypedValue\x12\x18\n\x10\x63hannel_versions\x18\x06 \x01(\x0c\x12\x10\n\x08metadata\x18\x07 \x01(\x0c\x12\x30\n\x05\x62lobs\x18\x08 \x03(\x0b\x32!.agent_runtime.checkpoint.v1.Blob\x12\x41\n\x0epending_writes\x18\t \x03(\x0b\x32).agent_runtime.checkpoint.v1.PendingWriteB\x17\n\x15_parent_checkpoint_id\"\x90\x01\n\x0e\x43hannelHistory\x12:\n\x04seed\x18\x01 \x01(\x0b\x32\'.agent_runtime.checkpoint.v1.TypedValueH\x00\x88\x01\x01\x12\x39\n\x06writes\x18\x02 \x03(\x0b\x32).agent_runtime.checkpoint.v1.PendingWriteB\x07\n\x05_seedb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -33,13 +33,13 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'agent_runtime.checkpoint.v1
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_TYPEDVALUE']._serialized_start=118
-  _globals['_TYPEDVALUE']._serialized_end=172
-  _globals['_BLOB']._serialized_start=174
-  _globals['_BLOB']._serialized_end=289
-  _globals['_PUTCHECKPOINT']._serialized_start=292
-  _globals['_PUTCHECKPOINT']._serialized_end=662
-  _globals['_CHECKPOINTTUPLE']._serialized_start=665
-  _globals['_CHECKPOINTTUPLE']._serialized_end=1148
-  _globals['_CHANNELHISTORY']._serialized_start=1151
-  _globals['_CHANNELHISTORY']._serialized_end=1309
+  _globals['_TYPEDVALUE']._serialized_end=159
+  _globals['_BLOB']._serialized_start=161
+  _globals['_BLOB']._serialized_end=245
+  _globals['_PUTCHECKPOINT']._serialized_start=248
+  _globals['_PUTCHECKPOINT']._serialized_end=524
+  _globals['_CHECKPOINTTUPLE']._serialized_start=527
+  _globals['_CHECKPOINTTUPLE']._serialized_end=891
+  _globals['_CHANNELHISTORY']._serialized_start=894
+  _globals['_CHANNELHISTORY']._serialized_end=1038
 # @@protoc_insertion_point(module_scope)

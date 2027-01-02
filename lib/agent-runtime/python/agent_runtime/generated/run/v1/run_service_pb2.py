@@ -27,7 +27,7 @@ from agent_runtime.generated.run.v1 import run_pb2 as agent__runtime_dot_run_dot
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n&agent_runtime/run/v1/run_service.proto\x12\x14\x61gent_runtime.run.v1\x1a agent_runtime/run/v1/event.proto\x1a\x1e\x61gent_runtime/run/v1/run.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa6\x02\n\x10\x43reateRunRequest\x12\x15\n\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1b\n\tthread_id\x18\x02 \x01(\tR\x08threadId\x12\x19\n\x08graph_id\x18\x03 \x01(\tR\x07graphId\x12\x14\n\x05input\x18\x04 \x01(\x0cR\x05input\x12V\n\x12multitask_strategy\x18\x05 \x01(\x0e\x32\'.agent_runtime.run.v1.MultitaskStrategyR\x11multitaskStrategy\x12\x16\n\x06yields\x18\x06 \x01(\x08R\x06yields\x12*\n\x0einterrupted_by\x18\x07 \x01(\tH\x00R\rinterruptedBy\x88\x01\x01\x42\x11\n\x0f_interrupted_by\"Z\n\x11\x43reateRunResponse\x12+\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.RunR\x03run\x12\x18\n\x07\x63reated\x18\x02 \x01(\x08R\x07\x63reated\"K\n\rGetRunRequest\x12\x15\n\x06run_id\x18\x01 \x01(\tR\x05runId\x12#\n\rinclude_input\x18\x02 \x01(\x08R\x0cincludeInput\"b\n\x0eGetRunResponse\x12+\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.RunR\x03run\x12\x19\n\x05input\x18\x02 \x01(\x0cH\x00R\x05input\x88\x01\x01\x42\x08\n\x06_input\"\xe6\x02\n\x0fListRunsRequest\x12\x1d\n\nthread_ids\x18\x01 \x03(\tR\tthreadIds\x12\x17\n\x07run_ids\x18\x02 \x03(\tR\x06runIds\x12;\n\x08statuses\x18\x03 \x03(\x0e\x32\x1f.agent_runtime.run.v1.RunStatusR\x08statuses\x12\x1b\n\tgraph_ids\x18\x04 \x03(\tR\x08graphIds\x12\x46\n\x0e\x63reated_before\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00R\rcreatedBefore\x88\x01\x01\x12*\n\x11latest_per_thread\x18\x06 \x01(\x08R\x0flatestPerThread\x12\x1b\n\tpage_size\x18\x07 \x01(\x05R\x08pageSize\x12\x1d\n\npage_token\x18\x08 \x01(\tR\tpageTokenB\x11\n\x0f_created_before\"i\n\x10ListRunsResponse\x12-\n\x04runs\x18\x01 \x03(\x0b\x32\x19.agent_runtime.run.v1.RunR\x04runs\x12&\n\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"?\n\x10UpdateRunRequest\x12\x15\n\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x14\n\x05input\x18\x02 \x01(\x0cR\x05input\"@\n\x11UpdateRunResponse\x12+\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.RunR\x03run\"*\n\x11SendRunNowRequest\x12\x15\n\x06run_id\x18\x01 \x01(\tR\x05runId\"A\n\x12SendRunNowResponse\x12+\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.RunR\x03run\"J\n\x10\x43\x61ncelRunRequest\x12\x15\n\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1f\n\x0bqueued_only\x18\x02 \x01(\x08R\nqueuedOnly\"@\n\x11\x43\x61ncelRunResponse\x12+\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.RunR\x03run\"O\n\x10StreamRunRequest\x12\x15\n\x06run_id\x18\x01 \x01(\tR\x05runId\x12$\n\x0e\x61\x66ter_event_id\x18\x02 \x01(\x03R\x0c\x61\x66terEventId\"\xbc\x03\n\x11StreamRunResponse\x12H\n\x06status\x18\x01 \x01(\x0b\x32..agent_runtime.run.v1.StreamRunResponse.StatusH\x00R\x06status\x12\x39\n\x05\x65vent\x18\x02 \x01(\x0b\x32!.agent_runtime.run.v1.StoredEventH\x00R\x05\x65vent\x12?\n\x03\x65nd\x18\x03 \x01(\x0b\x32+.agent_runtime.run.v1.StreamRunResponse.EndH\x00R\x03\x65nd\x1a\x7f\n\x06Status\x12\x37\n\x06status\x18\x01 \x01(\x0e\x32\x1f.agent_runtime.run.v1.RunStatusR\x06status\x12\x18\n\x07\x61ttempt\x18\x02 \x01(\x05R\x07\x61ttempt\x12\"\n\rlast_event_id\x18\x03 \x01(\x03R\x0blastEventId\x1aW\n\x03\x45nd\x12+\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.RunR\x03run\x12#\n\revents_pruned\x18\x02 \x01(\x08R\x0c\x65ventsPrunedB\x07\n\x05\x66rame2\x97\x05\n\nRunService\x12\\\n\tCreateRun\x12&.agent_runtime.run.v1.CreateRunRequest\x1a\'.agent_runtime.run.v1.CreateRunResponse\x12S\n\x06GetRun\x12#.agent_runtime.run.v1.GetRunRequest\x1a$.agent_runtime.run.v1.GetRunResponse\x12Y\n\x08ListRuns\x12%.agent_runtime.run.v1.ListRunsRequest\x1a&.agent_runtime.run.v1.ListRunsResponse\x12\\\n\tUpdateRun\x12&.agent_runtime.run.v1.UpdateRunRequest\x1a\'.agent_runtime.run.v1.UpdateRunResponse\x12_\n\nSendRunNow\x12\'.agent_runtime.run.v1.SendRunNowRequest\x1a(.agent_runtime.run.v1.SendRunNowResponse\x12\\\n\tCancelRun\x12&.agent_runtime.run.v1.CancelRunRequest\x1a\'.agent_runtime.run.v1.CancelRunResponse\x12^\n\tStreamRun\x12&.agent_runtime.run.v1.StreamRunRequest\x1a\'.agent_runtime.run.v1.StreamRunResponse0\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n&agent_runtime/run/v1/run_service.proto\x12\x14\x61gent_runtime.run.v1\x1a agent_runtime/run/v1/event.proto\x1a\x1e\x61gent_runtime/run/v1/run.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xdb\x01\n\x10\x43reateRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x11\n\tthread_id\x18\x02 \x01(\t\x12\x10\n\x08graph_id\x18\x03 \x01(\t\x12\r\n\x05input\x18\x04 \x01(\x0c\x12\x43\n\x12multitask_strategy\x18\x05 \x01(\x0e\x32\'.agent_runtime.run.v1.MultitaskStrategy\x12\x0e\n\x06yields\x18\x06 \x01(\x08\x12\x1b\n\x0einterrupted_by\x18\x07 \x01(\tH\x00\x88\x01\x01\x42\x11\n\x0f_interrupted_by\"L\n\x11\x43reateRunResponse\x12&\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.Run\x12\x0f\n\x07\x63reated\x18\x02 \x01(\x08\"6\n\rGetRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x15\n\rinclude_input\x18\x02 \x01(\x08\"V\n\x0eGetRunResponse\x12&\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.Run\x12\x12\n\x05input\x18\x02 \x01(\x0cH\x00\x88\x01\x01\x42\x08\n\x06_input\"\x8a\x02\n\x0fListRunsRequest\x12\x12\n\nthread_ids\x18\x01 \x03(\t\x12\x0f\n\x07run_ids\x18\x02 \x03(\t\x12\x31\n\x08statuses\x18\x03 \x03(\x0e\x32\x1f.agent_runtime.run.v1.RunStatus\x12\x11\n\tgraph_ids\x18\x04 \x03(\t\x12\x37\n\x0e\x63reated_before\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x00\x88\x01\x01\x12\x19\n\x11latest_per_thread\x18\x06 \x01(\x08\x12\x11\n\tpage_size\x18\x07 \x01(\x05\x12\x12\n\npage_token\x18\x08 \x01(\tB\x11\n\x0f_created_before\"T\n\x10ListRunsResponse\x12\'\n\x04runs\x18\x01 \x03(\x0b\x32\x19.agent_runtime.run.v1.Run\x12\x17\n\x0fnext_page_token\x18\x02 \x01(\t\"1\n\x10UpdateRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\r\n\x05input\x18\x02 \x01(\x0c\";\n\x11UpdateRunResponse\x12&\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.Run\"#\n\x11SendRunNowRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\"<\n\x12SendRunNowResponse\x12&\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.Run\"7\n\x10\x43\x61ncelRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x13\n\x0bqueued_only\x18\x02 \x01(\x08\";\n\x11\x43\x61ncelRunResponse\x12&\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.Run\":\n\x10StreamRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x16\n\x0e\x61\x66ter_event_id\x18\x02 \x01(\x03\"\xf7\x02\n\x11StreamRunResponse\x12@\n\x06status\x18\x01 \x01(\x0b\x32..agent_runtime.run.v1.StreamRunResponse.StatusH\x00\x12\x32\n\x05\x65vent\x18\x02 \x01(\x0b\x32!.agent_runtime.run.v1.StoredEventH\x00\x12:\n\x03\x65nd\x18\x03 \x01(\x0b\x32+.agent_runtime.run.v1.StreamRunResponse.EndH\x00\x1a\x61\n\x06Status\x12/\n\x06status\x18\x01 \x01(\x0e\x32\x1f.agent_runtime.run.v1.RunStatus\x12\x0f\n\x07\x61ttempt\x18\x02 \x01(\x05\x12\x15\n\rlast_event_id\x18\x03 \x01(\x03\x1a\x44\n\x03\x45nd\x12&\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.Run\x12\x15\n\revents_pruned\x18\x02 \x01(\x08\x42\x07\n\x05\x66rame2\x97\x05\n\nRunService\x12\\\n\tCreateRun\x12&.agent_runtime.run.v1.CreateRunRequest\x1a\'.agent_runtime.run.v1.CreateRunResponse\x12S\n\x06GetRun\x12#.agent_runtime.run.v1.GetRunRequest\x1a$.agent_runtime.run.v1.GetRunResponse\x12Y\n\x08ListRuns\x12%.agent_runtime.run.v1.ListRunsRequest\x1a&.agent_runtime.run.v1.ListRunsResponse\x12\\\n\tUpdateRun\x12&.agent_runtime.run.v1.UpdateRunRequest\x1a\'.agent_runtime.run.v1.UpdateRunResponse\x12_\n\nSendRunNow\x12\'.agent_runtime.run.v1.SendRunNowRequest\x1a(.agent_runtime.run.v1.SendRunNowResponse\x12\\\n\tCancelRun\x12&.agent_runtime.run.v1.CancelRunRequest\x1a\'.agent_runtime.run.v1.CancelRunResponse\x12^\n\tStreamRun\x12&.agent_runtime.run.v1.StreamRunRequest\x1a\'.agent_runtime.run.v1.StreamRunResponse0\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -35,37 +35,37 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'agent_runtime.run.v1.run_se
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_CREATERUNREQUEST']._serialized_start=164
-  _globals['_CREATERUNREQUEST']._serialized_end=458
-  _globals['_CREATERUNRESPONSE']._serialized_start=460
-  _globals['_CREATERUNRESPONSE']._serialized_end=550
-  _globals['_GETRUNREQUEST']._serialized_start=552
-  _globals['_GETRUNREQUEST']._serialized_end=627
-  _globals['_GETRUNRESPONSE']._serialized_start=629
-  _globals['_GETRUNRESPONSE']._serialized_end=727
-  _globals['_LISTRUNSREQUEST']._serialized_start=730
-  _globals['_LISTRUNSREQUEST']._serialized_end=1088
-  _globals['_LISTRUNSRESPONSE']._serialized_start=1090
-  _globals['_LISTRUNSRESPONSE']._serialized_end=1195
-  _globals['_UPDATERUNREQUEST']._serialized_start=1197
-  _globals['_UPDATERUNREQUEST']._serialized_end=1260
-  _globals['_UPDATERUNRESPONSE']._serialized_start=1262
-  _globals['_UPDATERUNRESPONSE']._serialized_end=1326
-  _globals['_SENDRUNNOWREQUEST']._serialized_start=1328
-  _globals['_SENDRUNNOWREQUEST']._serialized_end=1370
-  _globals['_SENDRUNNOWRESPONSE']._serialized_start=1372
-  _globals['_SENDRUNNOWRESPONSE']._serialized_end=1437
-  _globals['_CANCELRUNREQUEST']._serialized_start=1439
-  _globals['_CANCELRUNREQUEST']._serialized_end=1513
-  _globals['_CANCELRUNRESPONSE']._serialized_start=1515
-  _globals['_CANCELRUNRESPONSE']._serialized_end=1579
-  _globals['_STREAMRUNREQUEST']._serialized_start=1581
-  _globals['_STREAMRUNREQUEST']._serialized_end=1660
-  _globals['_STREAMRUNRESPONSE']._serialized_start=1663
-  _globals['_STREAMRUNRESPONSE']._serialized_end=2107
-  _globals['_STREAMRUNRESPONSE_STATUS']._serialized_start=1882
-  _globals['_STREAMRUNRESPONSE_STATUS']._serialized_end=2009
-  _globals['_STREAMRUNRESPONSE_END']._serialized_start=2011
-  _globals['_STREAMRUNRESPONSE_END']._serialized_end=2098
-  _globals['_RUNSERVICE']._serialized_start=2110
-  _globals['_RUNSERVICE']._serialized_end=2773
+  _globals['_CREATERUNREQUEST']._serialized_end=383
+  _globals['_CREATERUNRESPONSE']._serialized_start=385
+  _globals['_CREATERUNRESPONSE']._serialized_end=461
+  _globals['_GETRUNREQUEST']._serialized_start=463
+  _globals['_GETRUNREQUEST']._serialized_end=517
+  _globals['_GETRUNRESPONSE']._serialized_start=519
+  _globals['_GETRUNRESPONSE']._serialized_end=605
+  _globals['_LISTRUNSREQUEST']._serialized_start=608
+  _globals['_LISTRUNSREQUEST']._serialized_end=874
+  _globals['_LISTRUNSRESPONSE']._serialized_start=876
+  _globals['_LISTRUNSRESPONSE']._serialized_end=960
+  _globals['_UPDATERUNREQUEST']._serialized_start=962
+  _globals['_UPDATERUNREQUEST']._serialized_end=1011
+  _globals['_UPDATERUNRESPONSE']._serialized_start=1013
+  _globals['_UPDATERUNRESPONSE']._serialized_end=1072
+  _globals['_SENDRUNNOWREQUEST']._serialized_start=1074
+  _globals['_SENDRUNNOWREQUEST']._serialized_end=1109
+  _globals['_SENDRUNNOWRESPONSE']._serialized_start=1111
+  _globals['_SENDRUNNOWRESPONSE']._serialized_end=1171
+  _globals['_CANCELRUNREQUEST']._serialized_start=1173
+  _globals['_CANCELRUNREQUEST']._serialized_end=1228
+  _globals['_CANCELRUNRESPONSE']._serialized_start=1230
+  _globals['_CANCELRUNRESPONSE']._serialized_end=1289
+  _globals['_STREAMRUNREQUEST']._serialized_start=1291
+  _globals['_STREAMRUNREQUEST']._serialized_end=1349
+  _globals['_STREAMRUNRESPONSE']._serialized_start=1352
+  _globals['_STREAMRUNRESPONSE']._serialized_end=1727
+  _globals['_STREAMRUNRESPONSE_STATUS']._serialized_start=1551
+  _globals['_STREAMRUNRESPONSE_STATUS']._serialized_end=1648
+  _globals['_STREAMRUNRESPONSE_END']._serialized_start=1650
+  _globals['_STREAMRUNRESPONSE_END']._serialized_end=1718
+  _globals['_RUNSERVICE']._serialized_start=1730
+  _globals['_RUNSERVICE']._serialized_end=2393
 # @@protoc_insertion_point(module_scope)

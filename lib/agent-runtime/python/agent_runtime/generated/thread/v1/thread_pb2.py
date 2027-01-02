@@ -24,15 +24,15 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$agent_runtime/thread/v1/thread.proto\x12\x17\x61gent_runtime.thread.v1\"\xde\x01\n\x06Thread\x12\x1b\n\tthread_id\x18\x01 \x01(\tR\x08threadId\x12=\n\x06status\x18\x02 \x01(\x0e\x32%.agent_runtime.thread.v1.ThreadStatusR\x06status\x12\'\n\ractive_run_id\x18\x03 \x01(\tH\x00R\x0b\x61\x63tiveRunId\x88\x01\x01\x12*\n\x0einterrupted_by\x18\x04 \x01(\tH\x01R\rinterruptedBy\x88\x01\x01\x42\x10\n\x0e_active_run_idB\x11\n\x0f_interrupted_by*|\n\x0cThreadStatus\x12\x1d\n\x19THREAD_STATUS_UNSPECIFIED\x10\x00\x12\x16\n\x12THREAD_STATUS_IDLE\x10\x01\x12\x16\n\x12THREAD_STATUS_BUSY\x10\x02\x12\x1d\n\x19THREAD_STATUS_INTERRUPTED\x10\x03\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$agent_runtime/thread/v1/thread.proto\x12\x17\x61gent_runtime.thread.v1\"\xb0\x01\n\x06Thread\x12\x11\n\tthread_id\x18\x01 \x01(\t\x12\x35\n\x06status\x18\x02 \x01(\x0e\x32%.agent_runtime.thread.v1.ThreadStatus\x12\x1a\n\ractive_run_id\x18\x03 \x01(\tH\x00\x88\x01\x01\x12\x1b\n\x0einterrupted_by\x18\x04 \x01(\tH\x01\x88\x01\x01\x42\x10\n\x0e_active_run_idB\x11\n\x0f_interrupted_by*|\n\x0cThreadStatus\x12\x1d\n\x19THREAD_STATUS_UNSPECIFIED\x10\x00\x12\x16\n\x12THREAD_STATUS_IDLE\x10\x01\x12\x16\n\x12THREAD_STATUS_BUSY\x10\x02\x12\x1d\n\x19THREAD_STATUS_INTERRUPTED\x10\x03\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'agent_runtime.thread.v1.thread_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_THREADSTATUS']._serialized_start=290
-  _globals['_THREADSTATUS']._serialized_end=414
+  _globals['_THREADSTATUS']._serialized_start=244
+  _globals['_THREADSTATUS']._serialized_end=368
   _globals['_THREAD']._serialized_start=66
-  _globals['_THREAD']._serialized_end=288
+  _globals['_THREAD']._serialized_end=242
 # @@protoc_insertion_point(module_scope)

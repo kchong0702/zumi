@@ -26,7 +26,7 @@ from agent_runtime.generated.run.v1 import event_pb2 as agent__runtime_dot_run_d
 from agent_runtime.generated.run.v1 import run_pb2 as agent__runtime_dot_run_dot_v1_dot_run__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n&agent_runtime/worker/v1/dispatch.proto\x12\x17\x61gent_runtime.worker.v1\x1a agent_runtime/run/v1/event.proto\x1a\x1e\x61gent_runtime/run/v1/run.proto\")\n\nAcquireRun\x12\x1b\n\tgraph_ids\x18\x01 \x03(\tR\x08graphIds\"\xa6\x01\n\x0bRunAcquired\x12+\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.RunR\x03run\x12\x14\n\x05input\x18\x02 \x01(\x0cR\x05input\x12\x1a\n\x08resuming\x18\x03 \x01(\x08R\x08resuming\x12\x38\n\x07steered\x18\x04 \x03(\x0b\x32\x1e.agent_runtime.run.v1.TakenRunR\x07steered\"\r\n\x0bStopWaiting\"\x10\n\x0eWaitingStopped\"D\n\rPublishEvents\x12\x33\n\x06\x65vents\x18\x01 \x03(\x0b\x32\x1b.agent_runtime.run.v1.EventR\x06\x65vents\"\x11\n\x0f\x43heckpointSaved\"\r\n\x0bWritesSaved\"\x0c\n\nTakeSteers\"A\n\x0bSteersTaken\x12\x32\n\x04runs\x18\x01 \x03(\x0b\x32\x1e.agent_runtime.run.v1.TakenRunR\x04runs\"\xc1\x01\n\x06\x46inish\x12\x37\n\x06status\x18\x01 \x01(\x0e\x32\x1f.agent_runtime.run.v1.RunStatusR\x06status\x12\"\n\nerror_code\x18\x02 \x01(\tH\x00R\terrorCode\x88\x01\x01\x12\x19\n\x05\x65rror\x18\x03 \x01(\tH\x01R\x05\x65rror\x88\x01\x01\x12\x1b\n\x06result\x18\x04 \x01(\x0cH\x02R\x06result\x88\x01\x01\x42\r\n\x0b_error_codeB\x08\n\x06_errorB\t\n\x07_result\"\t\n\x07Requeue\"\x90\x01\n\nReleaseRun\x12\x39\n\x06\x66inish\x18\x01 \x01(\x0b\x32\x1f.agent_runtime.worker.v1.FinishH\x00R\x06\x66inish\x12<\n\x07requeue\x18\x02 \x01(\x0b\x32 .agent_runtime.worker.v1.RequeueH\x00R\x07requeueB\t\n\x07outcome\":\n\x0bRunReleased\x12+\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.RunR\x03run\"M\n\x0f\x43\x61ncelRequested\x12:\n\x06reason\x18\x01 \x01(\x0e\x32\".agent_runtime.run.v1.CancelReasonR\x06reason\"\t\n\x07RunLostb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n&agent_runtime/worker/v1/dispatch.proto\x12\x17\x61gent_runtime.worker.v1\x1a agent_runtime/run/v1/event.proto\x1a\x1e\x61gent_runtime/run/v1/run.proto\"\x1f\n\nAcquireRun\x12\x11\n\tgraph_ids\x18\x01 \x03(\t\"\x87\x01\n\x0bRunAcquired\x12&\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.Run\x12\r\n\x05input\x18\x02 \x01(\x0c\x12\x10\n\x08resuming\x18\x03 \x01(\x08\x12/\n\x07steered\x18\x04 \x03(\x0b\x32\x1e.agent_runtime.run.v1.TakenRun\"\r\n\x0bStopWaiting\"\x10\n\x0eWaitingStopped\"<\n\rPublishEvents\x12+\n\x06\x65vents\x18\x01 \x03(\x0b\x32\x1b.agent_runtime.run.v1.Event\"\x11\n\x0f\x43heckpointSaved\"\r\n\x0bWritesSaved\"\x0c\n\nTakeSteers\";\n\x0bSteersTaken\x12,\n\x04runs\x18\x01 \x03(\x0b\x32\x1e.agent_runtime.run.v1.TakenRun\"\x9f\x01\n\x06\x46inish\x12/\n\x06status\x18\x01 \x01(\x0e\x32\x1f.agent_runtime.run.v1.RunStatus\x12\x17\n\nerror_code\x18\x02 \x01(\tH\x00\x88\x01\x01\x12\x12\n\x05\x65rror\x18\x03 \x01(\tH\x01\x88\x01\x01\x12\x13\n\x06result\x18\x04 \x01(\x0cH\x02\x88\x01\x01\x42\r\n\x0b_error_codeB\x08\n\x06_errorB\t\n\x07_result\"\t\n\x07Requeue\"\x7f\n\nReleaseRun\x12\x31\n\x06\x66inish\x18\x01 \x01(\x0b\x32\x1f.agent_runtime.worker.v1.FinishH\x00\x12\x33\n\x07requeue\x18\x02 \x01(\x0b\x32 .agent_runtime.worker.v1.RequeueH\x00\x42\t\n\x07outcome\"5\n\x0bRunReleased\x12&\n\x03run\x18\x01 \x01(\x0b\x32\x19.agent_runtime.run.v1.Run\"E\n\x0f\x43\x61ncelRequested\x12\x32\n\x06reason\x18\x01 \x01(\x0e\x32\".agent_runtime.run.v1.CancelReason\"\t\n\x07RunLostb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,33 +34,33 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'agent_runtime.worker.v1.dis
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_ACQUIRERUN']._serialized_start=133
-  _globals['_ACQUIRERUN']._serialized_end=174
-  _globals['_RUNACQUIRED']._serialized_start=177
-  _globals['_RUNACQUIRED']._serialized_end=343
-  _globals['_STOPWAITING']._serialized_start=345
-  _globals['_STOPWAITING']._serialized_end=358
-  _globals['_WAITINGSTOPPED']._serialized_start=360
-  _globals['_WAITINGSTOPPED']._serialized_end=376
-  _globals['_PUBLISHEVENTS']._serialized_start=378
-  _globals['_PUBLISHEVENTS']._serialized_end=446
-  _globals['_CHECKPOINTSAVED']._serialized_start=448
-  _globals['_CHECKPOINTSAVED']._serialized_end=465
-  _globals['_WRITESSAVED']._serialized_start=467
-  _globals['_WRITESSAVED']._serialized_end=480
-  _globals['_TAKESTEERS']._serialized_start=482
-  _globals['_TAKESTEERS']._serialized_end=494
-  _globals['_STEERSTAKEN']._serialized_start=496
-  _globals['_STEERSTAKEN']._serialized_end=561
-  _globals['_FINISH']._serialized_start=564
-  _globals['_FINISH']._serialized_end=757
-  _globals['_REQUEUE']._serialized_start=759
-  _globals['_REQUEUE']._serialized_end=768
-  _globals['_RELEASERUN']._serialized_start=771
-  _globals['_RELEASERUN']._serialized_end=915
-  _globals['_RUNRELEASED']._serialized_start=917
-  _globals['_RUNRELEASED']._serialized_end=975
-  _globals['_CANCELREQUESTED']._serialized_start=977
-  _globals['_CANCELREQUESTED']._serialized_end=1054
-  _globals['_RUNLOST']._serialized_start=1056
-  _globals['_RUNLOST']._serialized_end=1065
+  _globals['_ACQUIRERUN']._serialized_end=164
+  _globals['_RUNACQUIRED']._serialized_start=167
+  _globals['_RUNACQUIRED']._serialized_end=302
+  _globals['_STOPWAITING']._serialized_start=304
+  _globals['_STOPWAITING']._serialized_end=317
+  _globals['_WAITINGSTOPPED']._serialized_start=319
+  _globals['_WAITINGSTOPPED']._serialized_end=335
+  _globals['_PUBLISHEVENTS']._serialized_start=337
+  _globals['_PUBLISHEVENTS']._serialized_end=397
+  _globals['_CHECKPOINTSAVED']._serialized_start=399
+  _globals['_CHECKPOINTSAVED']._serialized_end=416
+  _globals['_WRITESSAVED']._serialized_start=418
+  _globals['_WRITESSAVED']._serialized_end=431
+  _globals['_TAKESTEERS']._serialized_start=433
+  _globals['_TAKESTEERS']._serialized_end=445
+  _globals['_STEERSTAKEN']._serialized_start=447
+  _globals['_STEERSTAKEN']._serialized_end=506
+  _globals['_FINISH']._serialized_start=509
+  _globals['_FINISH']._serialized_end=668
+  _globals['_REQUEUE']._serialized_start=670
+  _globals['_REQUEUE']._serialized_end=679
+  _globals['_RELEASERUN']._serialized_start=681
+  _globals['_RELEASERUN']._serialized_end=808
+  _globals['_RUNRELEASED']._serialized_start=810
+  _globals['_RUNRELEASED']._serialized_end=863
+  _globals['_CANCELREQUESTED']._serialized_start=865
+  _globals['_CANCELREQUESTED']._serialized_end=934
+  _globals['_RUNLOST']._serialized_start=936
+  _globals['_RUNLOST']._serialized_end=945
 # @@protoc_insertion_point(module_scope)

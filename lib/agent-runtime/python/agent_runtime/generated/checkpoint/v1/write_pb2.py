@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\'agent_runtime/checkpoint/v1/write.proto\x12\x1b\x61gent_runtime.checkpoint.v1\"]\n\x05Write\x12\x10\n\x03idx\x18\x01 \x01(\x05R\x03idx\x12\x18\n\x07\x63hannel\x18\x02 \x01(\tR\x07\x63hannel\x12\x12\n\x04type\x18\x03 \x01(\tR\x04type\x12\x14\n\x05value\x18\x04 \x01(\x0cR\x05value\"k\n\x0cPendingWrite\x12\x17\n\x07task_id\x18\x01 \x01(\tR\x06taskId\x12\x18\n\x07\x63hannel\x18\x02 \x01(\tR\x07\x63hannel\x12\x12\n\x04type\x18\x03 \x01(\tR\x04type\x12\x14\n\x05value\x18\x04 \x01(\x0cR\x05value\"\xe1\x01\n\tPutWrites\x12#\n\rcheckpoint_ns\x18\x01 \x01(\tR\x0c\x63heckpointNs\x12#\n\rcheckpoint_id\x18\x02 \x01(\tR\x0c\x63heckpointId\x12\x17\n\x07task_id\x18\x03 \x01(\tR\x06taskId\x12\x1b\n\ttask_path\x18\x04 \x01(\tR\x08taskPath\x12:\n\x06writes\x18\x05 \x03(\x0b\x32\".agent_runtime.checkpoint.v1.WriteR\x06writes\x12\x18\n\x07replace\x18\x06 \x01(\x08R\x07replaceb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\'agent_runtime/checkpoint/v1/write.proto\x12\x1b\x61gent_runtime.checkpoint.v1\"B\n\x05Write\x12\x0b\n\x03idx\x18\x01 \x01(\x05\x12\x0f\n\x07\x63hannel\x18\x02 \x01(\t\x12\x0c\n\x04type\x18\x03 \x01(\t\x12\r\n\x05value\x18\x04 \x01(\x0c\"M\n\x0cPendingWrite\x12\x0f\n\x07task_id\x18\x01 \x01(\t\x12\x0f\n\x07\x63hannel\x18\x02 \x01(\t\x12\x0c\n\x04type\x18\x03 \x01(\t\x12\r\n\x05value\x18\x04 \x01(\x0c\"\xa2\x01\n\tPutWrites\x12\x15\n\rcheckpoint_ns\x18\x01 \x01(\t\x12\x15\n\rcheckpoint_id\x18\x02 \x01(\t\x12\x0f\n\x07task_id\x18\x03 \x01(\t\x12\x11\n\ttask_path\x18\x04 \x01(\t\x12\x32\n\x06writes\x18\x05 \x03(\x0b\x32\".agent_runtime.checkpoint.v1.Write\x12\x0f\n\x07replace\x18\x06 \x01(\x08\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,9 +32,9 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'agent_runtime.checkpoint.v1
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_WRITE']._serialized_start=72
-  _globals['_WRITE']._serialized_end=165
-  _globals['_PENDINGWRITE']._serialized_start=167
-  _globals['_PENDINGWRITE']._serialized_end=274
-  _globals['_PUTWRITES']._serialized_start=277
-  _globals['_PUTWRITES']._serialized_end=502
+  _globals['_WRITE']._serialized_end=138
+  _globals['_PENDINGWRITE']._serialized_start=140
+  _globals['_PENDINGWRITE']._serialized_end=217
+  _globals['_PUTWRITES']._serialized_start=220
+  _globals['_PUTWRITES']._serialized_end=382
 # @@protoc_insertion_point(module_scope)

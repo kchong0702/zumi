@@ -29,7 +29,7 @@ from agent_runtime.generated.worker.v1 import dispatch_pb2 as agent__runtime_dot
 from google.protobuf import duration_pb2 as google_dot_protobuf_dot_duration__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,agent_runtime/worker/v1/worker_service.proto\x12\x17\x61gent_runtime.worker.v1\x1a,agent_runtime/checkpoint/v1/checkpoint.proto\x1a\'agent_runtime/checkpoint/v1/write.proto\x1a\x1e\x61gent_runtime/run/v1/run.proto\x1a&agent_runtime/worker/v1/dispatch.proto\x1a\x1egoogle/protobuf/duration.proto\"\xae\x04\n\x0f\x44ispatchRequest\x12\x46\n\x0b\x61\x63quire_run\x18\x01 \x01(\x0b\x32#.agent_runtime.worker.v1.AcquireRunH\x00R\nacquireRun\x12I\n\x0cstop_waiting\x18\x02 \x01(\x0b\x32$.agent_runtime.worker.v1.StopWaitingH\x00R\x0bstopWaiting\x12O\n\x0epublish_events\x18\x03 \x01(\x0b\x32&.agent_runtime.worker.v1.PublishEventsH\x00R\rpublishEvents\x12S\n\x0eput_checkpoint\x18\x04 \x01(\x0b\x32*.agent_runtime.checkpoint.v1.PutCheckpointH\x00R\rputCheckpoint\x12G\n\nput_writes\x18\x05 \x01(\x0b\x32&.agent_runtime.checkpoint.v1.PutWritesH\x00R\tputWrites\x12\x46\n\x0btake_steers\x18\x06 \x01(\x0b\x32#.agent_runtime.worker.v1.TakeSteersH\x00R\ntakeSteers\x12\x46\n\x0brelease_run\x18\x07 \x01(\x0b\x32#.agent_runtime.worker.v1.ReleaseRunH\x00R\nreleaseRunB\t\n\x07message\"\x8a\x05\n\x10\x44ispatchResponse\x12I\n\x0crun_acquired\x18\x01 \x01(\x0b\x32$.agent_runtime.worker.v1.RunAcquiredH\x00R\x0brunAcquired\x12R\n\x0fwaiting_stopped\x18\x02 \x01(\x0b\x32\'.agent_runtime.worker.v1.WaitingStoppedH\x00R\x0ewaitingStopped\x12U\n\x10\x63heckpoint_saved\x18\x03 \x01(\x0b\x32(.agent_runtime.worker.v1.CheckpointSavedH\x00R\x0f\x63heckpointSaved\x12I\n\x0cwrites_saved\x18\x04 \x01(\x0b\x32$.agent_runtime.worker.v1.WritesSavedH\x00R\x0bwritesSaved\x12I\n\x0csteers_taken\x18\x05 \x01(\x0b\x32$.agent_runtime.worker.v1.SteersTakenH\x00R\x0bsteersTaken\x12I\n\x0crun_released\x18\x06 \x01(\x0b\x32$.agent_runtime.worker.v1.RunReleasedH\x00R\x0brunReleased\x12U\n\x10\x63\x61ncel_requested\x18\x07 \x01(\x0b\x32(.agent_runtime.worker.v1.CancelRequestedH\x00R\x0f\x63\x61ncelRequested\x12=\n\x08run_lost\x18\x08 \x01(\x0b\x32 .agent_runtime.worker.v1.RunLostH\x00R\x07runLostB\t\n\x07message\"x\n\x14PullEndedRunsRequest\x12\x1b\n\tgraph_ids\x18\x01 \x03(\tR\x08graphIds\x12\x14\n\x05limit\x18\x02 \x01(\x05R\x05limit\x12-\n\x04wait\x18\x03 \x01(\x0b\x32\x19.google.protobuf.DurationR\x04wait\"\x84\x01\n\x15PullEndedRunsResponse\x12-\n\x04runs\x18\x01 \x03(\x0b\x32\x19.agent_runtime.run.v1.RunR\x04runs\x12<\n\x0c\x61\x63k_deadline\x18\x02 \x01(\x0b\x32\x19.google.protobuf.DurationR\x0b\x61\x63kDeadline\"6\n\x1b\x41\x63knowledgeEndedRunsRequest\x12\x17\n\x07run_ids\x18\x01 \x03(\tR\x06runIds\"\x1e\n\x1c\x41\x63knowledgeEndedRunsResponse2\xea\x02\n\rWorkerService\x12\x63\n\x08\x44ispatch\x12(.agent_runtime.worker.v1.DispatchRequest\x1a).agent_runtime.worker.v1.DispatchResponse(\x01\x30\x01\x12n\n\rPullEndedRuns\x12-.agent_runtime.worker.v1.PullEndedRunsRequest\x1a..agent_runtime.worker.v1.PullEndedRunsResponse\x12\x83\x01\n\x14\x41\x63knowledgeEndedRuns\x12\x34.agent_runtime.worker.v1.AcknowledgeEndedRunsRequest\x1a\x35.agent_runtime.worker.v1.AcknowledgeEndedRunsResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,agent_runtime/worker/v1/worker_service.proto\x12\x17\x61gent_runtime.worker.v1\x1a,agent_runtime/checkpoint/v1/checkpoint.proto\x1a\'agent_runtime/checkpoint/v1/write.proto\x1a\x1e\x61gent_runtime/run/v1/run.proto\x1a&agent_runtime/worker/v1/dispatch.proto\x1a\x1egoogle/protobuf/duration.proto\"\xd4\x03\n\x0f\x44ispatchRequest\x12:\n\x0b\x61\x63quire_run\x18\x01 \x01(\x0b\x32#.agent_runtime.worker.v1.AcquireRunH\x00\x12<\n\x0cstop_waiting\x18\x02 \x01(\x0b\x32$.agent_runtime.worker.v1.StopWaitingH\x00\x12@\n\x0epublish_events\x18\x03 \x01(\x0b\x32&.agent_runtime.worker.v1.PublishEventsH\x00\x12\x44\n\x0eput_checkpoint\x18\x04 \x01(\x0b\x32*.agent_runtime.checkpoint.v1.PutCheckpointH\x00\x12<\n\nput_writes\x18\x05 \x01(\x0b\x32&.agent_runtime.checkpoint.v1.PutWritesH\x00\x12:\n\x0btake_steers\x18\x06 \x01(\x0b\x32#.agent_runtime.worker.v1.TakeSteersH\x00\x12:\n\x0brelease_run\x18\x07 \x01(\x0b\x32#.agent_runtime.worker.v1.ReleaseRunH\x00\x42\t\n\x07message\"\x9b\x04\n\x10\x44ispatchResponse\x12<\n\x0crun_acquired\x18\x01 \x01(\x0b\x32$.agent_runtime.worker.v1.RunAcquiredH\x00\x12\x42\n\x0fwaiting_stopped\x18\x02 \x01(\x0b\x32\'.agent_runtime.worker.v1.WaitingStoppedH\x00\x12\x44\n\x10\x63heckpoint_saved\x18\x03 \x01(\x0b\x32(.agent_runtime.worker.v1.CheckpointSavedH\x00\x12<\n\x0cwrites_saved\x18\x04 \x01(\x0b\x32$.agent_runtime.worker.v1.WritesSavedH\x00\x12<\n\x0csteers_taken\x18\x05 \x01(\x0b\x32$.agent_runtime.worker.v1.SteersTakenH\x00\x12<\n\x0crun_released\x18\x06 \x01(\x0b\x32$.agent_runtime.worker.v1.RunReleasedH\x00\x12\x44\n\x10\x63\x61ncel_requested\x18\x07 \x01(\x0b\x32(.agent_runtime.worker.v1.CancelRequestedH\x00\x12\x34\n\x08run_lost\x18\x08 \x01(\x0b\x32 .agent_runtime.worker.v1.RunLostH\x00\x42\t\n\x07message\"a\n\x14PullEndedRunsRequest\x12\x11\n\tgraph_ids\x18\x01 \x03(\t\x12\r\n\x05limit\x18\x02 \x01(\x05\x12\'\n\x04wait\x18\x03 \x01(\x0b\x32\x19.google.protobuf.Duration\"q\n\x15PullEndedRunsResponse\x12\'\n\x04runs\x18\x01 \x03(\x0b\x32\x19.agent_runtime.run.v1.Run\x12/\n\x0c\x61\x63k_deadline\x18\x02 \x01(\x0b\x32\x19.google.protobuf.Duration\".\n\x1b\x41\x63knowledgeEndedRunsRequest\x12\x0f\n\x07run_ids\x18\x01 \x03(\t\"\x1e\n\x1c\x41\x63knowledgeEndedRunsResponse2\xea\x02\n\rWorkerService\x12\x63\n\x08\x44ispatch\x12(.agent_runtime.worker.v1.DispatchRequest\x1a).agent_runtime.worker.v1.DispatchResponse(\x01\x30\x01\x12n\n\rPullEndedRuns\x12-.agent_runtime.worker.v1.PullEndedRunsRequest\x1a..agent_runtime.worker.v1.PullEndedRunsResponse\x12\x83\x01\n\x14\x41\x63knowledgeEndedRuns\x12\x34.agent_runtime.worker.v1.AcknowledgeEndedRunsRequest\x1a\x35.agent_runtime.worker.v1.AcknowledgeEndedRunsResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -37,17 +37,17 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'agent_runtime.worker.v1.wor
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_DISPATCHREQUEST']._serialized_start=265
-  _globals['_DISPATCHREQUEST']._serialized_end=823
-  _globals['_DISPATCHRESPONSE']._serialized_start=826
-  _globals['_DISPATCHRESPONSE']._serialized_end=1476
-  _globals['_PULLENDEDRUNSREQUEST']._serialized_start=1478
-  _globals['_PULLENDEDRUNSREQUEST']._serialized_end=1598
-  _globals['_PULLENDEDRUNSRESPONSE']._serialized_start=1601
-  _globals['_PULLENDEDRUNSRESPONSE']._serialized_end=1733
-  _globals['_ACKNOWLEDGEENDEDRUNSREQUEST']._serialized_start=1735
-  _globals['_ACKNOWLEDGEENDEDRUNSREQUEST']._serialized_end=1789
-  _globals['_ACKNOWLEDGEENDEDRUNSRESPONSE']._serialized_start=1791
-  _globals['_ACKNOWLEDGEENDEDRUNSRESPONSE']._serialized_end=1821
-  _globals['_WORKERSERVICE']._serialized_start=1824
-  _globals['_WORKERSERVICE']._serialized_end=2186
+  _globals['_DISPATCHREQUEST']._serialized_end=733
+  _globals['_DISPATCHRESPONSE']._serialized_start=736
+  _globals['_DISPATCHRESPONSE']._serialized_end=1275
+  _globals['_PULLENDEDRUNSREQUEST']._serialized_start=1277
+  _globals['_PULLENDEDRUNSREQUEST']._serialized_end=1374
+  _globals['_PULLENDEDRUNSRESPONSE']._serialized_start=1376
+  _globals['_PULLENDEDRUNSRESPONSE']._serialized_end=1489
+  _globals['_ACKNOWLEDGEENDEDRUNSREQUEST']._serialized_start=1491
+  _globals['_ACKNOWLEDGEENDEDRUNSREQUEST']._serialized_end=1537
+  _globals['_ACKNOWLEDGEENDEDRUNSRESPONSE']._serialized_start=1539
+  _globals['_ACKNOWLEDGEENDEDRUNSRESPONSE']._serialized_end=1569
+  _globals['_WORKERSERVICE']._serialized_start=1572
+  _globals['_WORKERSERVICE']._serialized_end=1934
 # @@protoc_insertion_point(module_scope)

@@ -123,7 +123,9 @@
       "executor": "nx:run-commands",
       "options": {
         "commands": [
-          "uv run buf generate",
+          "rm -rf python/agent_runtime/generated",
+          "mkdir python/agent_runtime/generated",
+          "uv run python -m grpc_tools.protoc -I proto --python_out=python/agent_runtime/generated --pyi_out=python/agent_runtime/generated --grpc_python_out=python/agent_runtime/generated --mypy_grpc_out=quiet:python/agent_runtime/generated $(find proto -name '*.proto')",
           "mv python/agent_runtime/generated/agent_runtime/* python/agent_runtime/generated/",
           "rmdir python/agent_runtime/generated/agent_runtime",
           "perl -pi -e 's/^from agent_runtime\\.(\\w+)\\.v1 import /from agent_runtime.generated.$1.v1 import /' python/agent_runtime/generated/*/v1/*.py python/agent_runtime/generated/*/v1/*.pyi",

@@ -25,21 +25,21 @@ _sym_db = _symbol_database.Default()
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1e\x61gent_runtime/run/v1/run.proto\x12\x14\x61gent_runtime.run.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc6\x06\n\x03Run\x12\x15\n\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1b\n\tthread_id\x18\x02 \x01(\tR\x08threadId\x12\x19\n\x08graph_id\x18\x03 \x01(\tR\x07graphId\x12\x37\n\x06status\x18\x04 \x01(\x0e\x32\x1f.agent_runtime.run.v1.RunStatusR\x06status\x12V\n\x12multitask_strategy\x18\x05 \x01(\x0e\x32\'.agent_runtime.run.v1.MultitaskStrategyR\x11multitaskStrategy\x12\x16\n\x06yields\x18\x06 \x01(\x08R\x06yields\x12\x18\n\x07\x61ttempt\x18\x07 \x01(\x05R\x07\x61ttempt\x12\x16\n\x06\x64rains\x18\x08 \x01(\x05R\x06\x64rains\x12L\n\rcancel_reason\x18\t \x01(\x0e\x32\".agent_runtime.run.v1.CancelReasonH\x00R\x0c\x63\x61ncelReason\x88\x01\x01\x12\"\n\nerror_code\x18\n \x01(\tH\x01R\terrorCode\x88\x01\x01\x12\x19\n\x05\x65rror\x18\x0b \x01(\tH\x02R\x05\x65rror\x88\x01\x01\x12\x1b\n\x06result\x18\x0c \x01(\x0cH\x03R\x06result\x88\x01\x01\x12\x1e\n\x08taken_by\x18\r \x01(\tH\x04R\x07takenBy\x88\x01\x01\x12%\n\x0btraceparent\x18\x0e \x01(\tH\x05R\x0btraceparent\x88\x01\x01\x12\x39\n\ncreated_at\x18\x0f \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12>\n\nstarted_at\x18\x10 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x06R\tstartedAt\x88\x01\x01\x12:\n\x08\x65nded_at\x18\x11 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x07R\x07\x65ndedAt\x88\x01\x01\x42\x10\n\x0e_cancel_reasonB\r\n\x0b_error_codeB\x08\n\x06_errorB\t\n\x07_resultB\x0b\n\t_taken_byB\x0e\n\x0c_traceparentB\r\n\x0b_started_atB\x0b\n\t_ended_at\"7\n\x08TakenRun\x12\x15\n\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x14\n\x05input\x18\x02 \x01(\x0cR\x05input*\xd2\x01\n\tRunStatus\x12\x1a\n\x16RUN_STATUS_UNSPECIFIED\x10\x00\x12\x15\n\x11RUN_STATUS_QUEUED\x10\x01\x12\x16\n\x12RUN_STATUS_PENDING\x10\x02\x12\x16\n\x12RUN_STATUS_RUNNING\x10\x03\x12\x16\n\x12RUN_STATUS_SUCCESS\x10\x04\x12\x14\n\x10RUN_STATUS_ERROR\x10\x05\x12\x1a\n\x16RUN_STATUS_INTERRUPTED\x10\x06\x12\x18\n\x14RUN_STATUS_CANCELLED\x10\x07*\xb6\x01\n\x11MultitaskStrategy\x12\"\n\x1eMULTITASK_STRATEGY_UNSPECIFIED\x10\x00\x12\x1d\n\x19MULTITASK_STRATEGY_REJECT\x10\x01\x12\x1e\n\x1aMULTITASK_STRATEGY_ENQUEUE\x10\x02\x12\x1c\n\x18MULTITASK_STRATEGY_STEER\x10\x03\x12 \n\x1cMULTITASK_STRATEGY_INTERRUPT\x10\x04*\x81\x01\n\x0c\x43\x61ncelReason\x12\x1d\n\x19\x43\x41NCEL_REASON_UNSPECIFIED\x10\x00\x12\x1b\n\x17\x43\x41NCEL_REASON_REQUESTED\x10\x01\x12\x1c\n\x18\x43\x41NCEL_REASON_SUPERSEDED\x10\x02\x12\x17\n\x13\x43\x41NCEL_REASON_TAKEN\x10\x03\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1e\x61gent_runtime/run/v1/run.proto\x12\x14\x61gent_runtime.run.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9b\x05\n\x03Run\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x11\n\tthread_id\x18\x02 \x01(\t\x12\x10\n\x08graph_id\x18\x03 \x01(\t\x12/\n\x06status\x18\x04 \x01(\x0e\x32\x1f.agent_runtime.run.v1.RunStatus\x12\x43\n\x12multitask_strategy\x18\x05 \x01(\x0e\x32\'.agent_runtime.run.v1.MultitaskStrategy\x12\x0e\n\x06yields\x18\x06 \x01(\x08\x12\x0f\n\x07\x61ttempt\x18\x07 \x01(\x05\x12\x0e\n\x06\x64rains\x18\x08 \x01(\x05\x12>\n\rcancel_reason\x18\t \x01(\x0e\x32\".agent_runtime.run.v1.CancelReasonH\x00\x88\x01\x01\x12\x17\n\nerror_code\x18\n \x01(\tH\x01\x88\x01\x01\x12\x12\n\x05\x65rror\x18\x0b \x01(\tH\x02\x88\x01\x01\x12\x13\n\x06result\x18\x0c \x01(\x0cH\x03\x88\x01\x01\x12\x15\n\x08taken_by\x18\r \x01(\tH\x04\x88\x01\x01\x12\x18\n\x0btraceparent\x18\x0e \x01(\tH\x05\x88\x01\x01\x12.\n\ncreated_at\x18\x0f \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x33\n\nstarted_at\x18\x10 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x06\x88\x01\x01\x12\x31\n\x08\x65nded_at\x18\x11 \x01(\x0b\x32\x1a.google.protobuf.TimestampH\x07\x88\x01\x01\x42\x10\n\x0e_cancel_reasonB\r\n\x0b_error_codeB\x08\n\x06_errorB\t\n\x07_resultB\x0b\n\t_taken_byB\x0e\n\x0c_traceparentB\r\n\x0b_started_atB\x0b\n\t_ended_at\")\n\x08TakenRun\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\r\n\x05input\x18\x02 \x01(\x0c*\xd2\x01\n\tRunStatus\x12\x1a\n\x16RUN_STATUS_UNSPECIFIED\x10\x00\x12\x15\n\x11RUN_STATUS_QUEUED\x10\x01\x12\x16\n\x12RUN_STATUS_PENDING\x10\x02\x12\x16\n\x12RUN_STATUS_RUNNING\x10\x03\x12\x16\n\x12RUN_STATUS_SUCCESS\x10\x04\x12\x14\n\x10RUN_STATUS_ERROR\x10\x05\x12\x1a\n\x16RUN_STATUS_INTERRUPTED\x10\x06\x12\x18\n\x14RUN_STATUS_CANCELLED\x10\x07*\xb6\x01\n\x11MultitaskStrategy\x12\"\n\x1eMULTITASK_STRATEGY_UNSPECIFIED\x10\x00\x12\x1d\n\x19MULTITASK_STRATEGY_REJECT\x10\x01\x12\x1e\n\x1aMULTITASK_STRATEGY_ENQUEUE\x10\x02\x12\x1c\n\x18MULTITASK_STRATEGY_STEER\x10\x03\x12 \n\x1cMULTITASK_STRATEGY_INTERRUPT\x10\x04*\x81\x01\n\x0c\x43\x61ncelReason\x12\x1d\n\x19\x43\x41NCEL_REASON_UNSPECIFIED\x10\x00\x12\x1b\n\x17\x43\x41NCEL_REASON_REQUESTED\x10\x01\x12\x1c\n\x18\x43\x41NCEL_REASON_SUPERSEDED\x10\x02\x12\x17\n\x13\x43\x41NCEL_REASON_TAKEN\x10\x03\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'agent_runtime.run.v1.run_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_RUNSTATUS']._serialized_start=988
-  _globals['_RUNSTATUS']._serialized_end=1198
-  _globals['_MULTITASKSTRATEGY']._serialized_start=1201
-  _globals['_MULTITASKSTRATEGY']._serialized_end=1383
-  _globals['_CANCELREASON']._serialized_start=1386
-  _globals['_CANCELREASON']._serialized_end=1515
+  _globals['_RUNSTATUS']._serialized_start=803
+  _globals['_RUNSTATUS']._serialized_end=1013
+  _globals['_MULTITASKSTRATEGY']._serialized_start=1016
+  _globals['_MULTITASKSTRATEGY']._serialized_end=1198
+  _globals['_CANCELREASON']._serialized_start=1201
+  _globals['_CANCELREASON']._serialized_end=1330
   _globals['_RUN']._serialized_start=90
-  _globals['_RUN']._serialized_end=928
-  _globals['_TAKENRUN']._serialized_start=930
-  _globals['_TAKENRUN']._serialized_end=985
+  _globals['_RUN']._serialized_end=757
+  _globals['_TAKENRUN']._serialized_start=759
+  _globals['_TAKENRUN']._serialized_end=800
 # @@protoc_insertion_point(module_scope)

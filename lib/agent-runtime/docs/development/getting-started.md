@@ -31,7 +31,7 @@ The `Migrations` GitHub workflow applies the migrations to a fresh Postgres, rev
 
 `uv sync --all-packages --all-groups` at the root builds the package into the root `.venv` with maturin, so `.venv/bin/agent-runtime` is the binary and `agent_runtime` imports from `python/`. uv builds it again when a file in its `cache-keys` changes: the crate's Rust code, protos, migrations, `.sqlx/`, `config.toml` and `pyproject.toml`, the `lib/telemetry` crate, and the root `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml`.
 
-After you change a proto, run `pnpm exec nx run agent-runtime:proto` and commit `python/agent_runtime/generated/`. It runs `buf generate` with the plugins in `buf.gen.yaml`: `protoc`'s `python` and `pyi` from `grpcio-tools`, `grpc_python` through `scripts/protoc_gen_grpc_python.py`, and `mypy-protobuf`'s `mypy_grpc`. It then moves each package to `generated/<domain>/v1/` and points the stubs' `agent_runtime.<domain>.v1` imports at `agent_runtime.generated.<domain>.v1`, since `agent_runtime` is our own package. `check-generated` fails when they are stale.
+After you change a proto, run `pnpm exec nx run agent-runtime:proto` and commit `python/agent_runtime/generated/`. It runs `protoc` from `grpcio-tools`, with `mypy-protobuf` for the gRPC types. It then moves each package to `generated/<domain>/v1/` and points the stubs' `agent_runtime.<domain>.v1` imports at `agent_runtime.generated.<domain>.v1`, since `agent_runtime` is our own package. `check-generated` fails when they are stale.
 
 `pnpm exec nx run agent-runtime:wheel` builds the wheel into `dist/agent-runtime/`.
 

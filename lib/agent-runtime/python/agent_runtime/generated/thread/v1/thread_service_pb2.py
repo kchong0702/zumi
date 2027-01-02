@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from agent_runtime.generated.thread.v1 import thread_pb2 as agent__runtime_dot_thread_dot_v1_dot_thread__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,agent_runtime/thread/v1/thread_service.proto\x12\x17\x61gent_runtime.thread.v1\x1a$agent_runtime/thread/v1/thread.proto\"/\n\x10GetThreadRequest\x12\x1b\n\tthread_id\x18\x01 \x01(\tR\x08threadId\"L\n\x11GetThreadResponse\x12\x37\n\x06thread\x18\x01 \x01(\x0b\x32\x1f.agent_runtime.thread.v1.ThreadR\x06thread\"2\n\x13\x43\x61ncelThreadRequest\x12\x1b\n\tthread_id\x18\x01 \x01(\tR\x08threadId\"O\n\x14\x43\x61ncelThreadResponse\x12\x37\n\x06thread\x18\x01 \x01(\x0b\x32\x1f.agent_runtime.thread.v1.ThreadR\x06thread\"Z\n\x14ReleaseThreadRequest\x12\x1b\n\tthread_id\x18\x01 \x01(\tR\x08threadId\x12%\n\x0einterrupted_by\x18\x02 \x01(\tR\rinterruptedBy\"P\n\x15ReleaseThreadResponse\x12\x37\n\x06thread\x18\x01 \x01(\x0b\x32\x1f.agent_runtime.thread.v1.ThreadR\x06thread\"2\n\x13\x44\x65leteThreadRequest\x12\x1b\n\tthread_id\x18\x01 \x01(\tR\x08threadId\"\x16\n\x14\x44\x65leteThreadResponse2\xbd\x03\n\rThreadService\x12\x62\n\tGetThread\x12).agent_runtime.thread.v1.GetThreadRequest\x1a*.agent_runtime.thread.v1.GetThreadResponse\x12k\n\x0c\x43\x61ncelThread\x12,.agent_runtime.thread.v1.CancelThreadRequest\x1a-.agent_runtime.thread.v1.CancelThreadResponse\x12n\n\rReleaseThread\x12-.agent_runtime.thread.v1.ReleaseThreadRequest\x1a..agent_runtime.thread.v1.ReleaseThreadResponse\x12k\n\x0c\x44\x65leteThread\x12,.agent_runtime.thread.v1.DeleteThreadRequest\x1a-.agent_runtime.thread.v1.DeleteThreadResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,agent_runtime/thread/v1/thread_service.proto\x12\x17\x61gent_runtime.thread.v1\x1a$agent_runtime/thread/v1/thread.proto\"%\n\x10GetThreadRequest\x12\x11\n\tthread_id\x18\x01 \x01(\t\"D\n\x11GetThreadResponse\x12/\n\x06thread\x18\x01 \x01(\x0b\x32\x1f.agent_runtime.thread.v1.Thread\"(\n\x13\x43\x61ncelThreadRequest\x12\x11\n\tthread_id\x18\x01 \x01(\t\"G\n\x14\x43\x61ncelThreadResponse\x12/\n\x06thread\x18\x01 \x01(\x0b\x32\x1f.agent_runtime.thread.v1.Thread\"A\n\x14ReleaseThreadRequest\x12\x11\n\tthread_id\x18\x01 \x01(\t\x12\x16\n\x0einterrupted_by\x18\x02 \x01(\t\"H\n\x15ReleaseThreadResponse\x12/\n\x06thread\x18\x01 \x01(\x0b\x32\x1f.agent_runtime.thread.v1.Thread\"(\n\x13\x44\x65leteThreadRequest\x12\x11\n\tthread_id\x18\x01 \x01(\t\"\x16\n\x14\x44\x65leteThreadResponse2\xbd\x03\n\rThreadService\x12\x62\n\tGetThread\x12).agent_runtime.thread.v1.GetThreadRequest\x1a*.agent_runtime.thread.v1.GetThreadResponse\x12k\n\x0c\x43\x61ncelThread\x12,.agent_runtime.thread.v1.CancelThreadRequest\x1a-.agent_runtime.thread.v1.CancelThreadResponse\x12n\n\rReleaseThread\x12-.agent_runtime.thread.v1.ReleaseThreadRequest\x1a..agent_runtime.thread.v1.ReleaseThreadResponse\x12k\n\x0c\x44\x65leteThread\x12,.agent_runtime.thread.v1.DeleteThreadRequest\x1a-.agent_runtime.thread.v1.DeleteThreadResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -33,21 +33,21 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'agent_runtime.thread.v1.thr
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_GETTHREADREQUEST']._serialized_start=111
-  _globals['_GETTHREADREQUEST']._serialized_end=158
-  _globals['_GETTHREADRESPONSE']._serialized_start=160
-  _globals['_GETTHREADRESPONSE']._serialized_end=236
-  _globals['_CANCELTHREADREQUEST']._serialized_start=238
-  _globals['_CANCELTHREADREQUEST']._serialized_end=288
-  _globals['_CANCELTHREADRESPONSE']._serialized_start=290
-  _globals['_CANCELTHREADRESPONSE']._serialized_end=369
-  _globals['_RELEASETHREADREQUEST']._serialized_start=371
-  _globals['_RELEASETHREADREQUEST']._serialized_end=461
-  _globals['_RELEASETHREADRESPONSE']._serialized_start=463
-  _globals['_RELEASETHREADRESPONSE']._serialized_end=543
-  _globals['_DELETETHREADREQUEST']._serialized_start=545
-  _globals['_DELETETHREADREQUEST']._serialized_end=595
-  _globals['_DELETETHREADRESPONSE']._serialized_start=597
-  _globals['_DELETETHREADRESPONSE']._serialized_end=619
-  _globals['_THREADSERVICE']._serialized_start=622
-  _globals['_THREADSERVICE']._serialized_end=1067
+  _globals['_GETTHREADREQUEST']._serialized_end=148
+  _globals['_GETTHREADRESPONSE']._serialized_start=150
+  _globals['_GETTHREADRESPONSE']._serialized_end=218
+  _globals['_CANCELTHREADREQUEST']._serialized_start=220
+  _globals['_CANCELTHREADREQUEST']._serialized_end=260
+  _globals['_CANCELTHREADRESPONSE']._serialized_start=262
+  _globals['_CANCELTHREADRESPONSE']._serialized_end=333
+  _globals['_RELEASETHREADREQUEST']._serialized_start=335
+  _globals['_RELEASETHREADREQUEST']._serialized_end=400
+  _globals['_RELEASETHREADRESPONSE']._serialized_start=402
+  _globals['_RELEASETHREADRESPONSE']._serialized_end=474
+  _globals['_DELETETHREADREQUEST']._serialized_start=476
+  _globals['_DELETETHREADREQUEST']._serialized_end=516
+  _globals['_DELETETHREADRESPONSE']._serialized_start=518
+  _globals['_DELETETHREADRESPONSE']._serialized_end=540
+  _globals['_THREADSERVICE']._serialized_start=543
+  _globals['_THREADSERVICE']._serialized_end=988
 # @@protoc_insertion_point(module_scope)
