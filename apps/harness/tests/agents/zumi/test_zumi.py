@@ -395,11 +395,12 @@ def _app(
     browser: BrowserServer,
     tagger: ScriptedChatModel | None = None,
     writer: ScriptedChatModel | None = None,
+    check: ScriptedChatModel | None = None,
 ) -> TestClient:
     """The app with Zumi and the research agent on scripted models, the research
     agent's browser at browser, memory as their memory store, Hindsight's when the
-    settings set one, tagger naming topics, none by default, and writer writing note
-    sections"""
+    settings set one, tagger naming topics, none by default, writer writing note
+    sections and check judging Zumi's actions"""
     container = Container()
     container.settings.override(
         providers.Object(get_settings().model_copy(update={"browser": browser}))
@@ -414,6 +415,8 @@ def _app(
     )
     if writer is not None:
         container.sothoth.writer_model.override(providers.Object(writer))
+    if check is not None:
+        container.zumi.check_model.override(providers.Object(check))
     return TestClient(create_app(container))
 
 
@@ -1908,13 +1911,21 @@ def test_zumi_schedules_jobs_and_the_research_agent_cannot(
     research = ScriptedChatModel(replies=[AIMessage("Ada Lovelace, in 1843.")])
     schedule_tools = {"list_schedules", "create_schedule"}
 
-    with _app(zumi, research, browser) as client:
-        client.put(
-            "/preferences",
-            headers=realm.headers(),
-            json={"approvals": "always_approve"},
+    check = ScriptedChatModel(
+        replies=[
+            _call(
+                "Judgement",
+                reason="You asked for it.",
+                risk="low",
+                request_relation="explicit",
+            )
+        ]
+    )
+
+    with _app(zumi, research, browser, check=check) as client:
+        events = _run(
+            client, realm, "Send me a brief every day at 8", approvals="always_approve"
         )
-        events = _run(client, realm, "Send me a brief every day at 8")
 
     assert zumi.offered_tools[0] == {
         "ask_research_agent",
@@ -1989,11 +2000,16 @@ def test_a_due_job_waits_for_the_running_answer_even_when_the_user_steers(
     zumi = WaitingChatModel(replies=[AIMessage("Hi!"), AIMessage("Sunny.")])
 
     with _app(zumi, zumi, browser) as client, ThreadPoolExecutor() as pool:
-        client.put("/preferences", headers=realm.headers(), json={"followUp": "steer"})
         running = pool.submit(_run, client, realm, "Hi", RUN_1)
         assert zumi.called.wait(5)
         due = pool.submit(
-            _run, client, realm, "Tell me the weather", RUN_2, source="schedule"
+            _run,
+            client,
+            realm,
+            "Tell me the weather",
+            RUN_2,
+            source="schedule",
+            followUp="steer",
         )
         _queued(client, realm, RUN_2)
         zumi.answers.set()
