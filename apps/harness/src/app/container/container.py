@@ -3,11 +3,15 @@ from agent_runtime.langgraph import GrpcCheckpointer
 from dependency_injector import containers, providers
 from jwt import PyJWKClient
 from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.agents import load_agents
 from src.core.config import Settings, get_settings
 from src.db import create_engine
 from src.db.engine import psycopg_url
+from src.infrastructure.message_queues import NatsMessageQueue
+from src.shared.outbox.constants import QUEUE_SUBJECTS
+from src.shared.outbox.worker import OutboxWorker
 
 
 def agent_runtime_settings(settings: Settings) -> RuntimeSettings:
@@ -40,6 +44,9 @@ class Container(containers.DeclarativeContainer):
     engine = providers.Singleton(create_engine, settings.provided.database)
     """The engine on the harness's own tables"""
 
+    sessions = providers.Singleton(async_sessionmaker, engine)
+    """Sessions on the harness's own tables"""
+
     runtime_settings = providers.Singleton(agent_runtime_settings, settings)
     """The agent runtime's settings"""
 
@@ -55,6 +62,21 @@ class Container(containers.DeclarativeContainer):
     jwks = providers.Singleton(PyJWKClient, settings.provided.auth.jwks_url)
     """The realm's signing keys, fetched once and again only for an unknown key or
     every five minutes"""
+
+    message_queue = providers.Singleton(NatsMessageQueue, settings.provided.nats)
+    """Where the outbox's messages to other services go"""
+
+    relay = providers.Singleton(
+        OutboxWorker,
+        sessions,
+        QUEUE_SUBJECTS,
+        message_queue.provided.send,
+        heartbeat_s=settings.provided.runs.heartbeat_s,
+        dead_after_s=settings.provided.runs.dead_after_s,
+        look_s=settings.provided.nats.relay_s,
+        retry_s=settings.provided.nats.relay_s,
+    )
+    """Sends the outbox's messages to other services through the message queue"""
 
     executables = providers.List()
     """Agents served over AG-UI; add an agent's container above and its Executable

@@ -64,6 +64,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
     "postgres: needs a Postgres database (ZUMI_HARNESS_TEST_DATABASE_URL)",
+    "nats: needs a NATS server with JetStream (ZUMI_HARNESS_TEST_NATS_URL)",
 ]
 
 [tool.ruff.lint.isort]
@@ -72,6 +73,7 @@ known-first-party = ["src", "tests"]
 [tool.ruff.lint.per-file-ignores]
 "src/app/agui/events.py" = ["BLE001"]
 "src/core/runners/runner.py" = ["BLE001"]
+"src/infrastructure/message_queues/nats.py" = ["BLE001"]
 "src/shared/outbox/worker.py" = ["BLE001"]
 
 [dependency-groups]
