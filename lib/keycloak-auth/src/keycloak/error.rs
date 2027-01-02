@@ -18,3 +18,11 @@ pub enum ExchangeError {
     #[error("the exchange request failed")]
     Http(#[from] reqwest::Error),
 }
+
+#[derive(Debug, thiserror::Error)]
+pub enum ClientTokenError {
+    #[error("Keycloak refused the client credentials with {status}: {body}")]
+    Refused { status: StatusCode, body: String },
+    #[error("the client credentials request failed")]
+    Http(#[from] reqwest::Error),
+}

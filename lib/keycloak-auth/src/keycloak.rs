@@ -1,8 +1,9 @@
+mod client_token;
 pub mod error;
 mod exchange;
 pub mod token;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum_keycloak_auth::{
     instance::{KeycloakAuthInstance, KeycloakConfig},
@@ -12,7 +13,7 @@ use axum_keycloak_auth::{
 use secrecy::SecretString;
 use serde_json::Value;
 
-use crate::{Config, ConfigError};
+use crate::{Config, ConfigError, keycloak::client_token::CachedToken};
 
 pub(crate) type AuthLayer = KeycloakAuthLayer<String, Value>;
 
@@ -41,6 +42,7 @@ pub struct Keycloak {
     token_endpoint: String,
     client_id: String,
     client_secret: SecretString,
+    client_token: Arc<Mutex<Option<CachedToken>>>,
 }
 
 impl Keycloak {
@@ -69,6 +71,7 @@ impl Keycloak {
             token_endpoint,
             client_id: config.client_id,
             client_secret: config.client_secret,
+            client_token: Arc::default(),
         })
     }
 

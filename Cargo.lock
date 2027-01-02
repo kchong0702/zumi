@@ -377,6 +377,7 @@ dependencies = [
  "serde_json",
  "telemetry",
  "tokio",
+ "tokio-util",
  "tower",
  "tower-http",
  "tracing",

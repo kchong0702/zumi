@@ -4,6 +4,7 @@ mod harness;
 mod relay;
 mod validation;
 mod websocket;
+mod zumi_api;
 
 use anyhow::Context;
 use figment::{
@@ -18,6 +19,7 @@ pub use database::Database;
 pub use harness::HarnessServer;
 pub use relay::Relay;
 pub use websocket::WebSocket;
+pub use zumi_api::ZumiApiServer;
 
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +34,8 @@ pub struct Config {
     pub auth: keycloak_auth::Config,
     #[validate(nested)]
     pub harness: HarnessServer,
+    #[validate(nested)]
+    pub zumi_api: ZumiApiServer,
     #[validate(nested)]
     pub relay: Relay,
     #[validate(nested)]
