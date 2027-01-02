@@ -2,11 +2,19 @@ from pathlib import PurePosixPath
 from uuid import UUID
 
 from src.features.experiments.schemas import (
+    ExperimentRunRead,
+    ExperimentRunView,
     ShownExperiment,
     ShownPrediction,
     ThreadExperiment,
 )
-from src.infrastructure.experiments import EXPERIMENTS, experiment_card, rendered
+from src.infrastructure.experiments import (
+    EXPERIMENTS,
+    ExperimentBlockEdited,
+    ExperimentUnrunnable,
+    experiment_card,
+    rendered,
+)
 from src.infrastructure.sources import MEDIA, SOURCES
 
 
@@ -52,3 +60,28 @@ def shown_experiments(
         )
         for card in [None if shown.run is None else experiment_card(shown.run)]
     ]
+
+
+def run_views(runs: list[ExperimentRunRead]) -> list[ExperimentRunView]:
+    """The cards of runs, newest first, each with the files whose code differs from
+    the run before's"""
+    return [
+        ExperimentRunView(
+            **experiment_card(run).model_dump(),
+            changed_files=sorted(
+                path
+                for path in {**before.experiment.files, **run.experiment.files}
+                if before.experiment.files.get(path) != run.experiment.files.get(path)
+            ),
+        )
+        for run, before in zip(runs, [*runs[1:], runs[-1]], strict=True)
+    ]
+
+
+def failure_code(error: Exception) -> str:
+    """Why a run from the app failed, as the app tells it apart"""
+    if isinstance(error, ExperimentBlockEdited):
+        return "result_edited"
+    if isinstance(error, ExperimentUnrunnable):
+        return "not_run"
+    return "wiki_unavailable"

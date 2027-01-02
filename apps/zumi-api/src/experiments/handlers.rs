@@ -2,20 +2,26 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
+    body::Body,
     extract::{
         Path, Query, State,
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
+    http::header::CONTENT_TYPE,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
+use futures_util::StreamExt;
 use keycloak_auth::User;
 use reqwest::{Method, RequestBuilder};
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
     clients::harness::{Error, Harness},
     history::MessagesQuery,
+    preferences::Preferences,
     state::AppState,
 };
 
@@ -61,10 +67,11 @@ async fn experiments(
     ))
 }
 
-fn note_request(
+fn experiment_request(
     harness: &Harness,
     method: Method,
     name: Result<Path<String>, PathRejection>,
+    action: &str,
 ) -> Result<RequestBuilder, Error> {
     let Path(name) = name?;
 
@@ -76,8 +83,55 @@ fn note_request(
     }
 
     Ok(harness
-        .request(method, &format!("experiments/{name}/note"))
+        .request(method, &format!("experiments/{name}{action}"))
         .timeout(harness.answer_timeout()))
+}
+
+async fn experiment(
+    State(harness): State<Arc<Harness>>,
+    user: User,
+    name: Result<Path<String>, PathRejection>,
+) -> Result<Json<ExperimentDetails>, Error> {
+    let request = experiment_request(&harness, Method::GET, name, "")?;
+
+    Ok(Json(
+        harness
+            .send(&user, request)
+            .await
+            .map_err(Error::loading_experiments)?,
+    ))
+}
+
+async fn run_experiment(
+    State(harness): State<Arc<Harness>>,
+    State(preferences): State<Preferences>,
+    State(stopping): State<CancellationToken>,
+    user: User,
+    name: Result<Path<String>, PathRejection>,
+) -> Result<Response, Error> {
+    let request = experiment_request(&harness, Method::POST, name, "/runs")?;
+
+    let settings = preferences
+        .settings(user.id)
+        .await
+        .map_err(|error| Error::from(error).running_experiment())?;
+
+    let request = request
+        .query(&[("dailyLimit", settings.daily_limit)])
+        .timeout(harness.run_timeout());
+
+    let events = harness
+        .response(&user, request)
+        .await
+        .map_err(Error::running_experiment)?
+        .bytes_stream()
+        .take_until(stopping.cancelled_owned());
+
+    Ok((
+        [(CONTENT_TYPE, "text/event-stream")],
+        Body::from_stream(events),
+    )
+        .into_response())
 }
 
 async fn add_to_note(
@@ -87,7 +141,7 @@ async fn add_to_note(
     added: Result<Json<AddToNote>, JsonRejection>,
 ) -> Result<Json<ExperimentDetails>, Error> {
     let Json(added) = added?;
-    let request = note_request(&harness, Method::POST, name)?.json(&added);
+    let request = experiment_request(&harness, Method::POST, name, "/note")?.json(&added);
 
     Ok(Json(
         harness
@@ -104,7 +158,7 @@ async fn undo_add_to_note(
     query: Result<Query<UndoQuery>, QueryRejection>,
 ) -> Result<Json<ExperimentDetails>, Error> {
     let Query(query) = query?;
-    let request = note_request(&harness, Method::DELETE, name)?.query(&query);
+    let request = experiment_request(&harness, Method::DELETE, name, "/note")?.query(&query);
 
     Ok(Json(
         harness
@@ -117,6 +171,8 @@ async fn undo_add_to_note(
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/experiments", get(experiments))
+        .route("/api/experiments/{name}", get(experiment))
+        .route("/api/experiments/{name}/runs", post(run_experiment))
         .route(
             "/api/experiments/{name}/note",
             post(add_to_note).delete(undo_add_to_note),

@@ -2,7 +2,7 @@ mod error;
 
 use std::{sync::Arc, time::Duration};
 
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header::RETRY_AFTER};
 use keycloak_auth::{Keycloak, User};
 use reqwest::Method;
 use serde::{Serialize, de::DeserializeOwned};
@@ -17,6 +17,7 @@ pub(crate) struct Harness {
     url: String,
     audience: String,
     answer_timeout: Duration,
+    run_timeout: Duration,
 }
 
 impl Harness {
@@ -31,6 +32,7 @@ impl Harness {
             url: config.url.as_str().trim_end_matches('/').to_owned(),
             audience: config.audience,
             answer_timeout: config.answer_timeout,
+            run_timeout: config.run_timeout,
         }
     }
 
@@ -42,20 +44,35 @@ impl Harness {
         self.answer_timeout
     }
 
+    pub(crate) fn run_timeout(&self) -> Duration {
+        self.run_timeout
+    }
+
+    pub(crate) async fn response(
+        &self,
+        user: &User,
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, Error> {
+        let token = self.keycloak.exchange(user, &self.audience).await?;
+        let response = request.bearer_auth(token.as_str()).send().await?;
+
+        match response.status() {
+            status if status.is_success() => Ok(response),
+            StatusCode::NOT_FOUND => Err(Error::NotFound),
+            StatusCode::UNPROCESSABLE_ENTITY => Err(Error::Invalid),
+            StatusCode::TOO_MANY_REQUESTS => {
+                Err(Error::Busy(response.headers().get(RETRY_AFTER).cloned()))
+            }
+            status => Err(Error::Refused(status)),
+        }
+    }
+
     pub(crate) async fn send<T: DeserializeOwned>(
         &self,
         user: &User,
         request: reqwest::RequestBuilder,
     ) -> Result<T, Error> {
-        let token = self.keycloak.exchange(user, &self.audience).await?;
-        let response = request.bearer_auth(token.as_str()).send().await?;
-
-        match response.status() {
-            status if status.is_success() => Ok(response.json().await?),
-            StatusCode::NOT_FOUND => Err(Error::NotFound),
-            StatusCode::UNPROCESSABLE_ENTITY => Err(Error::Invalid),
-            status => Err(Error::Refused(status)),
-        }
+        Ok(self.response(user, request).await?.json().await?)
     }
 
     pub(crate) async fn get<T: DeserializeOwned>(
