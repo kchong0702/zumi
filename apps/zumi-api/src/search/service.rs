@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::de::DeserializeOwned;
 
-use crate::config::{self, Provider, Site};
+use crate::config::{self, Provider, RerankApi, Site};
 
 use super::{
     arxiv, brave,
-    domain::{Found, Hit},
+    domain::{Found, Hit, Tried},
     error::Failure,
     exa, github, openalex,
     rerank::Reranker,
@@ -113,7 +113,13 @@ impl Search {
         }
     }
 
-    async fn ranked(&self, query: &str, hits: Vec<Hit>, count: u8) -> Vec<Hit> {
+    async fn ranked(
+        &self,
+        query: &str,
+        hits: Vec<Hit>,
+        count: u8,
+        tried: &mut Vec<Tried>,
+    ) -> Vec<Hit> {
         let rerank = &self.reranker.config;
         let mut seen = HashSet::new();
 
@@ -131,12 +137,21 @@ impl Search {
                 })
                 .collect();
 
-            match self
+            let ranked = self
                 .reranker
                 .ranked(query, &texts)
                 .await
-                .map_err(reqwest::Error::without_url)
-            {
+                .map_err(reqwest::Error::without_url);
+
+            if matches!(rerank.api, RerankApi::Cohere) {
+                tried.push(Tried {
+                    provider: "cohere",
+                    failed: ranked.is_err(),
+                    results: texts.len(),
+                });
+            }
+
+            match ranked {
                 Ok(order) => {
                     let mut unranked: Vec<Option<Hit>> = hits.into_iter().map(Some).collect();
 
@@ -195,7 +210,16 @@ impl Search {
         for &provider in &self.config.priority {
             match self.ask(provider, query, asked).await {
                 Ok(hits) => {
-                    return Ok(Found::new(provider, self.ranked(query, hits, count).await));
+                    let mut tried = Tried::failures(&failures);
+                    tried.push(Tried {
+                        provider: provider.name(),
+                        failed: false,
+                        results: hits.len(),
+                    });
+
+                    let results = self.ranked(query, hits, count, &mut tried).await;
+
+                    return Ok(Found::new(provider, results, tried));
                 }
                 Err(failure) => {
                     tracing::warn!(

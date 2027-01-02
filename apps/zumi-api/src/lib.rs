@@ -22,6 +22,7 @@ mod sources;
 mod state;
 mod tls;
 mod uploads;
+mod usage;
 mod vault;
 mod wiki;
 

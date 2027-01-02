@@ -12,5 +12,6 @@ mod stack_overflow;
 mod tavily;
 mod wikipedia;
 
+pub(crate) use domain::Tried;
 pub(crate) use rerank::Reranker;
 pub(crate) use service::Search;

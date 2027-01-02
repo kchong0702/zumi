@@ -21,6 +21,7 @@ flowchart LR
   app -- "GET /api/marketplace, PUT, DELETE /api/marketplace/{id}, POST /api/marketplace/{id}/authorization, app token" --> marketplace
   app -- "GET /api/topics, GET /api/quizzes, POST /api/quizzes/{id}/answers, app token" --> learner
   app -- "GET /api/approvals, GET and DELETE /api/approvals/always-allowed, app token" --> approvals
+  app -- "GET /api/usage, app token" --> usage
   subgraph api[Zumi API]
     auth[auth]
     history[history]
@@ -30,6 +31,10 @@ flowchart LR
     wiki -- "a note's sources" --> history
     learner[learner] --> history
     approvals[approvals] --> history
+    approvals -- "always-allowed tools" --> preferences[preferences]
+    schedules -- "the run's settings" --> preferences
+    refreshes -- "the run's settings" --> preferences
+    usage[usage] --> history
     mcp -- "schedule tools" --> schedules[schedules]
     mcp -- "the user's skills and connected items" --> marketplace[marketplace]
     mcp -- "a fresh access token" --> connections[connections]
@@ -50,7 +55,7 @@ flowchart LR
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET, POST /threads, POST /runs, GET /runs/{id}, GET /threads/{id}/messages, GET /deep-research, GET, PUT /preferences, GET /sources, GET /experiments, /experiments/{name}, POST /experiments/{name}/runs, POST, DELETE /experiments/{name}/note, GET /learner/topics, GET /learner/quizzes, POST /learner/quizzes/{id}/answers" --> harness
+  history -- "GET, POST /threads, POST /runs, GET /runs/{id}, GET /threads/{id}/messages, GET /deep-research, GET /usage, GET /sources, GET /experiments, /experiments/{name}, POST /experiments/{name}/runs, POST, DELETE /experiments/{name}/note, GET /learner/topics, GET /learner/quizzes, POST /learner/quizzes/{id}/answers" --> harness
   search -- "the providers in [search] priority" --> web[search providers]
   search -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
   wiki -- "admin API: repos, accounts, tokens, files" --> gitea[(Gitea: one private repo per user)]
@@ -71,38 +76,39 @@ flowchart LR
 
 The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                                                    |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | The binary: reads `.env`, loads the config, starts telemetry and runs `cli`                                                              |
-| `cli`           | `Cli`: reads a command, `migrate` or `delete-old-wiki-tokens`, and runs it, or serves without one                                        |
-| `lib.rs`        | The module list and the public names                                                                                                     |
-| `server`        | Builds the state and the router, starts the background loops, listens on `[app]`, serves and stops cleanly, letting open requests finish |
-| `background`    | `Background`: the tasks that run outside a request, and the signal that stops the loops among them                                       |
-| `router`        | `router()`, which mounts each feature's routes on `AppState`, under `/health` and `/api`                                                 |
-| `state`         | `AppState`: builds what the features share; a handler takes only the part it needs                                                       |
-| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                                     |
-| `telemetry`     | The workspace crate for logs, traces and metrics                                                                                         |
-| `tls`           | The TLS provider that every `reqwest` 0.13 client needs, set before the first one is built                                               |
-| `db`            | `connect`, the pool on the `zumi_api` schema, and `migrate`, which creates the schema and applies the embedded migrations                |
-| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                            |
-| `clients`       | `clients::harness` calls the harness and answers its `Error`; `clients::storage` is the private S3 bucket of `sources` and `uploads`     |
-| `domain`        | The types several modules share: `ThreadKind`, `Thread`, `NewThread`, `ApprovalMode`, `FollowUp` and a run's `Settings`                  |
-| `history`       | The thread, chat history and deep research routes and their wire types                                                                   |
-| `preferences`   | The user's preferences and always-allowed tools in `preferences`, their routes, and the settings each run gets                           |
-| `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `clients::harness`                                             |
-| `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `clients::harness`                         |
-| `approvals`     | The approval list, sent to the harness through `clients::harness`, and the always-allowed routes, served from `preferences`              |
-| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools, connected and memory tools and the rerun dedupe                                  |
-| `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                                       |
-| `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
-| `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                                                 |
-| `uploads`       | The files users attach in the chat: keeping, opening and deleting one, and handing it to a run of its user                               |
-| `schedules`     | The user's scheduled jobs: their routes, when each runs next, and the loop that starts the due ones                                      |
-| `refreshes`     | `Refreshes`, which reads `citations.refresh` from NATS and starts a run for each changed source a user cites                             |
-| `marketplace`   | The catalog of skills and MCP servers, what each user installed or connected, and the skills their runs get                              |
-| `connections`   | The accounts users connect: one adapter file per provider, their encrypted tokens and refreshing them                                    |
-| `vault`         | The encryption of offline tokens and connected accounts' tokens                                                                          |
-| `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness                             |
+| Module          | Holds                                                                                                                                           |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`       | The binary: reads `.env`, loads the config, starts telemetry and runs `cli`                                                                     |
+| `cli`           | `Cli`: reads a command, `migrate` or `delete-old-wiki-tokens`, and runs it, or serves without one                                               |
+| `lib.rs`        | The module list and the public names                                                                                                            |
+| `server`        | Builds the state and the router, starts the background loops, listens on `[app]`, serves and stops cleanly, letting open requests finish        |
+| `background`    | `Background`: the tasks that run outside a request, and the signal that stops the loops among them                                              |
+| `router`        | `router()`, which mounts each feature's routes on `AppState`, under `/health` and `/api`                                                        |
+| `state`         | `AppState`: builds what the features share; a handler takes only the part it needs                                                              |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                                            |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                                                                |
+| `tls`           | The TLS provider that every `reqwest` 0.13 client needs, set before the first one is built                                                      |
+| `db`            | `connect`, the pool on the `zumi_api` schema, and `migrate`, which creates the schema and applies the embedded migrations                       |
+| `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                                   |
+| `clients`       | `clients::harness` calls the harness and answers its `Error`; `clients::storage` is the private S3 bucket of `sources` and `uploads`            |
+| `domain`        | The types several modules share: `ThreadKind`, `Thread`, `NewThread`, `ApprovalMode`, `FollowUp` and a run's `Settings`                         |
+| `history`       | The thread, chat history and deep research routes and their wire types                                                                          |
+| `preferences`   | The user's preferences and always-allowed tools in `preferences`, their routes, the channel service's two routes and the settings each run gets |
+| `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `clients::harness`                                                    |
+| `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `clients::harness`                                |
+| `approvals`     | The approval list, sent to the harness through `clients::harness`, and the always-allowed routes, served from `preferences`                     |
+| `usage`         | The usage route, sent to the harness through `clients::harness`                                                                                 |
+| `mcp`           | The MCP server at `/api/mcp`: its run check, its tools, connected and memory tools and the rerun dedupe                                         |
+| `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                                              |
+| `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                                  |
+| `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                                                        |
+| `uploads`       | The files users attach in the chat: keeping, opening and deleting one, and handing it to a run of its user                                      |
+| `schedules`     | The user's scheduled jobs: their routes, when each runs next, and the loop that starts the due ones                                             |
+| `refreshes`     | `Refreshes`, which reads `citations.refresh` from NATS and starts a run for each changed source a user cites                                    |
+| `marketplace`   | The catalog of skills and MCP servers, what each user installed or connected, and the skills their runs get                                     |
+| `connections`   | The accounts users connect: one adapter file per provider, their encrypted tokens and refreshing them                                           |
+| `vault`         | The encryption of offline tokens and connected accounts' tokens                                                                                 |
+| `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness                                    |
 
 ## Libraries
 
@@ -138,22 +144,19 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
 The harness is the only store of threads, messages and deep research. The Zumi API keeps no copy: each request is checked, exchanged and sent on.
 
-| Route                                   | Query or body                        | Harness route                       |
-| --------------------------------------- | ------------------------------------ | ----------------------------------- |
-| `GET /api/threads`                      | `kind`, `subject`, `limit`, `offset` | `GET /threads`                      |
-| `POST /api/threads`                     | `{"kind","subject"}`                 | `POST /threads`                     |
-| `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit` | `GET /threads/{thread_id}/messages` |
-| `GET /api/deep-research`                | none                                 | `GET /deep-research`                |
-
-| `PUT /api/preferences` | `{"followUp"}`, `{"approvals"}` or both | `PUT /preferences` |
-| `GET /health` | none; answers `{"status":"ok","version"}` | none |
+| Route                                   | Query or body                             | Harness route                       |
+| --------------------------------------- | ----------------------------------------- | ----------------------------------- |
+| `GET /api/threads`                      | `kind`, `subject`, `limit`, `offset`      | `GET /threads`                      |
+| `POST /api/threads`                     | `{"kind","subject"}`                      | `POST /threads`                     |
+| `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit`      | `GET /threads/{thread_id}/messages` |
+| `GET /api/deep-research`                | none                                      | `GET /deep-research`                |
+| `GET /health`                           | none; answers `{"status":"ok","version"}` | none                                |
 
 - **Threads.** A page of the user's threads, newest first: `[{"id","kind","subject","createdAt"}]`, where `kind` is one of the harness's thread kinds: `general` (the user's one chat with Zumi), `note` (their one chat about a wiki folder, its `subject`), `research` (one deep research job) or `background` (a hidden thread for work done without them, its `subject`, such as `source_refresh`). `subject` is null on the other kinds. The harness pages with `limit` (default 50, 1 to 100) and `offset`.
 - **Opening a thread.** `POST` with `{"kind":"general"}` or `{"kind":"note","subject":"Kubernetes"}` answers 200 with the thread, `{"id","kind","subject","createdAt"}`, made on first use. Asking again for `general` or the same subject answers the same thread. The `id` is the `threadId` the app sends the channel service with each message.
 - **Messages.** The latest messages of one thread, oldest first: `[{"id","runId","role","content","scheduled","createdAt"}]`, where `role` is `user` or `assistant`, `content` is the text, or for a user message with pictures or files the list of AG-UI content parts, passed on as the harness sends it, and `scheduled` is true on a user message a [scheduled job](#scheduled-jobs) sent. To page back, send the oldest message's `createdAt` as `before`.
 - **Deep research.** The user's deep research that waits for their OK on its plan or is going on, newest first: `[{"threadId","runId","status","question","elapsedS","steps":[{"question","status"}],"round","maxRounds","note","interruptId"}]`. `status` is `awaiting_approval`, `registering`, `pending` or `running`, and a step's `status` is `open`, `answered` or `not_found`. `steps`, `round`, `maxRounds` and `note` are null until the plan is written, and `round` is 0 until the research starts. `elapsedS` counts from the user's question. `interruptId` is set while the plan waits: the app sends it to the channel service with the user's decision. The harness reads the list from its tables on every call, so it is right after the app or a service restarts.
-- **Preferences.** The user's preferences, one set for every chat: `{"followUp","approvals"}`, where `followUp` is `queue` (the default, where a message sent while a run is busy waits for the run to end) or `steer` (where it joins the run before its next model call), and `approvals` is `ask` (where Zumi asks before every action), `auto` (the default, where a checker decides which actions it asks about) or `always_approve` (where it asks only about what it always asks about, such as deleting an event). `PUT` saves those it is given and answers them all.
-- **Query and body.** The service parses the query or body into types and sends only the fields the app sent. A query or body it can't parse, such as an unknown `kind` or `followUp`, is 422. The harness checks the ranges, such as `limit`, whether an agent runs on the `kind` and whether the `subject` is allowed, and its 422 is passed on as 422.
+- **Query and body.** The service parses the query or body into types and sends only the fields the app sent. A query or body it can't parse, such as an unknown `kind`, is 422. The harness checks the ranges, such as `limit`, whether an agent runs on the `kind` and whether the `subject` is allowed, and its 422 is passed on as 422.
 
 Errors are JSON `{"code","message"}` with a fixed message, never the harness's text, except the 401s the `keycloak-auth` extractor sends before a handler runs. The app signs in again on any 401:
 
@@ -208,7 +211,7 @@ What the user knows is the harness's learner model. The service checks, exchange
 
 - **Topics.** Every topic the user has a level in: `[{"topic","level"}]`, where `level` is `new`, `claimed`, `known` or `fading`. The wiki doesn't record which topic a note is about, so the app shows the level of the topic named like the note's title or file name, ignoring case, and `new` without one.
 - **Quizzes.** The quizzes and check questions written in one chat, oldest first: `[{"id","runId","topic","check","questions":[{"question","options","answer"}],"level"}]`. `check` is true for one optional question after an answer. `options` is empty for an open question. `answer` is null until the user answers, then `{"choice","text","right","reason"}`, so the right answer of an unanswered question never leaves the harness. `level` is null until every question has an answer, then the level the result gave the topic.
-- **Quiz answers.** Records answers given outside a run, one or more at a time, and answers `[{"question","right","reason"}]`. A choice question takes the option as `choice`, and an open one the user's words as `text`, which a model marks, so the call may take up to `[harness] answer_timeout`, 60 seconds. `question` and `choice` count from 1. The topic's level changes once the quiz's last question is answered.
+- **Quiz answers.** Records answers given outside a run, one or more at a time, and answers `[{"question","right","reason"}]`. A choice question takes the option as `choice`, and an open one the user's words as `text`, which a model marks, so the call may take up to `[harness] answer_timeout`, 60 seconds. `question` and `choice` count from 1. The service sends the harness the user's daily limit, from their [preferences](#preferences), as the query `dailyLimit`, and at it answers with an open one among them are refused, none recorded. The topic's level changes once the quiz's last question is answered.
 
 Errors are those of [chat history](#chat-history), with these besides:
 
@@ -216,9 +219,11 @@ Errors are those of [chat history](#chat-history), with these besides:
 | ------ | ---------------------- | ------------------------------------------------- |
 | 404    | `not_found`            | An unknown quiz or another user's                 |
 | 409    | `already_answered`     | The user already answered one of the questions    |
+| 402    | `daily_limit_reached`  | An open answer at the user's daily limit          |
 | 502    | `topics_not_loaded`    | The exchange or the harness failed on the topics  |
 | 502    | `quizzes_not_loaded`   | The exchange or the harness failed on the quizzes |
 | 502    | `answers_not_recorded` | The exchange or the harness failed on the answers |
+| 503    | `answers_not_recorded` | The user's daily limit couldn't be read           |
 
 ## Approvals
 
@@ -231,9 +236,22 @@ The harness keeps each action Zumi asked the user about. The app answers one thr
 | `DELETE /api/approvals/always-allowed/{tool}` | none                          | none, from `preferences` |
 
 - **Approvals.** The actions that belong to one page of a chat's messages, oldest first. `before` and `limit` name the page as for the [messages](#chat-history), so each page of messages brings its own, and one that waits is on the newest: `[{"id","runId","threadId","status","card"}]`. `card` is the A2UI message that shows the action, passed on as the harness made it, and null when the app can't draw it. The app's `A2UI-Renderer-Capabilities` header, which says what it can draw, goes to the harness too (see its [approvals](../../../harness/docs/architecture/overview.md#approvals)). `status` is `waiting` while it needs the user, `allowed`, `denied`, `replaced` or `expired` once settled, and `auto` or `always` for one that ran without asking: `always` since the user always allows its tool, `auto` by the checker or the user's mode.
-- **Always allowed.** The names of the tools that no longer ask, such as `gmail_send_message`, from the user's `always_allowed_tools`. `DELETE` makes one ask again and answers those left. A name with anything but letters, digits, `_` and `-` is 404 before Postgres is asked. Nothing adds a tool yet: the app's `always_allow` answer goes to the harness through the channel service, not through this service.
+- **Always allowed.** The names of the tools that no longer ask, such as `gmail_send_message`, from the user's `always_allowed_tools`. `DELETE` makes one ask again and answers those left. A name with anything but letters, digits, `_` and `-` is 404 before Postgres is asked. The app's `always_allow` answer goes to the harness through the channel service, which then adds the tool with [`PUT /api/users/{userId}/always-allowed/{tool}`](#preferences).
 
 Errors are those of [chat history](#chat-history), with 502 `approvals_not_loaded` when the approvals can't be loaded, and 503 `approvals_not_loaded` when the always-allowed tools can't be read and 503 `always_allowed_not_changed` when one can't be turned off, while Postgres can't be reached.
+
+## Usage
+
+`GET /api/usage` answers what the user's runs used and cost in the last 30 UTC days, today included, for the app's Usage page. It takes no query. The harness adds it up on each request (its `GET /usage`); the service checks, exchanges and sends the request on as for chat history, and keeps no copy: `{"days","models","tools","topRuns","defaultDailyLimit","currency"}`, where the service adds `defaultDailyLimit` itself.
+
+- **Days.** `[{"day","runs","cost"}]`, one for every day, oldest first, `day` such as `2026-12-26`.
+- **Models.** `[{"agent","model","tokens","cost"}]`, most expensive first. `tokens` is input and output together, and `model` is null when the harness doesn't know it.
+- **Tools.** `[{"tool","provider","calls","failures","cost"}]`, most expensive first. `provider` is null for a tool that reports none, and `cost` is null for one without a price.
+- **Top runs.** `[{"runId","threadId","kind","question","finishedAt","tokens","cost"}]`, the 5 most expensive runs that still exist. `question` is the user's text, null for a run without one.
+- **Default limit.** `defaultDailyLimit` is `[preferences] default_daily_limit`, the limit of a user who set none, the one default: a daily limit the user set is in the [preferences](#preferences), and every run, quiz answer and experiment run the service sends the harness carries the user's limit, or this default when they set none.
+- **Currency.** `currency`, such as `USD`, is the one of every amount here and of the limits.
+
+Errors are those of [chat history](#chat-history), with 502 `usage_not_loaded` when the usage can't be loaded.
 
 ## Experiments
 
@@ -262,6 +280,7 @@ Errors are those of [chat history](#chat-history), with these besides:
 
 | Status | `code`                   | When                                                                                             |
 | ------ | ------------------------ | ------------------------------------------------------------------------------------------------ |
+| 402    | `daily_limit_reached`    | A run at the user's daily limit                                                                  |
 | 404    | `not_found`              | An unknown experiment, result or note, or another user's                                         |
 | 404    | `not_found`              | A save to a file that doesn't exist or outside the experiment's folder                           |
 | 409    | `result_edited`          | The user changed the result in the note, so nothing was changed                                  |
@@ -538,9 +557,9 @@ The MCP server serves MCP over streamable HTTP at `POST /api/mcp`, with `rmcp`. 
 - **Scopes.** Each MCP tool needs a scope in the run token's `scope` claim: `web_search` needs `search`, the four schedule tools need `schedule`, and the tools of the user's connected items and of their [memory](#memory) need `connections`. `tools/list` holds only the tools the run's token may call. A call without the scope is the JSON-RPC error `-32600` "This run may not use the tool." A tool with no scope listed can't be called at all.
 - **Hosts.** The MCP server answers only the `Host` values in `[mcp] allowed_hosts`, as `rmcp` checks against DNS rebinding, and 403 to any other. In Docker Compose that list adds `zumi-api`, the name the harness reaches it by.
 - **Read or write.** Each tool says whether it only reads with MCP's `readOnlyHint` annotation. The harness offers only the tools marked read-only, and Zumi the others too, each of which it asks the user about first when it matters (see the harness's [approvals](../../../harness/docs/architecture/overview.md#approvals)).
-- **Names.** The MCP server's own tools, such as `web_search`, have no prefix. The tools of a user's connected items are named by the item's catalog id, such as `gmail_search_threads` and `google_calendar_list_events`. The service doesn't start with a catalog in which two of those names, or one of them and one of the MCP server's own, are the same.
+- **Names.** The MCP server's own tools, such as `web_search`, have no prefix. The tools of a user's connected items are named by the item's catalog id, such as `gmail_search_threads` and `google_calendar_list_events`. The service doesn't start with a catalog in which two of those names, or one of them and one of the MCP server's own, are the same. An id can't be read back from a name exactly, so each connected item's tool also has the id in its `_meta` under `com.zumi/marketplace-item`, by which the harness leaves out the tools of an item the user switched off. The MCP server's own tools have none. The memory tools are named `hindsight_` and Hindsight's name, such as `hindsight_recall`, and have none either.
 - **Errors.** A call the MCP server can't take is a JSON-RPC error with a fixed message: `-32602` for an argument out of range, such as `count must be from 1 to 10`, and `-32603` with "The MCP server could not run the tool. Try again." when the call carries no verified user or the result can't be encoded. The cause goes only to the logs. A tool that ran and failed, such as a search every provider failed, answers a result with `isError: true` instead.
-- **Provider.** A tool that asks an outside service returns `structuredContent` with `provider`, the service that answered, which the harness records in its tool usage.
+- **Provider.** A tool that asks an outside service returns `structuredContent` with `provider`, the service that answered, which the harness records in its tool usage. `web_search` also lists every service it asked in `tried` (see [Web search](#web-search)).
 
 ### Connected items
 
@@ -642,7 +661,7 @@ sequenceDiagram
     R-->>P: a score for each, or a failure that keeps the provider's order
     P->>D: store (user, call id, web_search, result)
   end
-  P-->>H: CallToolResult: text, structuredContent.provider
+  P-->>H: CallToolResult: text, structuredContent.provider and tried
 ```
 
 ### Web search
@@ -673,7 +692,7 @@ The model is `BAAI/bge-reranker-v2-m3`, a cross-encoder that reads the query and
 
 `[search] timeout` (4s) bounds each request to a provider, from connecting to the last byte, the public sites' included. The providers before the public sites are asked in turn and the public sites at once, so with the checked-in order a search takes at most five timeouts, 20s, then `[rerank] timeout` (5s), and a call with an `Idempotency-Key` adds at most two `[database] acquire_timeout` waits, 29s in all. Keep that under the harness's `[mcp] timeout_s` (30s), its longest wait on the MCP server, or the harness gives up on a search that would still have answered.
 
-The answer's text, for the model, starts with the query and the provider, then lists each result with its title, URL, its site for the public sites, and its `Snippet`, cut at `[search] max_text_chars` (500) characters, shorter than what the reranker reads. SearXNG's provider line says its results are fallback quality. `structuredContent` holds `provider` (`exa`, `tavily`, `brave`, `searxng` or `public_sites`), `fallbackQuality`, true only for SearXNG, and `results`, each with `title`, `url`, `text` and, from the public sites, `site`.
+The answer's text, for the model, starts with the query and the provider, then lists each result with its title, URL, its site for the public sites, and its `Snippet`, cut at `[search] max_text_chars` (500) characters, shorter than what the reranker reads. SearXNG's provider line says its results are fallback quality. `structuredContent` holds `provider` (`exa`, `tavily`, `brave`, `searxng` or `public_sites`), `fallbackQuality`, true only for SearXNG, `results`, each with `title`, `url`, `text` and, from the public sites, `site`, and `tried`, every service the search asked, which the harness counts and prices: each with its `provider`, whether it `failed`, and how many `results` it returned, before repeated URLs were dropped. A provider without a key or URL was never asked, so it isn't in it. The reranker is the last, as `cohere`, when `[rerank] api` is `cohere`, with the number of results it was sent; TEI is self-hosted and costs nothing, so it is left out. A search every provider failed holds only `tried`.
 
 The Exa, Tavily and Brave keys are the only search credentials, and they live in the Zumi API's environment as `ZUMI_API_SEARCH__PROVIDERS__EXA__API_KEY`, `ZUMI_API_SEARCH__PROVIDERS__TAVILY__API_KEY` and `ZUMI_API_SEARCH__PROVIDERS__BRAVE__API_KEY`; the harness holds none.
 

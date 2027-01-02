@@ -678,6 +678,7 @@ impl FakeHarness {
                 post(learner_or_sources).delete(learner_or_sources),
             )
             .route("/sources", get(learner_or_sources))
+            .route("/usage", get(learner_or_sources))
             .route("/approvals", get(learner_or_sources))
             .route("/approvals/always-allowed", get(learner_or_sources))
             .route(
