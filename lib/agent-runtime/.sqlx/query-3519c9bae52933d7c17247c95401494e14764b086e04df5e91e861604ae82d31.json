@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT b.channel, b.version, b.type AS kind, b.blob\n            FROM checkpoint_blobs b\n            JOIN unnest($3::text[], $4::text[]) AS p (channel, version)\n                ON b.channel = p.channel AND b.version = p.version\n            WHERE b.thread_id = $1 AND b.checkpoint_ns = $2 AND b.type <> 'empty'\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "channel",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_blobs",
+            "name": "channel"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_blobs",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_blobs",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "blob",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "checkpoint_blobs",
+            "name": "blob"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "3519c9bae52933d7c17247c95401494e14764b086e04df5e91e861604ae82d31"
+}

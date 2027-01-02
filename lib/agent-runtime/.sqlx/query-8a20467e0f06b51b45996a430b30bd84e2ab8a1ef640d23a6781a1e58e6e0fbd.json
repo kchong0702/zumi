@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT t.status AS \"status: ThreadStatus\",\n                (\n                    SELECT r.id FROM runs r\n                    WHERE r.thread_id = t.id AND r.status IN ('pending', 'running')\n                ) AS \"active_run_id: RunId\"\n            FROM threads t\n            WHERE t.id = $1\n            FOR SHARE OF t\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status: ThreadStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "threads",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "active_run_id: RunId",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "8a20467e0f06b51b45996a430b30bd84e2ab8a1ef640d23a6781a1e58e6e0fbd"
+}

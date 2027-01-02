@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package agent_runtime.worker.v1;
+
+import "agent_runtime/checkpoint/v1/checkpoint.proto";
+import "agent_runtime/checkpoint/v1/write.proto";
+import "agent_runtime/run/v1/run.proto";
+import "agent_runtime/worker/v1/dispatch.proto";
+import "google/protobuf/duration.proto";
+
+message DispatchRequest {
+  oneof message {
+    AcquireRun acquire_run = 1;
+    StopWaiting stop_waiting = 2;
+
+    PublishEvents publish_events = 3;
+    agent_runtime.checkpoint.v1.PutCheckpoint put_checkpoint = 4;
+    agent_runtime.checkpoint.v1.PutWrites put_writes = 5;
+    TakeSteers take_steers = 6;
+
+    ReleaseRun release_run = 7;
+  }
+}
+
+message DispatchResponse {
+  oneof message {
+    RunAcquired run_acquired = 1;
+    WaitingStopped waiting_stopped = 2;
+
+    CheckpointSaved checkpoint_saved = 3;
+    WritesSaved writes_saved = 4;
+    SteersTaken steers_taken = 5;
+
+    RunReleased run_released = 6;
+
+    CancelRequested cancel_requested = 7;
+    RunLost run_lost = 8;
+  }
+}
+
+message PullEndedRunsRequest {
+  repeated string graph_ids = 1;
+  int32 limit = 2;
+  google.protobuf.Duration wait = 3;
+}
+
+message PullEndedRunsResponse {
+  repeated agent_runtime.run.v1.Run runs = 1;
+  google.protobuf.Duration ack_deadline = 2;
+}
+
+message AcknowledgeEndedRunsRequest {
+  repeated string run_ids = 1;
+}
+
+message AcknowledgeEndedRunsResponse {}
+
+service WorkerService {
+  rpc Dispatch(stream DispatchRequest) returns (stream DispatchResponse);
+  rpc PullEndedRuns(PullEndedRunsRequest) returns (PullEndedRunsResponse);
+  rpc AcknowledgeEndedRuns(AcknowledgeEndedRunsRequest) returns (AcknowledgeEndedRunsResponse);
+}

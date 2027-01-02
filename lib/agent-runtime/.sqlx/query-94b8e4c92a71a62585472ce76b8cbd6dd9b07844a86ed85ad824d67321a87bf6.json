@@ -1,0 +1,228 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT r.id AS \"id: RunId\", r.thread_id AS \"thread_id: ThreadId\", r.graph_id,\n                r.status AS \"status: RunStatus\",\n                r.multitask_strategy AS \"multitask_strategy: MultitaskStrategy\", r.yields,\n                r.attempt, r.drains, r.cancel_reason AS \"cancel_reason: CancelReason\",\n                r.error_code, r.error, r.result, r.taken_by AS \"taken_by: RunId\", r.traceparent,\n                r.created_at, r.started_at, r.ended_at\n            FROM runs r\n            JOIN threads t ON t.id = r.thread_id\n            WHERE t.status <> 'deleted'\n                AND (cardinality($1::uuid[]) = 0 OR r.thread_id = ANY($1))\n                AND (cardinality($2::uuid[]) = 0 OR r.id = ANY($2))\n                AND (cardinality($3::text[]) = 0 OR r.status = ANY($3))\n                AND (cardinality($4::text[]) = 0 OR r.graph_id = ANY($4))\n                AND ($5::timestamptz IS NULL OR r.created_at < $5)\n                AND ($6::timestamptz IS NULL OR (r.created_at, r.id) < ($6, $7))\n                AND (NOT $8 OR NOT EXISTS (\n                    SELECT 1 FROM runs newer\n                    WHERE newer.thread_id = r.thread_id\n                        AND (newer.created_at, newer.id) > (r.created_at, r.id)\n                ))\n            ORDER BY r.created_at DESC, r.id DESC\n            LIMIT $9\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: RunId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "thread_id: ThreadId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "thread_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "graph_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "graph_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "status: RunStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "multitask_strategy: MultitaskStrategy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "multitask_strategy"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "yields",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "yields"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "drains",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "drains"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "cancel_reason: CancelReason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "cancel_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "error_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "error_code"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "error"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "result",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "taken_by: RunId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "taken_by"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "traceparent",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "traceparent"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "ended_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "ended_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "Timestamptz",
+        "Timestamptz",
+        "Uuid",
+        "Bool",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "94b8e4c92a71a62585472ce76b8cbd6dd9b07844a86ed85ad824d67321a87bf6"
+}

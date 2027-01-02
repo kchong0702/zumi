@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT id AS \"id: RunId\", graph_id,\n                multitask_strategy AS \"multitask_strategy: MultitaskStrategy\"\n            FROM runs\n            WHERE thread_id = $1 AND status = 'queued'\n            ORDER BY multitask_strategy = 'interrupt' DESC, yields, created_at, id\n            LIMIT 1\n            FOR NO KEY UPDATE\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: RunId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "graph_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "graph_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "multitask_strategy: MultitaskStrategy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "multitask_strategy"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bb4c951e4e49a3fde8e702f12d46d3a13c8fb8944d71c1e578a9e5a805435d40"
+}

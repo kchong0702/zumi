@@ -1,0 +1,116 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT thread_id AS \"thread_id: ThreadId\", checkpoint_ns, checkpoint_id,\n                parent_checkpoint_id, type AS kind, checkpoint, channel_versions, metadata\n            FROM checkpoints c\n            WHERE ($1::uuid IS NULL OR c.thread_id = $1)\n                AND ($2::text IS NULL OR c.checkpoint_ns = $2)\n                AND ($3::jsonb IS NULL OR c.metadata @> $3)\n                AND ($4::text IS NULL OR c.seq < (\n                    SELECT min(b.seq) FROM checkpoints b\n                    WHERE b.checkpoint_id = $4\n                        AND ($1::uuid IS NULL OR b.thread_id = $1)\n                        AND ($2::text IS NULL OR b.checkpoint_ns = $2)\n                ))\n            ORDER BY c.seq DESC\n            LIMIT $5\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "thread_id: ThreadId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checkpoints",
+            "name": "thread_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "checkpoint_ns",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoints",
+            "name": "checkpoint_ns"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "checkpoint_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoints",
+            "name": "checkpoint_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "parent_checkpoint_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoints",
+            "name": "parent_checkpoint_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checkpoints",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "checkpoint",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "checkpoints",
+            "name": "checkpoint"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "channel_versions",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "checkpoints",
+            "name": "channel_versions"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "metadata",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "checkpoints",
+            "name": "metadata"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Jsonb",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b3828a0e9955c2af3ce63c8218517af78f76761f4a0f1d175bcbff804d091ef6"
+}

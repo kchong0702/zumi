@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT FROM pg_notify(current_schema() || '.' || $1, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6d30d7a705e7c61d9d06b8e5f9e19463ca6ca24c203c3e090fd82b610f3415f9"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET status = 'pending', heartbeat_at = NULL, drains = drains + $2 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bc665719e2c9d6b3ab387e5f628c19becf0bda6b320d4d0c73a03fbb6ec51efd"
+}

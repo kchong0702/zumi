@@ -1,0 +1,40 @@
+[server]
+env = "dev"
+socket = "/tmp/agent-runtime.sock"
+exit_with_parent = true
+shutdown_timeout = "10s"
+max_message_size = 67_108_864
+
+[observability]
+service_name = "agent-runtime"
+log_level = "info"
+log_format = "json"
+tracing_enabled = false
+trace_level = "info"
+metrics_enabled = false
+otlp_endpoint = "http://localhost:4318"
+
+[database]
+schema_name = "agent_runtime"
+max_connections = 10
+acquire_timeout = "2s"
+statement_timeout = "30s"
+keepalive_idle = "10s"
+
+[leases]
+heartbeat = "10s"
+dead_after = "30s"
+sweep_interval = "15s"
+max_attempts = 3
+max_drains = 50
+cancel_grace = "30s"
+
+[streams]
+poll_interval = "5s"
+batch_size = 64
+batch_bytes = 4_194_304
+batch_linger = "50ms"
+events_retention = "7d"
+
+[worker]
+ack_deadline = "60s"

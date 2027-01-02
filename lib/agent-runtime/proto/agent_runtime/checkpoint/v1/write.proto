@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package agent_runtime.checkpoint.v1;
+
+message Write {
+  int32 idx = 1;
+  string channel = 2;
+  string type = 3;
+  bytes value = 4;
+}
+
+message PendingWrite {
+  string task_id = 1;
+  string channel = 2;
+  string type = 3;
+  bytes value = 4;
+}
+
+message PutWrites {
+  string checkpoint_ns = 1;
+  string checkpoint_id = 2;
+  string task_id = 3;
+  string task_path = 4;
+  repeated Write writes = 5;
+  bool replace = 6;
+}

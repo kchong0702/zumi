@@ -1,0 +1,69 @@
+# agent-runtime
+
+The agent runtime is the Rust core that keeps the Zumi harness's runs. It holds each thread's run queue, the notices that a run ended, and the LangGraph checkpoints, all in Postgres. The harness starts it as a child process and calls it over gRPC on a private Unix socket.
+
+It serves `RunService`, `ThreadService`, `CheckpointService`, `WorkerService` and `grpc.health.v1.Health`.
+
+- [Architecture](docs/architecture/overview.md): the services, the tables, how a run moves through the queue, dispatch, streams and the checkpoints.
+- [Getting started](docs/development/getting-started.md): running it locally, migrations and checks.
+
+```bash
+pnpm exec nx run agent-runtime:migrate
+```
+
+```bash
+pnpm exec nx run-many -t lint format:check test -p agent-runtime
+```
+
+## Layout
+
+The Rust code keeps its SQL in `repositories/`, a file per table, as [River's Rust crate](https://github.com/riverqueue/river/tree/master/rust/riverqueue) does. Only `repositories/` and `db/` contain SQL: the rules are in `services/`, which opens the transactions and calls `repositories/`. River keeps its types at the crate root and has no domain or services layer; `domain/` and `services/` are this crate's own. It follows [the Rust coding guidelines](../../apps/channel-service/docs/development/coding-guidelines.md).
+
+| Path                               | What it holds                                                                                                                                                                                                                                                    |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `proto/agent_runtime/<domain>/v1/` | The gRPC contract, a package per domain (`thread`, `run`, `checkpoint`, `worker`), with a file per resource and a file per service                                                                                                                               |
+| `migrations/`                      | The tables, in the `agent_runtime` schema                                                                                                                                                                                                                        |
+| `src/server.rs`                    | Binds the socket, serves the services and stops when the parent closes stdin                                                                                                                                                                                     |
+| `src/db.rs`, `src/db/`             | The pool, the migrations, and `signals.rs`: Postgres `LISTEN`/`NOTIFY`, shared by every waiting call                                                                                                                                                             |
+| `src/domain/`                      | Ids, statuses, the run, thread and lease types, how a run ends, and where a new run goes, with no database or gRPC code                                                                                                                                          |
+| `src/repositories/`                | The SQL on the tables, a file per table, with `checkpoint_blobs` in `checkpoints.rs` and the queue order in `runs.rs`. It makes no decisions, and each write sends its own notices                                                                               |
+| `src/services/`                    | One file per gRPC service: `RunService` with `StreamRun`, `ThreadService`, `CheckpointService`, and `WorkerService` with `Dispatch` and the ended runs; `queue.rs` holds what they share: starting a run, promotion, yields, the pause and the one end procedure |
+| `src/services/worker/`             | The lease rules and background loops: the held leases, closing a lease, the heartbeat, fail-stop, cancels and the sweep                                                                                                                                          |
+| `tests/integration/`               | One test program that starts the server on a temporary socket against a test database                                                                                                                                                                            |
+
+## Libraries
+
+| Need            | Library                                                      |
+| --------------- | ------------------------------------------------------------ |
+| gRPC            | `tonic`, with `tonic-health` and `tonic-types` error details |
+| Proto compiling | `protox`, so the build needs no `protoc`                     |
+| Postgres        | `sqlx`, with `query!` checked against `.sqlx/`               |
+| Trace of a call | `telemetry`'s `OtelGrpcLayer`                                |
+
+## Attribution
+
+`src/repositories/checkpoints.rs` and `src/services/checkpoint.rs` port the delta channel history query of [`langgraph-checkpoint-postgres`](https://github.com/langchain-ai/langgraph/tree/main/libs/checkpoint-postgres) 3.2.1 to this crate's tables. That code is under the MIT License:
+
+```text
+MIT License
+
+Copyright (c) 2024 LangChain, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
