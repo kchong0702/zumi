@@ -14,3 +14,6 @@ class RunHandler:
 
     timeout: timedelta = timedelta(hours=1)
     """How long one attempt may run before it ends as an error with code timeout"""
+
+    retry_on: tuple[type[Exception], ...] = ()
+    """The errors that put the run back in the queue for another attempt"""

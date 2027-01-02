@@ -84,12 +84,13 @@ The run is now leased to the worker: no other worker gets it until the worker re
 | `TakeSteers`                 | Writes the buffered events, ends the thread's queued `steer` runs as `cancelled` with `cancel_reason` `taken` and `taken_by` set, and answers `SteersTaken` with their inputs, oldest first. A run asked to stop takes none, so they start after it |
 | `ReleaseRun` with `Finish`   | Writes the buffered events, ends the run with the status, result or error given, and answers `RunReleased`                                                                                                                                          |
 | `ReleaseRun` with `Requeue`  | Writes the buffered events, hands the run back as `pending` and counts a drain, and answers `RunReleased`                                                                                                                                           |
+| `ReleaseRun` with `Retry`    | Writes the buffered events, hands the run back as `pending`, which costs it an attempt, and answers `RunReleased`                                                                                                                                   |
 
 Every write first checks, under a row lock, that the run is still `running` at the lease's attempt. When it is not, the worker gets `RunLost` and the write is dropped.
 
-The runtime sends `CancelRequested` with the reason when the run is asked to stop. The worker answers with `Finish` as `cancelled`, which it may send only after a `CancelRequested`. A `Requeue` after a `CancelRequested` ends the run as `cancelled` too, and so does a worker that has not released the run `leases.cancel_grace` after the `CancelRequested`.
+The runtime sends `CancelRequested` with the reason when the run is asked to stop. The worker answers with `Finish` as `cancelled`, which it may send only after a `CancelRequested`. A `Requeue` or `Retry` after a `CancelRequested` ends the run as `cancelled` too, and so does a worker that has not released the run `leases.cancel_grace` after the `CancelRequested`.
 
-A worker whose stream ends, or that sends a message the runtime refuses, gives the run back as `pending`; that costs the run an attempt. A run ends as `error` with `error_code` `attempts_exhausted` once it lost its lease `leases.max_attempts` times, and with `drains_exhausted` once it was handed back `leases.max_drains` times.
+A worker whose stream ends, or that sends a message the runtime refuses, gives the run back as `pending`; that costs the run an attempt, as a `Retry` does. A run ends as `error` with `error_code` `attempts_exhausted` once it used `leases.max_attempts` attempts on lost leases and retries, and with `drains_exhausted` once it was handed back `leases.max_drains` times. The runtime knows nothing of which errors are worth a retry: the worker decides.
 
 Each process renews all the leases it holds in one statement every `leases.heartbeat`, starting once a lease's claim has committed. A lease whose run is no longer `running` at its attempt gets `RunLost`, and one whose run has a cancel reason gets `CancelRequested`. When no renewal succeeds for `leases.dead_after` minus `leases.heartbeat`, the process drops every lease it holds, tells their workers `RunLost`, and hands the runs back as soon as the database answers again. That way a run is never on two workers at once.
 
@@ -140,6 +141,7 @@ With `server.exit_with_parent`, the default, it ignores SIGINT and SIGTERM and s
 | Raises `RunFailed(code, message)`               | `Finish` as `error` with that code and message                               |
 | Raises `RunDrained`                             | `Requeue`                                                                    |
 | Runs past `RunHandler.timeout`                  | `Finish` as `error` with code `timeout`                                      |
+| Raises an error listed in `RunHandler.retry_on` | `Retry`; the exception is logged as a warning                                |
 | Raises anything else                            | `Finish` as `error` with code `unhandled`; the exception is logged, not sent |
 | Is cancelled after a `CancelRequested`          | `Finish` as `cancelled`                                                      |
 | Is cancelled after `RunLost` or a broken stream | Nothing                                                                      |

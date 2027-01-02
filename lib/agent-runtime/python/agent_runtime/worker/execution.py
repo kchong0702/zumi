@@ -44,9 +44,16 @@ async def _run(handler: RunHandler, ctx: RunContext) -> dispatch_pb2.ReleaseRun:
         )
     except RunDrained:
         return dispatch_pb2.ReleaseRun(requeue=dispatch_pb2.Requeue())
-    except Exception:
+    except Exception as error:
         if timeout.expired():
             return _finish(run_pb2.RUN_STATUS_ERROR, error_code="timeout")
+        if isinstance(error, handler.retry_on):
+            logger.warning(
+                "run %s failed and goes back to the queue",
+                ctx.run.run_id,
+                exc_info=True,
+            )
+            return dispatch_pb2.ReleaseRun(retry=dispatch_pb2.Retry())
         logger.exception("run %s failed", ctx.run.run_id)
         return _finish(run_pb2.RUN_STATUS_ERROR, error_code="unhandled")
     return _finish(run_pb2.RUN_STATUS_SUCCESS, result=result)

@@ -43,10 +43,13 @@ message Finish {
 
 message Requeue {}
 
+message Retry {}
+
 message ReleaseRun {
   oneof outcome {
     Finish finish = 1;
     Requeue requeue = 2;
+    Retry retry = 3;
   }
 }
 
