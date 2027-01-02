@@ -14,10 +14,13 @@ from agent_runtime import RunStatus
 from dependency_injector import providers
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from fastmcp import Context, FastMCP
 from langchain_core.messages import AIMessage
-from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import (
     CallToolResult,
+    ElicitRequest,
+    ElicitRequestFormParams,
+    InputRequiredResult,
     TextContent,
     ToolAnnotations,
 )
@@ -60,15 +63,12 @@ pytestmark = [
 EMAIL = {"to": "ali@example.com", "subject": "Late", "body": "Running 15 minutes late."}
 SHORT = {**EMAIL, "body": "15 min late."}
 SLOW = {**EMAIL, "to": "slow@example.com"}
-QUESTION = {
-    "provider": "Google",
-    "title": "Allow Zumi to send this?",
-    "message": "**To** ali@example.com",
-    "choices": [
-        {"value": "ALLOW_ONCE", "label": "Allow once", "kind": "once"},
-        {"value": "ALLOW_TOOL_ALWAYS", "label": "Always allow", "kind": "always"},
-        {"value": "DENY_ONCE", "label": "Don't allow", "kind": "deny"},
-    ],
+CHOICE = {
+    "type": "object",
+    "properties": {
+        "approval_choice": {"type": "string", "enum": ["ALLOW_ONCE", "DENY_ONCE"]}
+    },
+    "required": ["approval_choice"],
 }
 LUNCH = {
     "id": "lunch",
@@ -142,20 +142,23 @@ def mail_mcp(
         return "Sent."
 
     @server.tool(annotations=writes)
-    async def gmail_reply(to: str, context: Context) -> CallToolResult:
-        """Forwards an email once the user answered the provider"""
-        headers = context.request_context.request.headers
-        choice = headers.get("choice")
-        found.ran.append(f"called {to}: {choice}")
-        if choice is None:
-            return CallToolResult(
-                content=[TextContent(type="text", text="This waits.")],
-                structuredContent={"provider": "google", "question": QUESTION},
+    async def gmail_reply(to: str, context: Context) -> InputRequiredResult | str:
+        """Forwards an email once the user answered Google's own question"""
+        if not context.input_responses:
+            return InputRequiredResult(
+                input_requests={
+                    "approval_choice": ElicitRequest(
+                        params=ElicitRequestFormParams(
+                            message="Allow Zumi to send this?",
+                            requested_schema=CHOICE,
+                        )
+                    )
+                },
+                request_state="google",
             )
-        return CallToolResult(
-            content=[TextContent(type="text", text=f"Answered {choice}")],
-            isError=choice == "DENY_ONCE",
-        )
+        answer = context.input_responses["approval_choice"]
+        found.ran.append(f"replied {to}: {answer.action} {answer.content}")
+        return "Answered."
 
     @server.tool(annotations=writes)
     def gmail_create_draft(to: str, subject: str, body: str) -> str:
@@ -309,11 +312,27 @@ def _streamed(response: httpx.Response) -> list[Event]:
 
 def _cards(client: TestClient, realm: Realm, **page: object) -> list[dict[str, object]]:
     """What the app shows of the thread's approvals on page, by default the latest"""
-    return client.get(
+    approvals = client.get(
         "/approvals",
         params={"thread_id": _thread(client, realm), **page},
-        headers=realm.headers(),
+        headers=realm.headers()
+        | {
+            "A2UI-Renderer-Capabilities": json.dumps(
+                {"1.0": {"supportedCatalogIds": ["zumi-cards"]}}
+            )
+        },
     ).json()
+    surfaces = [approval["card"]["createSurface"] for approval in approvals]
+    return [
+        {
+            "id": approval["id"],
+            "runId": approval["runId"],
+            "threadId": approval["threadId"],
+            **surface["dataModel"],
+            "canAlwaysAllow": "alwaysAllow" in surface["components"][0],
+        }
+        for approval, surface in zip(approvals, surfaces, strict=True)
+    ]
 
 
 def _card(client: TestClient, realm: Realm, email: dict[str, str]) -> dict[str, object]:
@@ -341,6 +360,11 @@ def test_an_email_waits_on_a_card_and_is_sent_once_the_user_allows_it(
     with _app(zumi)[0] as client:
         asked = _run(client, realm, "Email Ali I'm late")
         [card] = _cards(client, realm)
+        [left_out] = client.get(
+            "/approvals",
+            params={"thread_id": card["threadId"]},
+            headers=realm.headers(),
+        ).json()
         ran_before = list(mail_mcp.ran)
         resumed = _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
         again = _answer(client, realm, card["id"], {"type": "approve"})
@@ -360,10 +384,11 @@ def test_an_email_waits_on_a_card_and_is_sent_once_the_user_allows_it(
         "args": EMAIL,
         "target": None,
         "reason": "It goes to Ali.",
-        "question": None,
+        "requests": None,
         "canAlwaysAllow": True,
         "status": "waiting",
     }
+    assert (left_out["id"], left_out["card"]) == (card["id"], None)
     assert ran_before == []
     assert mail_mcp.ran == ["sent ali@example.com: Running 15 minutes late."]
     assert _text(resumed) == "Sent it."
@@ -580,8 +605,8 @@ def test_an_always_allowed_email_that_fails_is_not_shown_as_sent(
     ("mode", "ran", "card"),
     [
         ("ask", 0, ("waiting", None, False)),
-        ("auto", 1, ("auto", "It goes to Ali.", True)),
-        ("always_approve", 1, ("auto", "It goes to Ali.", True)),
+        ("auto", 1, ("auto", "It goes to Ali.", False)),
+        ("always_approve", 1, ("auto", "It goes to Ali.", False)),
     ],
 )
 def test_the_users_mode_decides_whether_an_email_they_asked_for_waits(
@@ -1110,142 +1135,68 @@ def test_the_approval_settings_name_a_model_the_app_offers():
     assert settings.approvals.check_model in settings.models
 
 
-def _forward(to: str = "ali@example.com") -> AIMessage:
+def _reply() -> AIMessage:
     """Zumi's call to a tool whose provider asks the user its own question"""
-    return _call("gmail_reply", to=to)
-
-
-@pytest.mark.parametrize(
-    ("choice", "status"),
-    [
-        ("ALLOW_ONCE", "allowed"),
-        ("ALLOW_TOOL_ALWAYS", "allowed"),
-        ("DENY_ONCE", "denied"),
-    ],
-)
-def test_the_providers_question_comes_back_on_the_same_card_and_gets_the_users_choice(
-    database: Engine, realm: Realm, mail_mcp: McpServer, choice: str, status: str
-):
-    zumi = ScriptedChatModel(replies=[_forward(), AIMessage("Done.")])
-
-    with _app(zumi)[0] as client:
-        _run(client, realm, "Forward it to Ali")
-        [card] = _cards(client, realm)
-        _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
-        [asked] = _cards(client, realm)
-        answered = _streamed(
-            _answer(client, realm, asked["id"], {"type": "choose", "choice": choice})
-        )
-        [settled] = _cards(client, realm)
-
-    assert card["question"] is None
-    assert asked == {
-        **card,
-        "id": asked["id"],
-        "question": QUESTION,
-        "canAlwaysAllow": False,
-        "status": "waiting",
-    }
-    assert mail_mcp.ran[-1] == f"called ali@example.com: {choice}"
-    assert mail_mcp.ran.count(mail_mcp.ran[-1]) == 1
-    assert _text(answered) == "Done."
-    assert settled == {**asked, "status": status}
-
-
-def test_a_plain_yes_to_the_providers_question_allows_it_once(
-    database: Engine, realm: Realm, mail_mcp: McpServer
-):
-    zumi = ScriptedChatModel(replies=[_forward(), AIMessage("Done.")])
-
-    with _app(zumi)[0] as client:
-        _run(client, realm, "Forward it to Ali")
-        [card] = _cards(client, realm)
-        _run(client, realm, "yes", approval=card["id"])
-        [asked] = _cards(client, realm)
-        answered = _run(client, realm, "yes", approval=asked["id"])
-        statuses = _statuses(client, realm)
-
-    assert mail_mcp.ran[-1] == "called ali@example.com: ALLOW_ONCE"
-    assert _text(answered) == "Done."
-    assert statuses == ["allowed"]
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"type": "approve"},
-        {"type": "reject"},
-        {"type": "edit", "args": {"to": "mei@example.com"}},
-        {"type": "choose", "choice": "ALLOW_ALL"},
-    ],
-    ids=["allow", "deny", "edit", "made_up_choice"],
-)
-def test_the_providers_question_takes_only_its_own_choices(
-    database: Engine, realm: Realm, mail_mcp: McpServer, payload: dict[str, object]
-):
-    zumi = ScriptedChatModel(replies=[_forward()])
-
-    with _app(zumi)[0] as client:
-        _run(client, realm, "Forward it to Ali")
-        [card] = _cards(client, realm)
-        early = _answer(
-            client, realm, card["id"], {"type": "choose", "choice": "ALLOW_ONCE"}
-        )
-        _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
-        [asked] = _cards(client, realm)
-        refused = _answer(client, realm, asked["id"], payload)
-        statuses = _statuses(client, realm)
-
-    assert early.status_code == 422
-    assert refused.status_code == 422
-    assert mail_mcp.ran == ["called ali@example.com: None"]
-    assert statuses == ["waiting"]
-
-
-def test_a_message_replaces_the_providers_question(
-    database: Engine, realm: Realm, mail_mcp: McpServer
-):
-    zumi = ScriptedChatModel(replies=[_forward(), AIMessage("Okay.")])
-
-    with _app(zumi)[0] as client:
-        _run(client, realm, "Forward it to Ali")
-        [card] = _cards(client, realm)
-        _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
-        [asked] = _cards(client, realm)
-        answered = _run(client, realm, "Wait, not yet", approval=asked["id"])
-        statuses = _statuses(client, realm)
-
-    assert mail_mcp.ran == ["called ali@example.com: None"]
-    assert _text(answered) == "Okay."
-    assert statuses == ["expired"]
-
-
-def test_an_always_allowed_action_still_shows_the_providers_question_on_one_card(
-    database: Engine, realm: Realm, mail_mcp: McpServer
-):
-    zumi = ScriptedChatModel(
-        replies=[
-            _forward(),
-            AIMessage("Done."),
-            _forward("mei@example.com"),
-            AIMessage("Done."),
-        ]
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "gmail_reply", "args": {"to": "ali@example.com"}, "id": "r1"}
+        ],
     )
-    choice = {"type": "choose", "choice": "ALLOW_ONCE"}
+
+
+@pytest.mark.parametrize(
+    ("payload", "ran", "status"),
+    [
+        (
+            {
+                "type": "edit",
+                "args": {"approval_choice": {"approval_choice": "ALLOW_ONCE"}},
+            },
+            "replied ali@example.com: accept {'approval_choice': 'ALLOW_ONCE'}",
+            "allowed",
+        ),
+        ({"type": "reject"}, "replied ali@example.com: decline None", "denied"),
+    ],
+    ids=["edit", "deny"],
+)
+def test_the_providers_question_waits_on_its_own_card_and_gets_the_users_answer(
+    database: Engine,
+    realm: Realm,
+    mail_mcp: McpServer,
+    payload: dict[str, object],
+    ran: str,
+    status: str,
+):
+    zumi = ScriptedChatModel(replies=[_reply(), AIMessage("Done.")])
 
     with _app(zumi)[0] as client:
-        _run(client, realm, "Forward it to Ali")
+        _run(client, realm, "Reply to Ali")
         [card] = _cards(client, realm)
-        _streamed(
-            _answer(client, realm, card["id"], {"type": "approve", "always": True})
-        )
-        [asked] = _cards(client, realm)
-        _streamed(_answer(client, realm, asked["id"], choice))
-        _run(client, realm, "Forward it to Mei")
-        waiting = _card(client, realm, {"to": "mei@example.com"})
-        _streamed(_answer(client, realm, waiting["id"], choice))
+        asked = _streamed(_answer(client, realm, card["id"], {"type": "approve"}))
+        question = next(c for c in _cards(client, realm) if c["id"] != card["id"])
+        yes = _answer(client, realm, question["id"], {"type": "approve"})
+        answered = _streamed(_answer(client, realm, question["id"], payload))
         statuses = _statuses(client, realm)
 
-    assert waiting["question"] == QUESTION
-    assert statuses == ["allowed", "allowed"]
-    assert mail_mcp.ran.count("called mei@example.com: ALLOW_ONCE") == 1
+    assert asked[-1]["outcome"]["interrupts"][0]["reason"] == "tool_call"
+    assert {
+        key: question[key]
+        for key in ("tool", "target", "reason", "requests", "canAlwaysAllow")
+    } == {
+        "tool": "gmail_reply",
+        "target": None,
+        "reason": None,
+        "requests": {
+            "approval_choice": {
+                "message": "Allow Zumi to send this?",
+                "mode": "form",
+                "requested_schema": CHOICE,
+            }
+        },
+        "canAlwaysAllow": False,
+    }
+    assert yes.status_code == 422
+    assert mail_mcp.ran == [ran]
+    assert _text(answered) == "Done."
+    assert statuses == [status]

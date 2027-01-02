@@ -1,8 +1,8 @@
 use reqwest::{Method, StatusCode};
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::learner::Env;
+use crate::learner::{Env, ME};
 
 const THREAD: Uuid = Uuid::from_u128(10);
 
@@ -13,12 +13,9 @@ async fn lists_a_chats_approvals_without_anything_else_the_harness_adds() {
     env.harness_answers(
         StatusCode::OK,
         r#"[{ "id": "a1", "runId": "run-1", "threadId": "00000000-0000-0000-0000-00000000000a",
-              "tool": "gmail_send_message", "args": { "to": "ali@example.com" }, "target": { "subject": "Lunch" },
-              "reason": "It goes to Ali.",
-              "question": { "provider": "Google", "title": "Allow Zumi to send this?",
-              "message": "**To** ali@example.com",
-              "choices": [{ "value": "ALLOW_ONCE", "label": "Allow once", "kind": "once" }] },
-              "canAlwaysAllow": false, "status": "waiting", "toolCallId": "c1" }]"#,
+              "status": "waiting", "toolCallId": "c1",
+              "card": { "version": "1.0", "createSurface": { "surfaceId": "a1",
+              "components": [{ "id": "root", "component": "ApprovalCard" }] } } }]"#,
     );
 
     let (status, approvals) = env
@@ -32,13 +29,9 @@ async fn lists_a_chats_approvals_without_anything_else_the_harness_adds() {
     assert_eq!(status, StatusCode::OK, "{approvals}");
     assert_eq!(
         approvals,
-        json!([{ "id": "a1", "runId": "run-1", "threadId": THREAD, "tool": "gmail_send_message",
-            "args": { "to": "ali@example.com" }, "target": { "subject": "Lunch" },
-              "reason": "It goes to Ali.",
-            "question": { "provider": "Google", "title": "Allow Zumi to send this?",
-                "message": "**To** ali@example.com",
-                "choices": [{ "value": "ALLOW_ONCE", "label": "Allow once", "kind": "once" }] },
-            "canAlwaysAllow": false, "status": "waiting" }])
+        json!([{ "id": "a1", "runId": "run-1", "threadId": THREAD, "status": "waiting",
+            "card": { "version": "1.0", "createSurface": { "surfaceId": "a1",
+                "components": [{ "id": "root", "component": "ApprovalCard" }] } } }])
     );
 
     let requests = env.harness.requests();
@@ -48,6 +41,38 @@ async fn lists_a_chats_approvals_without_anything_else_the_harness_adds() {
     assert_eq!(
         requests[0].query.as_deref(),
         Some(format!("thread_id={THREAD}&before=2026-12-10T01%3A00%3A02.5Z&limit=50").as_str())
+    );
+}
+
+#[tokio::test]
+async fn tells_the_harness_which_cards_the_app_can_draw() {
+    const CAPABILITIES: &str = r#"{"1.0":{"supportedCatalogIds":["other"]}}"#;
+    let env = Env::start().await;
+
+    env.harness_answers(
+        StatusCode::OK,
+        r#"[{ "id": "a1", "runId": "run-1", "threadId": "00000000-0000-0000-0000-00000000000a",
+              "status": "waiting", "card": null }]"#,
+    );
+
+    let approvals: Value = reqwest::Client::new()
+        .get(format!(
+            "http://{}/api/approvals?threadId={THREAD}",
+            env.address
+        ))
+        .bearer_auth(env.keycloak.app_token(ME, |_| {}))
+        .header("A2UI-Renderer-Capabilities", CAPABILITIES)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    assert_eq!(approvals[0]["card"], Value::Null);
+    assert_eq!(
+        env.harness.requests()[0].headers["a2ui-renderer-capabilities"],
+        CAPABILITIES
     );
 }
 
