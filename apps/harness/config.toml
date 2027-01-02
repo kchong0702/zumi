@@ -174,7 +174,6 @@ researcher_max_page_reads = 15
 [spend]
 currency = "USD"
 
-
 [spend.tool_prices]
 tavily = 0.008
 exa = 0.007
@@ -280,6 +279,17 @@ calibration_min_labels = 50
 trigger_tokens = 100000
 keep_messages = 20
 
+[model_retry]
+max_retries = 2
+initial_delay_s = 1.0
+backoff_factor = 2.0
+max_delay_s = 60.0
+
+[model_router]
+enabled = false
+classifier_model = "glm-5.3"
+classifier_max_tokens = 2000
+
 [learner]
 max_topics = 5
 max_listed_topics = 500
@@ -331,12 +341,14 @@ name = "sothoth"
 path = "src/agents/sothoth/profile.yaml"
 model = "gpt-6-luna"
 reasoning_effort = "low"
+fallbacks = []
 
 [[agents]]
 name = "zumi"
 path = "src/agents/zumi/profile.yaml"
 model = "gpt-6-luna"
 reasoning_effort = "low"
+fallbacks = []
 
 [[judges]]
 name = "answered"

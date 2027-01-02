@@ -165,7 +165,12 @@ def test_a_paid_provider_with_no_price_is_refused(
 
 @pytest.mark.parametrize(
     "setting",
-    ["LABELS__MODEL", "QUIZ__MARK_MODEL", "APPROVALS__CHECK_MODEL"],
+    [
+        "LABELS__MODEL",
+        "QUIZ__MARK_MODEL",
+        "APPROVALS__CHECK_MODEL",
+        "MODEL_ROUTER__CLASSIFIER_MODEL",
+    ],
 )
 def test_a_side_model_the_harness_has_no_price_for_is_refused(
     setting: str, monkeypatch: pytest.MonkeyPatch
@@ -173,4 +178,11 @@ def test_a_side_model_the_harness_has_no_price_for_is_refused(
     monkeypatch.setenv(f"ZUMI_HARNESS_{setting}", "glm-9")
 
     with pytest.raises(ValidationError, match="glm-9, which .models. does not offer"):
+        Settings()
+
+
+def test_a_classifier_on_anthropic_is_refused(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ZUMI_HARNESS_MODEL_ROUTER__CLASSIFIER_MODEL", "claude-opus-5-5")
+
+    with pytest.raises(ValidationError, match="claude-opus-5-5 runs on anthropic"):
         Settings()

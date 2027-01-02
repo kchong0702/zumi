@@ -86,6 +86,25 @@ class Container(containers.DeclarativeContainer):
     )
     """A new chat model that writes short labels, such as a message's topics"""
 
+    named_model = providers.Factory(
+        partial,
+        llm_provider,
+        models=settings.provided.models,
+        gateway=settings.provided.model_gateway,
+        max_retries=0,
+    )
+    """Makes a new chat model by its exact name, such as an agent's fallback"""
+
+    classifier_model = providers.Factory(
+        llm_provider,
+        settings.provided.model_router.classifier_model,
+        models=settings.provided.models,
+        reasoning_effort=settings.provided.model_router.classifier_reasoning_effort,
+        max_tokens=settings.provided.model_router.classifier_max_tokens,
+        gateway=settings.provided.model_gateway,
+    )
+    """A new chat model that picks the model an agent runs on for a run"""
+
     jwks = providers.Singleton(PyJWKClient, settings.provided.auth.jwks_url)
     """The realm's signing keys, fetched once and again only for an unknown key or
     every five minutes"""
@@ -158,6 +177,8 @@ class Container(containers.DeclarativeContainer):
         checkpointer=checkpointer,
         sessions=sessions,
         label_model=label_model.provider,
+        named_model=named_model,
+        classifier_model=classifier_model.provider,
         experiment_slots=experiment_slots,
     )
     """sothoth, the research agent"""
@@ -167,6 +188,8 @@ class Container(containers.DeclarativeContainer):
         settings=settings,
         registry=registry,
         checkpointer=checkpointer,
+        named_model=named_model,
+        classifier_model=classifier_model.provider,
         open_research_agent=sothoth.agent_executable.provided.open_graph,
     )
     """zumi, the orchestrator"""

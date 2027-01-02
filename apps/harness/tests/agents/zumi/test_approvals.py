@@ -269,6 +269,7 @@ def _app(
     default says the user didn't ask for any"""
     container = Container()
     container.zumi.model.override(providers.Object(zumi))
+    container.zumi.summarization_model.override(providers.Object(zumi))
     container.zumi.check_model.override(
         providers.Object(check or ScriptedChatModel(replies=[_verdict("none")]))
     )

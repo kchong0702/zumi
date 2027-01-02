@@ -10,6 +10,7 @@ from src.core.config import (
     _ROOT_PATH,
     AgentSettings,
     Family,
+    ModelChoiceSettings,
     ModelSettings,
     Provider,
     ReasoningEffort,
@@ -65,6 +66,12 @@ class Agent(BaseModel):
     reasoning_effort: ReasoningEffort
     """How hard the agent's model, fallbacks and choices reason before answering"""
 
+    fallbacks: tuple[str, ...]
+    """Models tried in turn once a model call's retries run out"""
+
+    choices: dict[str, ModelChoiceSettings]
+    """Models the model router may run the agent on, by name"""
+
     profile: AgentProfile
     """The agent's own settings, from its profile.yaml"""
 
@@ -93,6 +100,8 @@ class Agent(BaseModel):
             model_provider=model.provider,
             max_tokens=settings.max_tokens,
             reasoning_effort=settings.reasoning_effort,
+            fallbacks=settings.fallbacks,
+            choices=settings.choices,
             profile=AgentProfile.model_validate(
                 yaml.safe_load(settings.path.read_text())
             ),

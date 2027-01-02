@@ -1,15 +1,17 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from ag_ui.core import InputContent, ResumeEntry, RunAgentInput, TextInputContent
+import z0_guardrail
+from ag_ui.core import InputContent, RunAgentInput, TextInputContent
 from agent_runtime import RunStatus
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 from pydantic.alias_generators import to_camel
 
 from src.agents.enums import Mode
+from src.features.runs.enums import Delivery
 
 
 class ModelUsage(BaseModel):
@@ -212,6 +214,30 @@ class UserSettings(BaseModel):
         populate_by_name=True,
     )
 
+    approvals: z0_guardrail.Mode = z0_guardrail.Mode.AUTO
+    """When Zumi asks the user before it changes something"""
+
+    follow_up: Literal[Delivery.queue, Delivery.steer] = Delivery.queue
+    """What a message the user sends while a run holds its thread does: waits for the
+    run to end, or joins the run before its next model call"""
+
+    capabilities_off: tuple[
+        Annotated[str, StringConstraints(min_length=1, max_length=100)], ...
+    ] = Field(default=(), max_length=100)
+    """What the user switched off: research, or marketplace items by their ids"""
+
+    always_allowed_tools: tuple[
+        Annotated[str, StringConstraints(min_length=1, max_length=200)], ...
+    ] = Field(default=(), max_length=1000)
+    """The tools the user lets Zumi call without asking"""
+
+    daily_limit: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    """The most the user's runs may spend in a UTC day; none checks no limit"""
+
+
+class ForwardedProps(UserSettings):
+    model_config = ConfigDict(extra="forbid")
+
     daily_limit: float = Field(gt=0, allow_inf_nan=False)
     """The most the user's runs may spend in a UTC day"""
 
@@ -255,7 +281,7 @@ class Allow(BaseModel):
     """The user lets the action run as shown"""
 
     always: bool = False
-    """Whether every later call of the tool may run without asking"""
+    """Whether the user lets every later call of the tool run without asking"""
 
 
 class AllowEdited(BaseModel):
@@ -277,15 +303,3 @@ class Deny(BaseModel):
 
     type: Literal["reject"]
     """The user says no"""
-
-
-class Answers(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", frozen=True, use_attribute_docstrings=True
-    )
-
-    resume: list[ResumeEntry]
-    """The answer to each interrupt, as the agent's graph takes it"""
-
-    always_allowed: frozenset[str] = frozenset()
-    """The tools the user allows from now on"""

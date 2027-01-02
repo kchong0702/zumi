@@ -14,6 +14,7 @@ def llm_provider(
     reasoning_effort: ReasoningEffort,
     gateway: ModelGatewaySettings,
     max_tokens: int | None = None,
+    max_retries: int = 2,
 ) -> BaseChatModel:
     """The chat model called name in models, writing at most max_tokens a call, or its
     own max_tokens for None; anthropic and openai models reason at reasoning_effort and
@@ -27,6 +28,7 @@ def llm_provider(
             thinking={"type": "adaptive", "display": "summarized"},
             reasoning_effort=reasoning_effort,
             max_tokens=max_tokens,
+            max_retries=max_retries,
         )
 
     if model.provider == "openai":
@@ -35,6 +37,7 @@ def llm_provider(
             use_responses_api=True,
             reasoning={"effort": reasoning_effort, "summary": "auto"},
             max_tokens=max_tokens,
+            max_retries=max_retries,
         )
 
     if gateway.url is None or gateway.key is None:
@@ -48,4 +51,5 @@ def llm_provider(
         use_responses_api=False,
         stream_usage=True,
         max_tokens=max_tokens,
+        max_retries=max_retries,
     )

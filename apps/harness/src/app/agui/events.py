@@ -42,6 +42,8 @@ from langchain_core.messages import (
     HumanMessage,
     MessageLikeRepresentation,
     ToolMessage,
+    add_notification_metadata,
+    convert_to_messages,
 )
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
@@ -53,6 +55,7 @@ from src.app.agui.run_registry import RunRegistry
 from src.app.agui.usage import RunUsage
 from src.db.engine import BRIEF_DATABASE_ERRORS
 from src.features.quizzes.quizzes import WRITE_QUIZ
+from src.features.runs.constants import SCHEDULE
 from src.features.runs.enums import RunErrorCode
 from src.features.runs.schemas import RunInputWrite, UserSettings
 
@@ -214,6 +217,27 @@ class _ResumingAgent(LangGraphAgent):
         if prepared["stream"] is None:
             return prepared
         return {**prepared, "stream": _with_updates(prepared["stream"])}
+
+    @override
+    def langgraph_default_merge_state(
+        self, state: State, messages: list[BaseMessage], input: RunAgentInput
+    ) -> State:
+        """Merges the turn's messages with their pictures and files, a due job's marked,
+        then a wake's task notification, and has the agent load its skills again"""
+        messages = _with_user_content(messages, input.messages)
+        if (input.forwarded_props or {}).get("source") == SCHEDULE:
+            messages = [
+                add_notification_metadata(message, source=SCHEDULE)
+                if isinstance(message, HumanMessage)
+                else message
+                for message in messages
+            ]
+        if notification := (input.forwarded_props or {}).get("task_notification"):
+            messages = [*messages, *convert_to_messages([notification])]
+        return {
+            **super().langgraph_default_merge_state(state, messages, input),
+            "skills_metadata": None,
+        }
 
     @override
     def _build_command_from_agui_resume(

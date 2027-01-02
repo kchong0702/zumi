@@ -110,3 +110,37 @@ def test_an_agent_on_a_model_the_config_does_not_offer_is_refused(
 
     with pytest.raises(ValueError, match="which \\[models\\] does not offer"):
         Settings()
+
+
+def test_an_agent_falling_back_to_a_model_the_config_does_not_offer_is_refused(
+    tmp_path: Path, monkeypatch
+):
+    toml = tmp_path / "config.toml"
+    toml.write_text(
+        '[models.gpt-6-luna]\nfamily = "openai"\nprovider = "openai"\n\n'
+        '[[agents]]\nname = "greeter"\npath = "p.yaml"\n'
+        'model = "gpt-6-luna"\n'
+        'fallbacks = ["claude-sonnet-5-5"]\n'
+    )
+    monkeypatch.setenv("ZUMI_HARNESS_CONFIG", str(toml))
+
+    with pytest.raises(
+        ValueError, match="greeter runs claude-sonnet-5-5, which \\[models\\]"
+    ):
+        Settings()
+
+
+def test_an_agent_with_a_choice_of_a_model_the_config_does_not_offer_is_refused(
+    tmp_path: Path, monkeypatch
+):
+    toml = tmp_path / "config.toml"
+    toml.write_text(
+        '[models.gpt-6-luna]\nfamily = "openai"\nprovider = "openai"\n\n'
+        '[[agents]]\nname = "greeter"\npath = "p.yaml"\n'
+        'model = "gpt-6-luna"\n'
+        'choices.quick = { model = "glm-5.3", criteria = "Chat" }\n'
+    )
+    monkeypatch.setenv("ZUMI_HARNESS_CONFIG", str(toml))
+
+    with pytest.raises(ValueError, match="greeter runs glm-5.3, which \\[models\\]"):
+        Settings()

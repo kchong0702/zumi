@@ -337,7 +337,6 @@ async fn sends_its_trace_with_a_message_and_a_cancel(_: PgPoolOptions, options: 
 }
 
 #[sqlx::test(migrations = false)]
-#[sqlx::test(migrations = false)]
 async fn answers_a_waiting_action_with_the_users_decision_and_relays_what_follows(
     _: PgPoolOptions,
     options: PgConnectOptions,

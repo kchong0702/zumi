@@ -9,9 +9,13 @@ from deepagents.backends import (
     StateBackend,
 )
 from deepagents.graph import DeepAgentState
+from deepagents.middleware.filesystem import FilesystemMiddleware, FsToolName
 from deepagents.middleware.skills import SkillsMiddleware
 from deepagents.middleware.subagents import SubAgent
-from langchain.agents.middleware import AgentMiddleware
+from deepagents.middleware.summarization import create_summarization_middleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+)
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 from langgraph.graph.state import CompiledStateGraph
@@ -38,18 +42,21 @@ def build_agent(
     *,
     model: BaseChatModel,
     recursion_limit: int | None,
+    summarization_model: BaseChatModel | None = None,
     tools: Sequence[BaseTool] = (),
     skill_tools: Sequence[BaseTool] = (),
     middleware: Sequence[AgentMiddleware] = (),
+    model_middleware: Sequence[AgentMiddleware] = (),
     subagents: Sequence[SubAgent] = (),
     routes: Mapping[str, BackendProtocol] = {},
     permissions: Sequence[FilesystemPermission] = (),
     context_schema: type | None = None,
     state_schema: type[DeepAgentState] | None = None,
+    file_tools: Sequence[FsToolName] | None = None,
     prompt: str = "",
 ) -> CompiledStateGraph:
-    """Builds a registered agent on model as a deep agent that reads its skills and
-    routes, writes only where permissions allow, and is offered skill_tools by skill"""
+    """Builds a registered agent on model as a deep agent, its system prompt followed by
+    prompt, offered skill_tools by skill and summarizing on summarization_model"""
     skills = FilesystemBackend(root_dir=agent.skills, virtual_mode=True)
     backend = CompositeBackend(
         default=skills,
@@ -60,6 +67,11 @@ def build_agent(
         *permissions,
         FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
     ]
+    files = (
+        []
+        if file_tools is None
+        else [FilesystemMiddleware(backend=backend, tools=list(file_tools))]
+    )
 
     built = create_deep_agent(
         model=model,
@@ -68,7 +80,14 @@ def build_agent(
             filter(None, [read_prompt(agent.system_prompt), prompt])
         ),
         middleware=[
+            *files,
+            *(
+                []
+                if summarization_model is None
+                else [create_summarization_middleware(summarization_model, backend)]
+            ),
             *middleware,
+            *model_middleware,
             *(
                 [
                     SkillsMiddleware(
@@ -87,7 +106,10 @@ def build_agent(
                 else []
             ),
         ],
-        subagents=list(subagents),
+        subagents=[
+            {**subagent, "middleware": [*files, *subagent.get("middleware", [])]}
+            for subagent in subagents
+        ],
         permissions=rules,
         backend=backend,
         context_schema=context_schema,

@@ -1,15 +1,27 @@
 import shutil
 from pathlib import Path
 
-from deepagents.backends import FilesystemBackend
+import pytest
+from deepagents.backends import FilesystemBackend, StateBackend
+from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
+from deepagents.middleware.summarization import create_summarization_middleware
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
+from sqlalchemy.exc import OperationalError
 
 from src.agents import Agent, build_agent
-from src.core.config import AgentSettings, ModelSettings
+from src.agents.middlewares import model_call_middleware, model_router_middleware
+from src.agents.sothoth.checks.repairs import REPAIR, sent_back
+from src.core.config import (
+    AgentSettings,
+    ModelChoiceSettings,
+    ModelRetrySettings,
+    ModelRouterSettings,
+    ModelSettings,
+)
 from src.core.wiki import WIKI_PERMISSIONS
-from tests.conftest import ScriptedChatModel
+from tests.conftest import FailingChatModel, ScriptedChatModel
 
 FIXTURES = Path(__file__).parent / "fixtures"
 GREETER = AgentSettings(
@@ -30,6 +42,12 @@ def look_up_name(person: str) -> str:
 def look_up_title(person: str) -> str:
     """Looks up a person's title"""
     return "Countess"
+
+
+@tool
+def read_page(url: str) -> str:
+    """Reads a web page"""
+    return "page " * 2000
 
 
 def _call(name: str, **args) -> AIMessage:
@@ -149,6 +167,50 @@ async def test_history_summarised_away_stays_in_the_thread_not_on_disk(tmp_path:
 
     assert not (tmp_path / "greeter/skills/conversation_history").exists()
     assert (await graph.aget_state(config)).values["files"]
+
+
+@pytest.mark.parametrize("subagent", ["general-purpose", "reader"])
+async def test_the_agent_and_its_subagents_summarize_on_the_summarization_model(
+    subagent: str,
+):
+    model = ScriptedChatModel(
+        replies=[
+            _call("task", description="Read example.org", subagent_type=subagent),
+            _call("read_page", url="https://example.org"),
+            AIMessage("The page is long."),
+            AIMessage("Hello, Ada!"),
+        ]
+    )
+    summarizer = ScriptedChatModel(
+        replies=[AIMessage("A summary.")], profile={"max_input_tokens": 1000}
+    )
+
+    await build_agent(
+        Agent.load(GREETER, GPT),
+        model=model,
+        recursion_limit=25,
+        summarization_model=summarizer,
+        tools=(read_page,),
+        subagents=[
+            {
+                "name": "reader",
+                "description": "Reads web pages",
+                "system_prompt": "You read web pages.",
+                "tools": [read_page],
+                "middleware": [
+                    create_summarization_middleware(summarizer, StateBackend())
+                ],
+            }
+        ],
+    ).ainvoke({"messages": [HumanMessage("Greet Lovelace " + "word " * 2000)]})
+
+    subagent_history, agent_history = [
+        request[-1].text for request in summarizer.requests
+    ]
+    assert "Read example.org" in subagent_history
+    assert "Greet Lovelace" not in subagent_history
+    assert "Greet Lovelace" in agent_history
+    assert len(model.requests) == 4
 
 
 async def test_agent_edits_only_its_wiki_and_never_its_git_folder(tmp_path: Path):
@@ -458,3 +520,133 @@ async def test_agent_reaches_no_dot_path_in_its_wiki_in_any_case(tmp_path: Path)
         "config",
     ]
     assert (wiki / ".git/config").read_text() == "[remote]\n"
+
+
+async def test_a_rate_limited_model_call_is_tried_again_by_the_agent_and_its_subagent():
+    model = FailingChatModel(
+        failing={1, 3},
+        replies=[
+            _call(
+                "task", description="Greet Lovelace", subagent_type="general-purpose"
+            ),
+            AIMessage("Hello, Ada!"),
+            AIMessage("The subagent greeted her."),
+        ],
+    )
+
+    middleware = model_call_middleware(
+        Agent.load(GREETER, GPT),
+        lambda name, reasoning_effort: model,
+        ModelRetrySettings(initial_delay_s=0),
+    )
+
+    result = await _ask(
+        model,
+        subagents=[{**GENERAL_PURPOSE_SUBAGENT, "middleware": middleware}],
+        model_middleware=middleware,
+    )
+
+    [greeted] = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+    assert greeted.text == "Hello, Ada!"
+    assert result["messages"][-1].text == "The subagent greeted her."
+    assert model.calls == 5
+
+
+async def test_a_model_call_that_keeps_failing_falls_back_to_the_next_model_in_the_agent_and_its_subagent():
+    model = FailingChatModel(failing=set(range(1, 100)), replies=[])
+    fallback = ScriptedChatModel(
+        ls_model_name="claude-sonnet-5-5",
+        replies=[
+            _call(
+                "task", description="Greet Lovelace", subagent_type="general-purpose"
+            ),
+            AIMessage("Hello, Ada!"),
+            AIMessage("The subagent greeted her."),
+        ],
+    )
+    greeter = GREETER.model_copy(update={"fallbacks": ("claude-sonnet-5-5",)})
+
+    middleware = model_call_middleware(
+        Agent.load(greeter, GPT),
+        lambda name, reasoning_effort: fallback,
+        ModelRetrySettings(initial_delay_s=0),
+    )
+
+    result = await _ask(
+        model,
+        subagents=[{**GENERAL_PURPOSE_SUBAGENT, "middleware": middleware}],
+        model_middleware=middleware,
+    )
+
+    [greeted] = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+    assert greeted.text == "Hello, Ada!"
+    assert result["messages"][-1].text == "The subagent greeted her."
+    assert model.calls == 9
+
+
+async def test_a_model_call_that_hits_a_brief_database_error_is_not_tried_again():
+    model = FailingChatModel(
+        failing={1},
+        error=lambda: OperationalError("SELECT", {}, ConnectionError("dropped")),
+        replies=[AIMessage("Hello, Ada!")],
+    )
+
+    with pytest.raises(OperationalError):
+        await _ask(
+            model,
+            model_middleware=model_call_middleware(
+                Agent.load(GREETER, GPT),
+                lambda name, reasoning_effort: model,
+                ModelRetrySettings(initial_delay_s=0),
+            ),
+        )
+
+    assert model.calls == 1
+
+
+async def test_the_model_router_routes_on_the_users_message_not_a_skipped_one():
+    picker = ScriptedChatModel(
+        replies=[
+            AIMessage(
+                "",
+                tool_calls=[
+                    {"name": "LabelPick", "args": {"label": "deep"}, "id": "p"}
+                ],
+            )
+        ]
+    )
+    [router] = model_router_middleware(
+        Agent.load(
+            GREETER.model_copy(
+                update={
+                    "choices": {
+                        "quick": ModelChoiceSettings(model="glm-5.3", criteria="Chat"),
+                        "deep": ModelChoiceSettings(
+                            model="glm-5.3", criteria="Research"
+                        ),
+                    }
+                }
+            ),
+            GPT,
+        ),
+        lambda *args, **kwargs: ScriptedChatModel(replies=[]),
+        ModelRouterSettings(enabled=True),
+        lambda: picker,
+        {"glm-5.3": ModelSettings(family="glm", provider="gateway")},
+        REPAIR,
+    )
+
+    await router.abefore_agent(
+        {
+            "messages": [
+                HumanMessage("Who wrote the first program?"),
+                AIMessage("Ada."),
+                sent_back("Fix the citation."),
+            ]
+        },
+        None,
+    )
+
+    [request] = picker.requests
+    assert "Who wrote the first program?" in request[0].text
+    assert "Fix the citation." not in request[0].text

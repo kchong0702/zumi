@@ -18,8 +18,10 @@ from typing import Any, override
 from urllib.parse import parse_qs
 from uuid import UUID, uuid4
 
+import httpx
 import jwt
 import nats
+import openai
 import pytest
 from agent_runtime import AgentRuntime, RuntimeExited
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -32,6 +34,7 @@ from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
 from langchain_core.utils.function_calling import convert_to_openai_tool
+from langchain_openai.chat_models.base import OpenAIRateLimitError
 from mlflow import MlflowClient
 from nats.js.errors import NotFoundError
 from opentelemetry import trace
@@ -252,6 +255,7 @@ def with_usage(reply: AIMessage) -> AIMessage:
 
 class ScriptedChatModel(BaseChatModel):
     replies: list[AIMessage]
+    ls_model_name: str = "gpt-6-luna"
     requests: list[list[BaseMessage]] = Field(default_factory=list)
     offered_tools: list[set[str]] = Field(default_factory=list)
     tool_descriptions: dict[str, str] = Field(default_factory=dict)
@@ -266,7 +270,7 @@ class ScriptedChatModel(BaseChatModel):
     def _get_ls_params(
         self, stop: list[str] | None = None, **kwargs: Any
     ) -> LangSmithParams:
-        return LangSmithParams(ls_provider="openai", ls_model_name="gpt-6-luna")
+        return LangSmithParams(ls_provider="openai", ls_model_name=self.ls_model_name)
 
     @override
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> Runnable:
@@ -332,6 +336,45 @@ class ScriptedChatModel(BaseChatModel):
                 ],
             ),
         )
+
+
+def rate_limited() -> OpenAIRateLimitError:
+    """The error OpenAI's rate limit raises"""
+    return OpenAIRateLimitError(
+        "Rate limit reached",
+        response=httpx.Response(
+            429, request=httpx.Request("POST", "https://api.openai.com")
+        ),
+        body=None,
+    )
+
+
+def timed_out() -> openai.APITimeoutError:
+    """The error a request to OpenAI that timed out raises"""
+    return openai.APITimeoutError(
+        request=httpx.Request("POST", "https://api.openai.com")
+    )
+
+
+class FailingChatModel(ScriptedChatModel):
+    failing: set[int]
+    error: Callable[[], Exception] = rate_limited
+    calls: int = 0
+
+    @override
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Fails the calls whose number, from 1, is in failing with error, and answers
+        the others as ScriptedChatModel does"""
+        self.calls += 1
+        if self.calls in self.failing:
+            raise self.error()
+        return super()._generate(messages, stop, run_manager, **kwargs)
 
 
 class KeptUsage(RunUsage):
