@@ -24,7 +24,7 @@ def test_the_registry_loads_every_agent_the_settings_list():
     assert list(agents) == ["greeter"]
     assert agents["greeter"].model == "gpt-6-luna"
     assert agents["greeter"].model_provider == "openai"
-    assert agents["greeter"].system_prompt == GREETER.path.parent / "system.md"
+    assert agents["greeter"].system_prompt == GREETER.path.parent / "prompts/system.md"
     assert agents["greeter"].skills == GREETER.path.parent / "skills"
 
 
@@ -32,8 +32,8 @@ def test_an_agent_reads_its_model_familys_prompt_variant_on_any_provider(
     tmp_path: Path,
 ):
     shutil.copytree(GREETER.path.parent, tmp_path, dirs_exist_ok=True)
-    variant = tmp_path / "system.claude.md"
-    variant.write_text((tmp_path / "system.md").read_text())
+    variant = tmp_path / "prompts/system.claude.md"
+    variant.write_text((tmp_path / "prompts/system.md").read_text())
     settings = GREETER.model_copy(update={"path": tmp_path / "profile.yaml"})
 
     prompts = {
@@ -44,7 +44,7 @@ def test_an_agent_reads_its_model_familys_prompt_variant_on_any_provider(
     }
 
     assert prompts == {
-        "gpt-6-luna": tmp_path / "system.md",
+        "gpt-6-luna": tmp_path / "prompts/system.md",
         "claude-opus-5-5": variant,
         "gateway-claude": variant,
     }
@@ -54,8 +54,8 @@ def test_an_archived_family_variant_is_skipped_for_the_default_prompt(
     tmp_path: Path,
 ):
     shutil.copytree(GREETER.path.parent, tmp_path, dirs_exist_ok=True)
-    default = tmp_path / "system.md"
-    (tmp_path / "system.claude.md").write_text(
+    default = tmp_path / "prompts/system.md"
+    (tmp_path / "prompts/system.claude.md").write_text(
         default.read_text().replace('status: "active"', 'status: "archived"')
     )
     settings = GREETER.model_copy(

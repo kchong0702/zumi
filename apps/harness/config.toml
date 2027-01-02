@@ -108,6 +108,10 @@ cached_read_per_mtok = 0.02
 cache_write_per_mtok = 0.25
 cache_write_1h_per_mtok = 0.25
 
+[summarization]
+trigger_tokens = 100000
+keep_messages = 20
+
 [models."glm-5.3"]
 family = "glm"
 provider = "gateway"

@@ -1266,6 +1266,7 @@ dependencies = [
     { name = "uvicorn", extra = ["standard"] },
     { name = "wcmatch" },
     { name = "youtube-transcript-api" },
+    { name = "z0-guardrail" },
 ]
 
 [package.dev-dependencies]
@@ -1293,7 +1294,7 @@ requires-dist = [
     { name = "anthropic", specifier = ">=2.12.0" },
     { name = "anyio", specifier = ">=4.16.0" },
     { name = "babel", specifier = ">=2.19.0" },
-    { name = "deepagents", specifier = ">=0.7.45" },
+    { name = "deepagents", specifier = "==0.7.45" },
     { name = "dependency-injector", specifier = ">=4.49.1" },
     { name = "fastapi", specifier = ">=0.142.2" },
     { name = "fsrs", specifier = ">=6" },
@@ -1333,6 +1334,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
     { name = "wcmatch", specifier = ">=11.2" },
     { name = "youtube-transcript-api", specifier = ">=1.2.6" },
+    { name = "z0-guardrail", editable = "lib/z0-guardrail" },
 ]
 
 [package.metadata.requires-dev]

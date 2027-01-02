@@ -258,6 +258,12 @@ def _ended(client: TestClient, realm: Realm, run_id: str, **claims: object) -> E
     return run
 
 
+def _text(events: list[Event]) -> str:
+    return "".join(
+        str(e["delta"]) for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"
+    )
+
+
 def _human(model: ScriptedChatModel, request: int) -> list[str]:
     return [unstamped(m.text) for m in model.requests[request] if m.type == "human"]
 

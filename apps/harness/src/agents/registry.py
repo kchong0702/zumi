@@ -47,7 +47,7 @@ class Agent(BaseModel):
     """Agent name, such as sothoth"""
 
     folder: Path
-    """Holds profile.yaml, system.md and the agent's own skills/"""
+    """Holds profile.yaml, prompts/ and the agent's own skills/"""
 
     model: str
     """Exact model the agent runs on, such as gpt-6-luna"""
@@ -72,10 +72,10 @@ class Agent(BaseModel):
     def system_prompt(self) -> Path:
         """The agent's system prompt file: system.<model_family>.md when there is an
         active one, else system.md"""
-        variant = self.folder / f"system.{self.model_family}.md"
+        variant = self.folder / f"prompts/system.{self.model_family}.md"
         if variant.is_file() and is_active(variant):
             return variant
-        return self.folder / "system.md"
+        return self.folder / "prompts/system.md"
 
     @property
     def skills(self) -> Path:

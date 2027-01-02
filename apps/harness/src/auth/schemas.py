@@ -18,3 +18,6 @@ class User(BaseModel):
     token_type: Literal["Bearer"] = Field(alias="typ")
     """The token's typ claim, Bearer on a Keycloak access token and ID on an ID
     token, which is refused"""
+
+    scope: str = ""
+    """The scopes the token grants, space-separated, its scope claim"""
