@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::domain::{AgentRunId, EventId, Mode};
+use crate::domain::{AgentRunId, EventId, Mode, PlanDecision};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,6 +69,12 @@ pub(crate) enum ClientMessage {
         mode: Mode,
         content: Content,
     },
+    DecidePlan {
+        id: AgentRunId,
+        thread_id: Uuid,
+        interrupt_id: String,
+        decision: PlanDecision,
+    },
     Resume {
         run_id: AgentRunId,
         #[serde(default)]
@@ -98,6 +104,9 @@ impl ClientMessage {
                 "message" => "message needs a UUID id and threadId, a known mode, and content: \
                     text parts that aren't empty and image or document parts, each a zumi file \
                     with its SHA-256 as value, a mimeType and a filename."
+                    .to_owned(),
+                "decide_plan" => "decide_plan needs a UUID id and threadId, an \
+                    interruptId and a decision: start, edit with a change, or discard."
                     .to_owned(),
                 "resume" => "resume needs a runId and a lastEventId of 0 or more.".to_owned(),
                 "edit" => "edit needs a runId and content: text parts that aren't empty and \

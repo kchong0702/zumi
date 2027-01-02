@@ -23,7 +23,8 @@ use crate::{
     },
     config,
     domain::{
-        AgentRun, AgentRunId, AgentRunSource, AgentRunStatus, EventId, RunAction, UserMessage,
+        AgentRun, AgentRunId, AgentRunSource, AgentRunStatus, ApprovalDecision, EventId, Input,
+        RunAction,
     },
     relay::{Begin, Error},
     socket::{ErrorCode, ServerMessage, StreamState},
@@ -41,7 +42,7 @@ struct RelayHandle {
 
 struct Relay {
     run: AgentRun,
-    message: Option<UserMessage>,
+    unsent: Option<(Uuid, Input)>,
     last: EventId,
     saved: EventId,
     saved_at: Option<Instant>,
@@ -138,8 +139,18 @@ impl Relays {
     async fn connect(&self, relay: &Relay) -> Result<Events, Error> {
         let token = self.token(relay.run.user_id).await?;
 
-        Ok(match &relay.message {
-            Some(message) => self.harness.post_run(&token, &relay.run, message).await?,
+        Ok(match &relay.unsent {
+            Some((thread_id, input)) => {
+                let settings = self
+                    .zumi_api
+                    .settings(relay.run.user_id)
+                    .await
+                    .map_err(Error::Settings)?;
+
+                self.harness
+                    .post_run(&token, &relay.run, *thread_id, input, &settings)
+                    .await?
+            }
             None => self.harness.events(&token, &relay.run, relay.last).await?,
         })
     }
@@ -182,7 +193,7 @@ impl Relays {
             Some(Ok(events)) => events,
         };
 
-        if relay.message.take().is_some() {
+        if let Some((_, input)) = relay.unsent.take() {
             relay.run.lease(self.owner);
 
             if let Err(error) = self.runs.insert(&relay.run).await {
@@ -308,7 +319,7 @@ impl Relays {
     }
 
     async fn follow(&self, relay: &mut Relay, stop: &CancellationToken) {
-        if relay.message.is_none() {
+        if relay.unsent.is_none() {
             let previous_owner = relay.run.owner;
             relay.run.lease(self.owner);
 
@@ -444,14 +455,14 @@ impl Relays {
 
         let span = info_span!("relay run", run_id = %run.id);
 
-        let (message, last) = match begin {
-            Begin::Post(message) => (Some(message), EventId::default()),
+        let (unsent, last) = match begin {
+            Begin::Post { thread_id, input } => (Some((thread_id, input)), EventId::default()),
             Begin::After(last) => (None, last),
         };
 
         let relay = Relay {
             run,
-            message,
+            unsent,
             last,
             saved: last,
             saved_at: None,

@@ -1,6 +1,6 @@
 # Channel service architecture
 
-Zumi's apps send messages and follow runs through the channel service. Each app holds one WebSocket to it. The service checks the app's Keycloak token, starts runs on the Zumi harness with a token exchanged for the harness, and relays every AG-UI event of a user's runs to every socket that user has open. Read this page before you change how the service is put together. Follow [the coding guidelines](../development/coding-guidelines.md) for the code itself, and [running the channel service](../development/getting-started.md) to start it.
+Zumi's apps send messages and follow runs through the channel service. Each app holds one WebSocket to it. The service checks the app's Keycloak token, starts runs on the Zumi harness with a token exchanged for the harness, carries the user's decisions on deep research plans to it, and relays every AG-UI event of a user's runs to every socket that user has open. Read this page before you change how the service is put together. Follow [the coding guidelines](../development/coding-guidelines.md) for the code itself, and [running the channel service](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
@@ -11,8 +11,9 @@ flowchart LR
     relays --> users
   end
   socket -- "JWKS, cached" --> keycloak[Keycloak realm zumi]
-  relays -- "token exchange, aud zumi-harness" --> keycloak
-  relays -- "RunAgentInput, SSE events" --> harness[Zumi harness]
+  relays -- "token exchange, aud zumi-harness; client credentials as zumi-channel" --> keycloak
+  relays -- "RunAgentInput with the user's settings, SSE events" --> harness[Zumi harness]
+  relays -- "GET /api/users/{userId}/settings, PUT /api/users/{userId}/always-allowed/{tool}, client-credentials token" --> api[Zumi API]
   relays --> runs[(channel schema: agent_runs)]
 ```
 
@@ -20,23 +21,23 @@ flowchart LR
 
 The crate is one Cargo package, `channel-service`, with a library and a thin binary.
 
-| Module          | Holds                                                                                                                                                                                                                                                                           |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.rs`       | The binary: reads `.env`, loads the config, starts telemetry and runs `cli`                                                                                                                                                                                                     |
-| `cli`           | `Cli`: reads `migrate` or nothing from the arguments, then migrates or serves                                                                                                                                                                                                   |
-| `lib.rs`        | The module list, nothing else                                                                                                                                                                                                                                                   |
-| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                                                                                                                                                                                    |
-| `router`        | The routes: `/health`, merged with `socket::router()` for `/ws`                                                                                                                                                                                                                 |
-| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                                                                                                                                                                            |
-| `telemetry`     | The workspace crate for logs, traces and metrics                                                                                                                                                                                                                                |
-| `clients`       | `clients::harness`: `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events                                                                                                                                                  |
-| `domain`        | The types several modules share: `EventId`; `HarnessEvent` with `parse`, which reads one harness event; `UserMessage`, `Mode` and `RunAction`; `AgentRun`, with the rules for leasing, recording progress and finishing it; `AgentRunId`, `AgentRunSource` and `AgentRunStatus` |
-| `db`            | `connect`, the pool on the `channel` schema, and `migrate`, which creates the schema and applies the embedded migrations                                                                                                                                                        |
-| `agent_runs`    | `AgentRunRepository`: the `agent_runs` queries                                                                                                                                                                                                                                  |
-| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes                                                                                                                                                                   |
-| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                                                                                                                                                                                 |
-| `socket`        | The `/ws` handler and its `router()`, the socket loop, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                                                                                                                                                      |
-| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                                                                                                                                                                                   |
+| Module          | Holds                                                                                                                                                                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.rs`       | The binary: reads `.env`, loads the config, starts telemetry and runs `cli`                                                                                                                                                                                   |
+| `cli`           | `Cli`: reads `migrate` or nothing from the arguments, then migrates or serves                                                                                                                                                                                 |
+| `lib.rs`        | The module list, nothing else                                                                                                                                                                                                                                 |
+| `server`        | Listens on `[app]`, serves the router and stops cleanly on SIGINT or SIGTERM                                                                                                                                                                                  |
+| `router`        | The routes: `/health`, merged with `socket::router()` for `/ws`                                                                                                                                                                                               |
+| `config`        | `Config` and how it loads; each section of `config.toml` is a file in `config/`, with its own checks                                                                                                                                                          |
+| `telemetry`     | The workspace crate for logs, traces and metrics                                                                                                                                                                                                              |
+| `clients`       | `clients::harness`: `Harness`, the client for the harness's AG-UI routes, and `Events`, which reads a run's server-sent events                                                                                                                                |
+| `domain`        | The types several modules share: `EventId`, `HarnessEvent` and its `parse`, `Input`, `Mode`, `PlanDecision` and `RunAction`; `AgentRun`, with the rules for leasing, recording progress and finishing it; `AgentRunId`, `AgentRunSource` and `AgentRunStatus` |
+| `db`            | `connect`, the pool on the `channel` schema, and `migrate`, which creates the schema and applies the embedded migrations                                                                                                                                      |
+| `agent_runs`    | `AgentRunRepository`: the `agent_runs` queries                                                                                                                                                                                                                |
+| `users`         | `Users`: per user, a broadcast channel to every socket, the sockets' tokens and a signal when the last closes                                                                                                                                                 |
+| `relay`         | `Relays`, the controller that starts, replaces and stops one relay task per run                                                                                                                                                                               |
+| `socket`        | The `/ws` handler and its `router()`, the socket loop, and the `ClientMessage`, `ServerMessage` and `ErrorCode` wire types                                                                                                                                    |
+| `keycloak-auth` | The workspace crate that checks app tokens and exchanges them for the harness                                                                                                                                                                                 |
 
 `Relays` doesn't depend on a socket. A relay of an app run stops when the user's last socket closes; a relay of another `AgentRunSource`, such as WhatsApp, runs until its run ends or the service stops. Every relay still exchanges the freshest token of the user's open sockets, so a later source also brings its own way to get a harness token.
 
@@ -62,6 +63,8 @@ The crate is one Cargo package, `channel-service`, with a library and a thin bin
 
 Before each call to the harness, the relay exchanges the user's app token with `Keycloak::exchange`. It authenticates as `zumi-channel` with `[auth] client_secret` in the form body and sends `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the app token as `subject_token`, `subject_token_type=urn:ietf:params:oauth:token-type:access_token` and `audience=zumi-harness` (`[harness] audience`). The exchanged token expires with the app token, so the service exchanges again for every connect, reconnect and cancel, with the freshest app token among the user's open sockets.
 
+The Zumi API's settings and always-allowed routes take the service's own token instead, since they are about a user but not called as one. The client gets it from `keycloak-auth`'s `Keycloak::client_token`, which asks Keycloak's token endpoint for one with `grant_type=client_credentials`, as `zumi-channel` with `[auth] client_secret` in the form body, and keeps it until 30 seconds before it expires. The realm gives `zumi-channel` the `zumi-api-audience` scope, so the token's `aud` names `zumi-api`, and the Zumi API lets only the `zumi-channel` service account call those routes. The call gets `[zumi_api] timeout` (5 s); the token request has the HTTP client's own timeouts, like the token exchange.
+
 ## The socket
 
 `GET /ws` upgrades to a WebSocket.
@@ -74,15 +77,16 @@ Before each call to the harness, the relay exchanges the user's app token with `
 
 From the app:
 
-| Message                                                          | Does                                                                                                                                                                        |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode"}` | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
-| `{"type":"resume","runId","lastEventId"}`                        | Relays the run's events after `lastEventId` again, replacing any relay of that run                                                                                          |
-| `{"type":"cancel","runId"}`                                      | Asks the harness to cancel the run; its terminal event then arrives as usual                                                                                                |
-| `{"type":"edit","runId","text"}`                                 | Asks the harness to replace the text of the user's run queued behind another                                                                                                |
-| `{"type":"delete","runId"}`                                      | Asks the harness to delete the user's queued run, which then ends as cancelled                                                                                              |
-| `{"type":"send_now","runId"}`                                    | Asks the harness to run the user's queued run next, cancelling the run it waits behind                                                                                      |
-| `{"type":"auth","token"}`                                        | Replaces the socket's token                                                                                                                                                 |
+| Message                                                                         | Does                                                                                                                                                                        |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{"type":"message","id":<uuid>,"text","threadId":<uuid>,"mode"}`                | Starts a run on the thread `threadId` with `runId` = `id`. See [a message's thread and mode](#a-messages-thread-and-mode) and [reusing a message id](#reusing-a-message-id) |
+| `{"type":"decide_plan","id":<uuid>,"threadId":<uuid>,"interruptId","decision"}` | Answers the deep research plan that waits on the thread, as a run with `runId` = `id`. See [deciding on a plan](#deciding-on-a-plan)                                        |
+| `{"type":"resume","runId","lastEventId"}`                                       | Relays the run's events after `lastEventId` again, replacing any relay of that run                                                                                          |
+| `{"type":"cancel","runId"}`                                                     | Asks the harness to cancel the run; its terminal event then arrives as usual                                                                                                |
+| `{"type":"edit","runId","text"}`                                                | Asks the harness to replace the text of the user's run queued behind another                                                                                                |
+| `{"type":"delete","runId"}`                                                     | Asks the harness to delete the user's queued run, which then ends as cancelled                                                                                              |
+| `{"type":"send_now","runId"}`                                                   | Asks the harness to run the user's queued run next, cancelling the run it waits behind                                                                                      |
+| `{"type":"auth","token"}`                                                       | Replaces the socket's token                                                                                                                                                 |
 
 To the app:
 
@@ -109,6 +113,18 @@ Every socket of a user gets every event of that user's runs, within one process.
 
 The thread and the mode aren't recorded: only posting the run needs them.
 
+### Deciding on a plan
+
+Deep research writes a plan and waits for the user. The app gets the waiting plan from the Zumi API's `GET /api/deep-research` and sends the user's decision with its `threadId` and `interruptId`. The service resumes the thread with it, as a new run with LangChain's decision as the payload of AG-UI's `resume`:
+
+| `decision`                        | Payload                                 | Then                                                                                                                                |
+| --------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `{"type":"start"}`                | `{"type":"approve"}`                    | The research runs, and its events end with the report                                                                               |
+| `{"type":"edit","change":<text>}` | `{"type":"respond","message":<change>}` | The research agent plans again with the change, and the run ends with `RUN_FINISHED` and an `interrupt` outcome: the new plan waits |
+| `{"type":"discard"}`              | `{"type":"reject"}`                     | The run ends without any research                                                                                                   |
+
+The run is relayed, recorded, resumed, cancelled and refused like a message's run, and its id is reused in the same way. A decision on a thread where no plan waits ends with `RUN_ERROR` and code `invalid_resume`.
+
 ### Reusing a message id
 
 A reused id follows its recorded run, whatever `threadId` and `mode` the message names.
@@ -125,7 +141,7 @@ A reused id follows its recorded run, whatever `threadId` and `mode` the message
 
 `Relays` keeps one relay task per run in the process, in a map from `AgentRunId` to the task's cancel token and a generation number, so a replaced relay never removes its successor's entry. A relay runs until the run's terminal event (`RUN_FINISHED` or `RUN_ERROR`), until its cancel token fires, or until the service stops. An app run's token fires when the user's last socket closes: the relay closes its harness stream, and the harness keeps running the run. When the app comes back it sends `resume` with its last `eventId`, and a new relay asks the harness for the events after it.
 
-To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the message's, `messages` holds the one user message, `forwardedProps` is `{"mode"}`, and `state`, `tools` and `context` are empty) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest. An event without an id, the harness's `RUN_STARTED`, `run_queued` and terminal event, is always forwarded and leaves the last id as it was, so `last_event_id` only ever holds an id the harness sent.
+To connect, a relay exchanges the user's freshest token, then either posts the run (`POST /runs` with the `RunAgentInput`: `threadId` is the message's, `messages` holds the one user message, `forwardedProps` is `{"mode"}`, and `state`, `tools` and `context` are empty; for a decision on a plan `messages` is empty and `resume` holds the decision) or asks for its events (`GET /runs/<id>/events` with `Last-Event-ID`). A run is recorded only after the harness accepts it, and is recorded even when the app leaves right after. A relay forwards only events whose id is above the last one it relayed, and skips the rest. An event without an id, the harness's `RUN_STARTED`, `run_queued` and terminal event, is always forwarded and leaves the last id as it was, so `last_event_id` only ever holds an id the harness sent.
 
 The harness stream drops when it ends without a terminal event, fails, or stays silent for `[harness] idle_timeout` (45 s; the harness pings every 15 s). The relay then reconnects with backoff: `[relay] reconnect_initial` (1 s), doubling up to `[relay] reconnect_max` (30 s), each wait ±20 % at random. It sends the app `reconnecting` before each wait and `reconnected` each time it connects again. Only a new event, one with an id above the last relayed, restarts the backoff, the attempt count and the give-up clock, so a stream that connects but brings nothing new still counts toward giving up. When the relay has gone `[relay] give_up_after` (10 min) without a new event since the stream first dropped, it records the run as `error`, sends the app a `RUN_ERROR` event with code `timeout` and the message "The assistant stopped responding. Send your message again.", and asks the harness to cancel the run.
 
@@ -137,6 +153,7 @@ sequenceDiagram
   participant C as channel service
   participant K as Keycloak
   participant H as harness
+  participant Z as Zumi API
   A->>C: message {id, content, threadId, mode}
   C->>K: exchange the app token (audience zumi-harness)
   C->>K: client credentials as zumi-channel, unless its token is kept

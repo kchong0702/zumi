@@ -6,10 +6,11 @@ use reqwest::{RequestBuilder, Response};
 use serde::Deserialize;
 use serde_json::json;
 use sse_stream::SseStream;
+use uuid::Uuid;
 
 use crate::{
     config,
-    domain::{self, AgentRun, EventId, HarnessEvent, RunAction, UserMessage},
+    domain::{self, AgentRun, EventId, HarnessEvent, Input, PlanDecision, RunAction},
 };
 
 pub(crate) use error::Error;
@@ -109,17 +110,41 @@ impl Harness {
         &self,
         token: &AccessToken,
         run: &AgentRun,
-        message: &UserMessage,
+        thread_id: Uuid,
+        input: &Input,
     ) -> Result<Events, Error> {
-        let body = json!({
-            "threadId": message.thread_id,
+        let mut body = json!({
+            "threadId": thread_id,
             "runId": run.id,
-            "messages": [{ "id": run.id, "role": "user", "content": message.text }],
+            "messages": [],
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": { "mode": message.mode },
+            "forwardedProps": {},
         });
+
+        match input {
+            Input::Message { mode, text } => {
+                body["messages"] = json!([{ "id": run.id, "role": "user", "content": content }]);
+                body["forwardedProps"] = json!({ "mode": mode });
+            }
+            Input::PlanDecision {
+                interrupt_id,
+                decision,
+            } => {
+                let payload = match decision {
+                    PlanDecision::Start => json!({ "type": "approve" }),
+                    PlanDecision::Edit { change } => {
+                        json!({ "type": "respond", "message": change })
+                    }
+                    PlanDecision::Discard => json!({ "type": "reject" }),
+                };
+
+                body["resume"] = json!([
+                    { "interruptId": interrupt_id, "status": "resolved", "payload": payload }
+                ]);
+            }
+        }
 
         let request = self
             .http

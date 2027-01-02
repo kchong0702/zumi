@@ -21,6 +21,7 @@ from src.features.threads.repository import (
 )
 from src.features.threads.schemas import (
     DeepResearchProgress,
+    DeepResearchStep,
     MessageRead,
     ThreadRead,
 )
@@ -40,15 +41,13 @@ class ThreadService:
         runner: Runner,
         agents: dict[ThreadKind, Executable],
         checkpointer: Callable[[], BaseCheckpointSaver],
-        max_rounds: int,
     ) -> None:
-        """Holds the sessions, the runner, the agent of each thread kind, the threads'
-        checkpoints and how many rounds deep research takes"""
+        """Holds the sessions, the runner, the agent of each thread kind and the
+        threads' checkpoints"""
         self._sessions = sessions
         self._runner = runner
         self._agents = agents
         self._checkpointer = checkpointer
-        self._max_rounds = max_rounds
 
     async def get(self, user_id: UUID, thread_id: str) -> ThreadRead:
         """One of the user's threads; 404 when they have none by that id"""
@@ -77,31 +76,29 @@ class ThreadService:
         return await list_thread_messages(self._sessions, thread_id, before, limit)
 
     async def _progress(self, research: DeepResearchProgress) -> DeepResearchProgress:
-        """research with its plan's progress from its thread's latest checkpoint: the
-        started plan, or round 0 for the plan that waits for the user"""
-        latest = await self._checkpointer().aget_tuple(
-            {
-                "configurable": {
-                    "thread_id": str(research.thread_id),
-                    "checkpoint_ns": "",
-                }
-            }
+        """research with its plan's progress from its thread's latest checkpoint, its
+        agent's while it runs: the started plan's todos, or the plan that waits"""
+        latest = await anext(
+            aiter(
+                self._checkpointer().alist(
+                    {"configurable": {"thread_id": str(research.thread_id)}}, limit=1
+                )
+            ),
+            None,
         )
         if latest is None:
             return research
         state = latest.checkpoint["channel_values"]
         if state.get("research_plan") is not None:
-            plan = state["research_plan"]
-            marks = state.get("plan_marks", {})
             return research.model_copy(
                 update={
-                    "steps": len(plan["sub_questions"]),
-                    "steps_done": sum(
-                        mark["status"] != "open" for mark in marks.values()
-                    ),
-                    "round": state["research_round"],
-                    "max_rounds": self._max_rounds,
-                    "note": plan["note"],
+                    "steps": [
+                        DeepResearchStep(
+                            question=todo["content"], status=todo["status"]
+                        )
+                        for todo in state.get("todos", [])
+                    ],
+                    "note": state["research_plan"]["note"],
                 }
             )
         proposed = next(
@@ -118,11 +115,12 @@ class ThreadService:
             return research
         return research.model_copy(
             update={
-                "steps": len(proposed.value["args"]["sub_questions"]),
-                "steps_done": 0,
-                "round": 0,
-                "max_rounds": self._max_rounds,
+                "steps": [
+                    DeepResearchStep(question=question, status="pending")
+                    for question in proposed.value["args"]["sub_questions"]
+                ],
                 "note": proposed.value["args"]["note"],
+                "interrupt_id": proposed.id,
             }
         )
 
@@ -149,10 +147,8 @@ class ThreadService:
                         question=question,
                         elapsed_s=elapsed_s,
                         steps=None,
-                        steps_done=None,
-                        round=None,
-                        max_rounds=None,
                         note=None,
+                        interrupt_id=None,
                     )
                 )
             )
