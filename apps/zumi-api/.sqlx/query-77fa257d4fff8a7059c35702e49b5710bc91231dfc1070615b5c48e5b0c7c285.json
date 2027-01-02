@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO preferences (user_id, approvals, follow_up, capabilities_off, always_allowed_tools, daily_limit) VALUES ($1, $2, $3, $4, $5, $6::float8) ON CONFLICT (user_id) DO UPDATE SET approvals = $2, follow_up = $3, capabilities_off = $4, always_allowed_tools = $5, daily_limit = $6::float8, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "77fa257d4fff8a7059c35702e49b5710bc91231dfc1070615b5c48e5b0c7c285"
+}

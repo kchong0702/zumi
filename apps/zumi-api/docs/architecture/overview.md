@@ -1,11 +1,11 @@
 # Zumi API architecture
 
-The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, serves the user's chat history, read from the Zumi harness with a token exchanged for the harness, and serves the MCP server, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
+The Zumi API is the app's backend for everything that isn't a live run. It is written in Rust. Today it completes the app's sign-in and keeps the user's offline token, hands the harness short run tokens Keycloak issues for the user, serves the user's chat history and their queue or steer preference, read from and saved to the Zumi harness with a token exchanged for the harness, and serves the MCP server, which holds the tools that need credentials, starting with web search. Settings, usage, memory edits, schedules, the marketplace and connected accounts come later, each as its own module. Read this page before you change how the service is put together. Follow [the channel service's coding guidelines](../../../channel-service/docs/development/coding-guidelines.md) for the code itself, and [running the Zumi API](../development/getting-started.md) to start it.
 
 ```mermaid
 flowchart LR
   app[Tauri app] -- "POST /api/auth/..., session token" --> auth
-  app -- "GET /api/..., app token" --> history
+  app -- "GET /api/..., PUT /api/preferences, app token" --> history
   harness[Zumi harness] -- "PUT, DELETE /api/runs, POST /api/run-tokens" --> auth
   harness -- "MCP at /api/mcp, run token and Run-Id" --> mcp
   subgraph api[Zumi API]
@@ -18,7 +18,7 @@ flowchart LR
   history -- "JWKS, cached" --> keycloak
   mcp -- "JWKS, cached" --> keycloak
   history -- "token exchange, aud zumi-harness" --> keycloak
-  history -- "GET /threads..." --> harness
+  history -- "GET /threads..., GET, PUT /preferences" --> harness
   search -- "the providers in [search] priority" --> web[search providers]
   search -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
   auth --> schema[(zumi_api schema: offline_tokens, sessions, run_grants, tool_idempotency_keys)]
@@ -44,7 +44,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                             |
 | `clients`       | `clients::harness`: `Harness`, the client that exchanges the app token and calls the harness, and the `Error` it answers  |
 | `domain`        | The thread types: `ThreadKind` and `Thread`                                                                               |
-| `history`       | The chat history routes and the message wire types                                                                        |
+| `history`       | The chat history and preferences routes and their wire types                                                              |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools and the rerun dedupe in `tool_idempotency_keys`                    |
 | `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                        |
 | `keycloak-auth` | The workspace crate that checks app, run and service-account tokens and exchanges app tokens for the harness              |
@@ -72,17 +72,19 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 
 ## Chat history
 
-The harness is the only store of threads and messages. The Zumi API keeps no copy: each request is checked, exchanged and sent on.
+The harness is the only store of threads, messages and preferences. The Zumi API keeps no copy: each request is checked, exchanged and sent on.
 
-| Route                                   | Query                                     | Harness route                       |
+| Route                                   | Query or body                             | Harness route                       |
 | --------------------------------------- | ----------------------------------------- | ----------------------------------- |
 | `GET /api/threads`                      | `kind`, `subject`, `limit`, `offset`      | `GET /threads`                      |
 | `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit`      | `GET /threads/{thread_id}/messages` |
+| `PUT /api/preferences`                  | `{"followUp"}`                            | `PUT /preferences`                  |
 | `GET /health`                           | none; answers `{"status":"ok","version"}` | none                                |
 
 - **Threads.** A page of the user's threads, newest first: `[{"id","kind","subject","createdAt"}]`, where `kind` is one of the harness's thread kinds: `general` (the user's one chat with Zumi), `note` (their one chat about a wiki folder, its `subject`), `research` (one deep research job) or `background` (a hidden thread for work done without them, its `subject`, such as `source_refresh`). `subject` is null on the other kinds. The harness pages with `limit` (default 50, 1 to 100) and `offset`.
 - **Messages.** The latest messages of one thread, oldest first: `[{"id","runId","role","content","createdAt"}]`, where `role` is `user` or `assistant`. To page back, send the oldest message's `createdAt` as `before`.
-- **Query.** The service parses the query into types and sends only the fields the app sent. A query it can't parse, such as an unknown `kind`, is 422. The harness checks the ranges, such as `limit`, and its 422 is passed on as 422.
+- **Preferences.** The user's preferences, one set for every chat: `{"followUp"}`, where `followUp` is `queue` (the default, where a message sent while a run is busy waits for the run to end) or `steer` (where it joins the run before its next model call). `PUT` saves them and answers what it saved.
+- **Query and body.** The service parses the query or body into types and sends only the fields the app sent. A query or body it can't parse, such as an unknown `kind` or `followUp`, is 422. The harness checks the ranges, such as `limit`, and its 422 is passed on as 422.
 
 Errors are JSON `{"code","message"}` with a fixed message, never the harness's text, except the 401s the `keycloak-auth` extractor sends before a handler runs. The app signs in again on any 401:
 
@@ -96,8 +98,34 @@ Errors are JSON `{"code","message"}` with a fixed message, never the harness's t
 | 401    | none                  | No bearer token, or one that fails the check or isn't a user's, or Keycloak's keys can't be fetched |
 | 401    | `unauthorized`        | The token passed the check but Keycloak refuses to exchange it because the user signed out          |
 | 404    | `not_found`           | A path that isn't valid UTF-8, a thread id that isn't a UUID, or a thread that isn't theirs         |
-| 422    | `invalid_request`     | A query the service or the harness can't accept                                                     |
+| 422    | `invalid_request`     | A query or body the service or the harness can't accept                                             |
 | 502    | `harness_unavailable` | Any other exchange failure, or the harness can't be reached, times out or answers otherwise         |
+| 502    | `research_not_loaded` | The same failures on `GET /api/deep-research`, with a message about the user's research             |
+
+## Preferences
+
+The service keeps each user's preferences in its own `preferences` table, one row per user, made on their first save. A user without a row has the defaults.
+
+| Route                                           | Caller and credential                                    | Answers                                               |
+| ----------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------- |
+| `GET /api/preferences`                          | The app, app token                                       | The user's settings                                   |
+| `PUT /api/preferences`                          | The app, app token, any of the fields below but the list | The user's settings, after saving those given         |
+| `GET /api/users/{userId}/settings`              | The channel service, its own client-credentials token    | The user's settings                                   |
+| `PUT /api/users/{userId}/always-allowed/{tool}` | The channel service, its own client-credentials token    | The tools the user always allows, after adding `tool` |
+
+- **Settings.** One set for every chat: `{"approvals","followUp","capabilitiesOff","alwaysAllowedTools","dailyLimit"}`. `approvals` is `ask` (where Zumi asks before every action), `auto` (the default, where a checker decides which actions it asks about) or `always_approve` (where it asks only about what it always asks about, such as deleting an event). `followUp` is `queue` (the default, where a message sent while a run is busy waits for the run to end) or `steer` (where it joins the run before its next model call). `capabilitiesOff` lists what the user switched off, `research` or the ids of marketplace items, at most 100 of 1 to 100 characters each. `alwaysAllowedTools` lists the tools that no longer ask (see [Approvals](#approvals)); `PUT` doesn't take it. `dailyLimit` is the most one day may cost, in the `currency` that [`GET /api/usage`](#usage) answers: the user's own, above 0, or `[preferences] default_daily_limit` (5) when they set none. There is no limit per run.
+- **Saving.** `PUT` saves only the fields it is given, under a lock per user, so two saves at once both land. A body the service can't parse or accept, such as an unknown `followUp` or a `dailyLimit` of 0, is 422 `invalid_request` and saves nothing. Unknown fields are ignored.
+- **Runs.** Every run the service starts, a [scheduled job](#starting-a-due-job) or a [source refresh](#source-refreshes), carries the user's settings at the top of its AG-UI `forwardedProps`, beside what it already sends, such as `source`: `approvals`, `followUp`, `capabilitiesOff`, `alwaysAllowedTools` and `dailyLimit`, the user's or the default. The channel service gets the same settings from `GET /api/users/{userId}/settings` and puts them in every run it posts, so the harness never asks this service for them.
+- **The channel service.** It calls its two routes with its own client-credentials token, checked as a service account whose `client_id` is `[preferences] channel_client_id` (`zumi-channel`), as the harness is for [run tokens](#sign-in-and-run-tokens): another caller, the harness or an app token included, is 403 `forbidden`, and a user id that isn't a UUID 404 `not_found`. `PUT .../always-allowed/{tool}` adds the tool when the user answers an action with `always_allow`, under the same lock as a save; a tool already there is left as it is, so sending it again changes nothing. A tool name with anything but letters, digits, `_` and `-` is 404 before Postgres is asked.
+
+| Status | `code`                     | When                                                          |
+| ------ | -------------------------- | ------------------------------------------------------------- |
+| 422    | `invalid_request`          | A body the service can't parse or accept                      |
+| 503    | `settings_not_loaded`      | Postgres can't be reached on a read                           |
+| 503    | `settings_not_applied`     | Postgres can't be reached on a save                           |
+| 503    | `always_allowed_not_added` | Postgres can't be reached while adding an always-allowed tool |
+
+A missing or invalid token gets the `keycloak-auth` extractor's 401, as for [chat history](#chat-history).
 
 ## Sign-in and run tokens
 

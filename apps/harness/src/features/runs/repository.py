@@ -1,12 +1,14 @@
 from collections.abc import Sequence
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
-from ag_ui.core import RunFinishedCancelledOutcome, RunFinishedEvent
+from ag_ui.core import InputContent, RunFinishedCancelledOutcome, RunFinishedEvent
 from agent_runtime import RunRead as RuntimeRunRead
 from agent_runtime import RunStatus
 from sqlalchemy import (
+    delete,
     exists,
     func,
     insert,
@@ -28,6 +30,16 @@ from src.features.threads.enums import MessageRole
 from src.features.threads.models import Message, Thread
 from src.shared.outbox.repository import create_outbox_messages
 from src.shared.outbox.schemas import RunStartedPayload, ThreadWakePayload
+
+
+def _kept(content: str | list[InputContent]) -> str | list[dict[str, Any]]:
+    """A user message's content as the transcript keeps it, as AG-UI sends it"""
+    if isinstance(content, str):
+        return content
+    return [
+        part.model_dump(mode="json", by_alias=True, exclude_none=True)
+        for part in content
+    ]
 
 
 async def create_usage(
@@ -168,7 +180,7 @@ async def create_or_update_run(
     sessions: async_sessionmaker[AsyncSession], run: RunInputWrite
 ) -> None:
     """Adds the run, scheduled when a due job sent it, and its user's message, or sets
-    its message to the run's text; a new wake run's start goes to the outbox"""
+    an undeleted message to the run's text; a new wake run's start goes to the outbox"""
     run_id = UUID(run.turn.run_id)
     thread_id = UUID(run.turn.thread_id)
     async with sessions.begin() as session:
@@ -187,14 +199,14 @@ async def create_or_update_run(
             await create_outbox_messages(
                 session, [RunStartedPayload(run_id=str(run_id), user_id=run.user_id)]
             )
-        if run.user_text is None:
+        if run.user_content is None or run.deleted:
             return
         message = upsert(Message).values(
             id=run_id,
             thread_id=thread_id,
             run_id=run_id,
             role=MessageRole.user,
-            content=run.user_text,
+            content=_kept(run.user_content),
         )
         await session.execute(
             message.on_conflict_do_update(
@@ -204,6 +216,32 @@ async def create_or_update_run(
                     "updated_at": func.now(),
                     "updated_by": current_actor(),
                 },
+            )
+        )
+
+
+async def update_queued_message(
+    sessions: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    content: str | list[InputContent],
+) -> None:
+    """Sets the content of the queued run's user message"""
+    async with sessions.begin() as session:
+        await session.execute(
+            update(Message)
+            .where(Message.run_id == run_id, Message.role == MessageRole.user)
+            .values(content=_kept(content))
+        )
+
+
+async def delete_run_message(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID
+) -> None:
+    """Deletes the run's user message from the transcript"""
+    async with sessions.begin() as session:
+        await session.execute(
+            delete(Message).where(
+                Message.run_id == run_id, Message.role == MessageRole.user
             )
         )
 
@@ -244,10 +282,10 @@ async def update_run_answer(
 
 
 async def update_run_end(
-    session: AsyncSession, run: RuntimeRunRead, wakes: bool
+    session: AsyncSession, run: RuntimeRunRead, wakes: bool, deleted: bool
 ) -> bool:
     """Marks the run's end handled at the time it ended, once, with a wake of its
-    thread's parent thread when wakes"""
+    thread's parent thread when wakes and the user's message gone when deleted"""
     ended = (
         await session.execute(
             update(models.Run)
@@ -277,6 +315,12 @@ async def update_run_end(
                     func.concat(func.current_schema(), f".{RunSignal.wake}"),
                     str(run.run_id),
                 )
+            )
+        )
+    if deleted:
+        await session.execute(
+            delete(Message).where(
+                Message.run_id == run.run_id, Message.role == MessageRole.user
             )
         )
     return True

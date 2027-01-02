@@ -3,10 +3,10 @@ from uuid import UUID
 from ag_ui.core import RunAgentInput, UserMessage
 from agent_runtime import (
     MultitaskStrategy,
+    RunNotQueued,
     RunOnOtherThread,
     ThreadChanged,
     ThreadNotFound,
-    ThreadNotIdle,
     ThreadStatus,
 )
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,11 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.agents.enums import Mode
 from src.app.agui.executable import Executable
 from src.app.agui.run_registry import RunRegistry
+from src.app.preferences import get_preferences
 from src.auth.schemas import User
 from src.core.exceptions import Conflict, InvalidInput, NotFound
 from src.core.runners.runner import Runner
+from src.features.runs.enums import Delivery
 from src.features.runs.errors import RunRefused
-from src.features.runs.schemas import ForwardedProps, RunInputWrite, RunRead, user_text
+from src.features.runs.repository import delete_run_message, update_queued_message
+from src.features.runs.schemas import ForwardedProps, RunInputWrite, RunRead
 from src.features.threads.enums import ThreadKind
 from src.features.threads.schemas import ThreadRead
 from src.features.threads.service import ThreadService
@@ -35,7 +38,7 @@ class RunService:
         threads: ThreadService,
     ) -> None:
         """Holds the sessions, the runner, the run registry, the agent of each thread
-        kind, the thread service and the learner store"""
+        kind, the thread service and users' preferences"""
         self._sessions = sessions
         self._runner = runner
         self._registry = registry
@@ -149,35 +152,22 @@ class RunService:
         registered = self._registry is not None and await self._registry.register_run(
             run_id, token
         )
-        written = RunInputWrite(
-            turn=turn,
-            user_id=user.id,
-            client_id=user.client_id,
-            user_text=None if message is None else user_text(message),
-            registered=registered,
-        )
         try:
-            try:
-                await self._runner.start_run(
-                    served.name,
-                    written,
-                    multitask_strategy=MultitaskStrategy.reject,
-                    interrupted_by=interrupted_by,
-                )
-            except ThreadNotIdle as error:
-                if (
-                    error.active_run_id is None
-                    or not (
-                        await self._runner.runtime.runs.get(error.active_run_id)
-                    ).yields
-                ):
-                    raise
-                await self._runner.start_run(
-                    served.name,
-                    written,
-                    multitask_strategy=MultitaskStrategy.enqueue,
-                    interrupted_by=interrupted_by,
-                )
+            await self._runner.start_run(
+                served.name,
+                RunInputWrite(
+                    turn=turn,
+                    user_id=user.id,
+                    client_id=user.client_id,
+                    user_content=None if message is None else message.content,
+                    registered=registered,
+                ),
+                multitask_strategy=MultitaskStrategy.steer
+                if (await get_preferences(self._store(), user.id)).follow_up
+                == Delivery.steer
+                else MultitaskStrategy.enqueue,
+                interrupted_by=interrupted_by,
+            )
         except (RunOnOtherThread, ThreadChanged) as error:
             if registered and self._registry is not None:
                 await self._registry.end_run(run_id)
@@ -187,12 +177,6 @@ class RunService:
                 else "The action no longer waits for an answer",
                 None,
             ) from error
-        except ThreadNotIdle as error:
-            if registered and self._registry is not None:
-                await self._registry.end_run(run_id)
-            raise RunRefused(
-                "Another run is running on this thread", error.active_run_id
-            ) from error
         return run_id
 
     async def cancel(self, run: RunRead) -> None:
@@ -200,3 +184,60 @@ class RunService:
         if (await self._runner.runtime.runs.get(run.id)).ended_at is not None:
             raise Conflict(f"Run {run.id} already ended")
         await self._runner.runtime.runs.cancel(run.id)
+
+    async def _queued_input(self, run: RunRead) -> RunInputWrite:
+        """The input the user's queued run was created or last updated with"""
+        return RunInputWrite.model_validate_json(
+            await self._runner.runtime.runs.get_input(run.id)
+        )
+
+    async def edit_queued(self, run: RunRead, message: UserMessage) -> None:
+        """Replaces the message of the user's queued run; 409 once it left the queue"""
+        queued = await self._queued_input(run)
+        try:
+            await self._runner.runtime.runs.update(
+                run.id,
+                input=queued.model_copy(
+                    update={
+                        "turn": queued.turn.model_copy(
+                            update={
+                                "messages": [
+                                    UserMessage(id=str(run.id), content=message.content)
+                                ]
+                            }
+                        ),
+                        "user_content": message.content,
+                    }
+                )
+                .model_dump_json()
+                .encode(),
+            )
+        except RunNotQueued as error:
+            raise Conflict(f"Run {run.id} is no longer queued") from error
+        await update_queued_message(self._sessions, run.id, message.content)
+
+    async def delete_queued(self, run: RunRead) -> None:
+        """Deletes the message of the user's queued run, which ends as cancelled; 409
+        once it left the queue"""
+        queued = await self._queued_input(run)
+        try:
+            await self._runner.runtime.runs.update(
+                run.id,
+                input=queued.model_copy(update={"deleted": True})
+                .model_dump_json()
+                .encode(),
+            )
+            await self._runner.runtime.runs.cancel(run.id, queued_only=True)
+        except RunNotQueued as error:
+            raise Conflict(f"Run {run.id} is no longer queued") from error
+        await delete_run_message(self._sessions, run.id)
+
+    async def send_now(self, run: RunRead) -> None:
+        """Cancels the run holding the queued run's thread, which then runs before the
+        thread's other queued runs; 409 for a run that yields or left the queue"""
+        if (await self._runner.runtime.runs.get(run.id)).yields:
+            raise Conflict(f"Run {run.id} waits for the thread's other runs")
+        try:
+            await self._runner.runtime.runs.send_now(run.id)
+        except RunNotQueued as error:
+            raise Conflict(f"Run {run.id} is no longer queued") from error

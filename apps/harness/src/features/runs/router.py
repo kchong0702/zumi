@@ -190,3 +190,47 @@ async def cancel_run(
 ) -> None:
     """Cancels one of the caller's runs; 409 when it already ended"""
     await service.cancel(run)
+
+
+@router.put(
+    "/runs/{run_id}/message",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def edit_queued_message(
+    message: UserMessage,
+    run: Annotated[RunRead, Depends(callers_run)],
+    service: Annotated[RunService, Depends(get_run_service)],
+) -> None:
+    """Replaces the message of one of the caller's queued runs with message, checked;
+    409 once it left the queue"""
+    await service.edit_queued(run, _checked(message))
+
+
+@router.delete(
+    "/runs/{run_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def delete_queued_message(
+    run: Annotated[RunRead, Depends(callers_run)],
+    service: Annotated[RunService, Depends(get_run_service)],
+) -> None:
+    """Deletes the message of one of the caller's queued runs, which ends as
+    cancelled; 409 once it left the queue"""
+    await service.delete_queued(run)
+
+
+@router.post(
+    "/runs/{run_id}/send-now",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_class=Response,
+)
+async def send_queued_message_now(
+    run: Annotated[RunRead, Depends(callers_run)],
+    service: Annotated[RunService, Depends(get_run_service)],
+) -> None:
+    """Cancels the run holding the thread of one of the caller's queued runs, which
+    then runs before the thread's other queued runs; 409 for a run that yields or
+    left the queue"""
+    await service.send_now(run)

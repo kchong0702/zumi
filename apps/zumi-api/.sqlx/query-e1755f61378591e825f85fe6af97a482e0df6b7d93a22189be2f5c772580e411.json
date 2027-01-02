@@ -1,0 +1,71 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT approvals, follow_up, capabilities_off, always_allowed_tools,\n                    daily_limit::float8 AS daily_limit\n                FROM preferences WHERE user_id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "approvals",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "preferences",
+            "name": "approvals"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "follow_up",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "preferences",
+            "name": "follow_up"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "capabilities_off",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "preferences",
+            "name": "capabilities_off"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "always_allowed_tools",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "preferences",
+            "name": "always_allowed_tools"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "daily_limit",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "e1755f61378591e825f85fe6af97a482e0df6b7d93a22189be2f5c772580e411"
+}

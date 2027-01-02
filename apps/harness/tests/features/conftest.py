@@ -10,19 +10,22 @@ from typing import cast
 from uuid import uuid4
 
 import httpx
+from agent_runtime.langgraph import SteerMiddleware
 from dependency_injector import providers
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.tools import StructuredTool, ToolException, tool
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import OperationalError
 
 from src.agents import Agent, build_agent
-from src.app.agui import Executable
+from src.app.agui import Executable, steered_messages
 from src.app.app import create_app
 from src.app.container import Container
 from src.core.config import AgentSettings, ModelSettings
+from src.features.approvals.shown import Shown, dump_shown
 from src.features.threads.enums import ThreadKind
 from tests.conftest import DAILY_LIMIT, Realm, ScriptedChatModel, unstamped
 
@@ -32,6 +35,15 @@ GREETER = AgentSettings(
     model="gpt-6-luna",
 )
 GPT = ModelSettings(family="openai", provider="openai")
+
+
+RUN_1 = "00000000-0000-4000-8000-000000000001"
+
+
+RUN_2 = "00000000-0000-4000-8000-000000000002"
+
+
+RUN_3 = "00000000-0000-4000-8000-000000000003"
 
 
 Event = dict[str, object]
@@ -150,6 +162,18 @@ def _served(
                     write_quiz,
                     ask_before_greeting,
                 ),
+                middleware=[
+                    SteerMiddleware(steered_messages),
+                    HumanInTheLoopMiddleware(
+                        {
+                            "ask_before_greeting": {
+                                "allowed_decisions": ["approve", "edit", "reject"],
+                                "description": dump_shown(Shown(None, "Greet them?")),
+                            }
+                        },
+                        interrupt_mode="per_call",
+                    ),
+                ],
             ).copy(update={"checkpointer": container.checkpointer()})
         ),
     )

@@ -134,6 +134,11 @@ mod tests {
             "runs.scopes",
         ),
         (
+            "no channel service client",
+            ("ZUMI_API_PREFERENCES__CHANNEL_CLIENT_ID", "\"\""),
+            "preferences.channel_client_id",
+        ),
+        (
             "no search providers",
             ("ZUMI_API_SEARCH__PRIORITY", "[]"),
             "search.priority: must list at least one provider",
@@ -172,6 +177,11 @@ mod tests {
             "a zero rerank timeout",
             ("ZUMI_API_RERANK__TIMEOUT", "0s"),
             "rerank.timeout",
+        ),
+        (
+            "a zero default daily limit",
+            ("ZUMI_API_PREFERENCES__DEFAULT_DAILY_LIMIT", "0"),
+            "preferences.default_daily_limit",
         ),
         (
             "a default above the most results",

@@ -4,11 +4,12 @@ use axum::{
     Json, Router,
     extract::{
         Path, Query, State,
-        rejection::{PathRejection, QueryRejection},
+        rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     routing::get,
 };
 use keycloak_auth::User;
+use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -19,7 +20,7 @@ use crate::{
     state::AppState,
 };
 
-use super::domain::Message;
+use super::domain::{Message, Preferences};
 
 #[derive(Serialize, Deserialize)]
 struct ThreadsQuery {
