@@ -13,6 +13,8 @@ flowchart LR
   harness -- "POST /api/wiki-tokens" --> wiki
   harness -- "PUT /api/sources/{sha256}" --> sources
   app -- "GET /api/sources/{sha256}, app token" --> sources
+  app -- "POST /api/uploads, app token" --> uploads
+  harness -- "GET /api/uploads/{sha256}, run token and Run-Id" --> uploads
   app -- "GET /api/wiki/notes, /api/wiki/files, GET, PUT /api/experiments/{name}/files, app token" --> wiki
   app -- "GET /api/experiments, /api/experiments/{name}, POST /api/experiments/{name}/runs, POST, DELETE /api/experiments/{name}/note, app token" --> experiments
   app -- "GET /api/schedules, PATCH, DELETE /api/schedules/{id}, app token" --> schedules
@@ -36,6 +38,9 @@ flowchart LR
     schedules -- "the user's app token" --> auth
     experiments[experiments] --> history
     sources[sources] -- "caller and run check" --> auth
+    sources --> storage[storage]
+    uploads[uploads] -- "the MCP server's run check" --> mcp
+    uploads --> storage
   end
   auth -- "redeem the code, refresh the offline token, revoke" --> keycloak[Keycloak realm zumi]
   history -- "JWKS, cached" --> keycloak
@@ -46,7 +51,7 @@ flowchart LR
   search -- "POST /rerank" --> reranker[reranker: bge-reranker-v2-m3, cloud or TEI]
   wiki -- "admin API: repos, accounts, tokens, files" --> gitea[(Gitea: one private repo per user)]
   harness -- "git with the run's wiki token" --> gitea
-  sources -- "signed PUT and HEAD" --> bucket[(private S3 bucket, R2)]
+  storage -- "signed PUT, HEAD and GET" --> bucket[(private S3 bucket, R2)]
   auth --> schema[(zumi_api schema: offline_tokens, sessions, run_grants, tool_idempotency_keys, schedules, schedule_runs, marketplace_installs, connected_accounts, preferences)]
   mcp --> schema
   schedules --> schema
@@ -75,7 +80,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `tls`           | The TLS provider that every `reqwest` 0.13 client needs, set before the first one is built                                               |
 | `db`            | `connect`, the pool on the `zumi_api` schema, and `migrate`, which creates the schema and applies the embedded migrations                |
 | `auth`          | Sign-in, app sessions, the encrypted offline tokens, runs and the run tokens the harness gets                                            |
-| `clients`       | `clients::harness`: `Harness`, the client that exchanges the app token and calls the harness, and the `Error` it answers                 |
+| `clients`       | `clients::harness` calls the harness and answers its `Error`; `clients::storage` is the private S3 bucket of `sources` and `uploads`     |
 | `domain`        | The types several modules share: `ThreadKind`, `Thread`, `NewThread`, `ApprovalMode`, `FollowUp` and a run's `Settings`                  |
 | `history`       | The thread, chat history and deep research routes and their wire types                                                                   |
 | `preferences`   | The user's preferences and always-allowed tools in `preferences`, their routes, and the settings each run gets                           |
@@ -86,6 +91,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                                       |
 | `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
 | `sources`       | The raw files of the sources runs read: keeping one for a run and sending its user to it                                                 |
+| `uploads`       | The files users attach in the chat: keeping one, and handing it to a run of its user                                                     |
 | `schedules`     | The user's scheduled jobs: their routes, when each runs next, and the loop that starts the due ones                                      |
 | `marketplace`   | The catalog of skills and MCP servers, what each user installed or connected, and the skills their runs get                              |
 | `connections`   | The accounts users connect: one adapter file per provider, their encrypted tokens and refreshing them                                    |
@@ -444,7 +450,7 @@ The raw file of each source a run reads, such as the PDF behind a citation, is k
 | `PUT /api/sources/{sha256}` | The harness, with its own client-credentials token, `Run-Id`, `User-Id`, `Content-Type` | Keeps the body, answers `{"url": "/api/sources/{sha256}"}` |
 | `GET /api/sources/{sha256}` | The app, with its app token                                                             | 307 to a fresh signed link to the file                     |
 
-- **Private to one user.** The object's key is `<user id>/<sha256>`, so every file belongs to one user, whether they uploaded it or a run found it on the web, and the `Source-Origin` header the harness sends changes nothing. `GET` looks only under the caller's own id: another user's file is 404 like one that doesn't exist, until a run of the caller's own keeps the same bytes.
+- **Private to one user.** The object's key is `<user id>/<sha256>`, so every file belongs to one user, whether they gave it or a run found it on the web, and the `Source-Origin` header the harness sends changes nothing. `GET` looks only under the caller's own id: another user's file is 404 like one that doesn't exist, until a run of the caller's own keeps the same bytes.
 - **Keeping.** The caller and run are checked as for a wiki token, and the body must hash to the path's SHA-256 and be at most `[sources] max_bytes` (50 MB, the harness's own limit).
 - **Opening.** The link is signed for `[sources] link_ttl` (5 minutes) and works without a token, so the app must not store it. It should read `Location` rather than follow the redirect with its `Authorization` header, which S3 refuses beside a signed URL.
 
@@ -455,6 +461,30 @@ The raw file of each source a run reads, such as the PDF behind a citation, is k
 | 409    | `run_ended`           | A `PUT` for a run that ended                                                             |
 | 422    | `invalid_request`     | A missing or malformed header, a body over the limit or one that doesn't match its hash  |
 | 502    | `sources_unavailable` | The bucket can't be reached or refuses, such as while its keys are empty                 |
+
+## Uploads
+
+A file the user attaches in the chat goes to the same bucket, and the research agent reads it from there (see [the harness's uploads](../../../harness/docs/architecture/overview.md#uploads)).
+
+| Route                       | Caller and credential                       | Does                                                     |
+| --------------------------- | ------------------------------------------- | -------------------------------------------------------- |
+| `POST /api/uploads`         | The app, with its app token, `Content-Type` | Keeps the body, answers `{"sha256": "<its SHA-256>"}`    |
+| `GET /api/uploads/{sha256}` | The harness, with a run token and `Run-Id`  | 200 with the file's bytes and its kind in `Content-Type` |
+
+- **Kinds.** The bytes decide, not the file's name or the app's `Content-Type`: a file that starts with `%PDF-` is `application/pdf`, and one that is UTF-8 text without a zero byte is `text/plain`, or `text/html` when the app says so. Anything else, such as a picture, a Word document or an empty file, is refused, because the harness can't read it.
+- **Size.** At most `[uploads] max_bytes` (20 MB), the harness's own `[sources] upload_max_bytes`.
+- **Private to one user.** The object's key is `uploads/<user id>/<sha256>`, apart from the source files, so a file a run kept never counts as an upload. A run gets only the files of its own user, after the same check of its token and run as a MCP call.
+- **Kept until deleted by hand.** Uploading the same file again replaces it with itself. There is no route to delete one yet.
+
+| Status | `code`                | When                                                                     |
+| ------ | --------------------- | ------------------------------------------------------------------------ |
+| 403    | `forbidden`           | A `GET` without a run of the token's user                                |
+| 403    | `run_ended`           | A `GET` for a run that ended                                             |
+| 404    | `not_found`           | A `GET` for a file the run's user didn't upload                          |
+| 413    | `file_too_large`      | A `POST` over the limit                                                  |
+| 415    | `unsupported_file`    | A `POST` of a kind the harness can't read                                |
+| 422    | `invalid_request`     | A `POST` whose body broke off                                            |
+| 502    | `uploads_unavailable` | The bucket can't be reached or refuses, such as while its keys are empty |
 
 ## Tokens
 

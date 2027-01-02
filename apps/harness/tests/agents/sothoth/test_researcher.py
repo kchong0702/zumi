@@ -1,3 +1,4 @@
+import hashlib
 from collections import Counter
 from collections.abc import Sequence
 from decimal import Decimal
@@ -5,6 +6,7 @@ from pathlib import Path
 from typing import Any, override
 from uuid import UUID
 
+import httpx
 import pytest
 from deepagents.backends import FilesystemBackend
 from langchain.agents.middleware import HumanInTheLoopMiddleware
@@ -33,16 +35,18 @@ from src.agents.sothoth.tools import fetch_source_tool, note_tools
 from src.core.config import (
     DeepResearchSettings,
     QuickResearchSettings,
+    SourcesSettings,
     WikiSettings,
     get_settings,
 )
 from src.core.wiki import WIKI_PERMISSIONS
+from src.infrastructure.sources import SourceReader
 from tests.agents.sothoth.test_citation_checks import PODS
 from tests.agents.sothoth.test_deep_research import _kept
 from tests.agents.sothoth.test_research_limits import SPEND
 from tests.agents.sothoth.test_sources import FILE_TOOLS, _call, _reader
 from tests.conftest import DATABASE_URL, KeptUsage, ScriptedChatModel, with_usage
-from tests.infrastructure.sources.test_reader import ARTICLE_LINES
+from tests.infrastructure.sources.test_reader import ARTICLE_LINES, Uploads
 
 pytestmark = [
     pytest.mark.postgres,
@@ -243,6 +247,58 @@ def _results(state: dict[str, Any]) -> dict[str, ToolMessage]:
         for message in state["messages"]
         if isinstance(message, ToolMessage)
     }
+
+
+async def test_a_researcher_reads_the_file_its_task_names(
+    sessions: async_sessionmaker[AsyncSession], run_id: UUID, tmp_path: Path
+):
+    notes = b"The release moves to Friday."
+    asset = f"asset:{hashlib.sha256(notes).hexdigest()}"
+    link = f"[notes.md]({asset})"
+    reader = SourceReader(
+        sessions,
+        run_id,
+        SourcesSettings(),
+        httpx.MockTransport(lambda request: pytest.fail("no link is fetched")),
+        lambda video, languages: pytest.fail("no video is read"),
+        None,
+        None,
+        Uploads({asset.removeprefix("asset:"): ("text/plain", notes)}),
+        tmp_path,
+        None,
+    )
+    task = f"When is the release? See {link}"
+    lead = ScriptedChatModel(
+        replies=[
+            _plan("When is the release?"),
+            AIMessage("", tool_calls=_research(task)),
+            _marked(1),
+            AIMessage("On Friday."),
+        ]
+    )
+    researchers = _Researchers(
+        routes={task: [_call("fetch_source", "read", url=asset), _findings()]}
+    )
+    graph, _ = _graph(
+        sessions,
+        run_id,
+        tmp_path,
+        lead,
+        researchers,
+        [fetch_source_tool(reader, 2000, 100)],
+    )
+
+    await graph.ainvoke(
+        {
+            "messages": [HumanMessage(f"Sum up {link}")],
+            "deep_research": True,
+            "pasted_links": [asset],
+        },
+        CONFIG,
+    )
+    await graph.ainvoke(Command(resume={"type": "approve"}), CONFIG)
+
+    assert "The release moves to Friday." in researchers.asked[task][-1][-1].text
 
 
 async def test_a_plan_of_five_sub_questions_runs_at_most_five_researchers(

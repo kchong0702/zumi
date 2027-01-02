@@ -80,4 +80,5 @@ def test_an_asset_reference_is_its_own_canonical_form_and_counts_as_a_link():
         asset,
         "https://example.org/pods",
     }
+    assert links(f"Summarise this.\n\n[slides [1].pdf]({asset})") == {asset}
     assert links(f"asset:{'a1' * 33} and xasset:{'b' * 64}") == set()
