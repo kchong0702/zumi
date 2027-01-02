@@ -25,7 +25,9 @@ impl ErrorCode {
             Self::InvalidRequest => "The request is not valid.",
             Self::NotFound => "There is no such uploaded file.",
             Self::FileTooLarge => "The file is too large.",
-            Self::UnsupportedFile => "Only PDF, web page, code and text files can be read.",
+            Self::UnsupportedFile => {
+                "Only pictures and PDF, Word, web page, code and text files can be read."
+            }
             Self::UploadsUnavailable => "Files can't be uploaded right now. Try again.",
         }
     }

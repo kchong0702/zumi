@@ -43,6 +43,7 @@ from tests.agents.zumi.test_zumi import (
 )
 from tests.clients.test_zumi_api import ZumiApiStandIn, _serve
 from tests.conftest import (
+    DAILY_LIMIT,
     DATABASE_URL,
     Realm,
     ScriptedChatModel,
@@ -301,7 +302,7 @@ def _answer(
             "resume": [
                 {"interruptId": approval_id, "status": "resolved", "payload": payload}
             ],
-            "forwardedProps": props,
+            "forwardedProps": {"dailyLimit": DAILY_LIMIT, **props},
         },
     )
 
@@ -999,7 +1000,7 @@ def test_a_yes_to_the_second_card_while_the_first_email_is_sent_is_refused_and_c
                 "threadId": _thread(client, realm),
                 "runId": str(uuid4()),
                 "messages": [{"id": "m", "role": "user", "content": "yes"}],
-                "forwardedProps": {"approval": second["id"]},
+                "forwardedProps": {"dailyLimit": DAILY_LIMIT, "approval": second["id"]},
             },
         )
         allowed.result(10)
@@ -1048,6 +1049,7 @@ def test_an_answer_sent_again_follows_its_run(
                     "payload": {"type": "approve"},
                 }
             ],
+            "forwardedProps": {"dailyLimit": DAILY_LIMIT},
         }
         first, again = (
             client.post("/runs", headers=realm.headers(), json=body) for _ in range(2)

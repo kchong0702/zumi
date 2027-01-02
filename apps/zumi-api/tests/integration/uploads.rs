@@ -1,4 +1,4 @@
-use reqwest::{RequestBuilder, StatusCode, header::CONTENT_TYPE};
+use reqwest::{Method, RequestBuilder, StatusCode, header::CONTENT_TYPE};
 use serde_json::json;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
@@ -17,6 +17,15 @@ impl Api {
             .body(content)
     }
 
+    fn app(&self, method: Method, path: &str, user: Uuid) -> RequestBuilder {
+        self.client
+            .request(
+                method,
+                format!("http://{}/api/uploads/{path}", self.address),
+            )
+            .bearer_auth(self.keycloak.app_token(user, |_| {}))
+    }
+
     fn read(&self, token: &str, hash: &str, run: Uuid) -> RequestBuilder {
         self.client
             .get(format!("http://{}/api/uploads/{hash}", self.address))
@@ -33,7 +42,10 @@ async fn a_run_reads_the_file_its_user_uploaded(_: PgPoolOptions, options: PgCon
     let (status, kept) = answer(api.upload("", NOTES)).await;
 
     assert_eq!(status, StatusCode::OK, "{kept}");
-    assert_eq!(kept, json!({ "sha256": NOTES_HASH }));
+    assert_eq!(
+        kept,
+        json!({ "sha256": NOTES_HASH, "mediaType": "text/plain; charset=utf-8" })
+    );
 
     let file = api
         .read(&run_token, NOTES_HASH, MY_RUN)
@@ -55,8 +67,19 @@ async fn a_files_kind_comes_from_its_bytes(_: PgPoolOptions, options: PgConnectO
         ("image/png", &b"%PDF-1.7 \xff"[..], "application/pdf"),
         ("text/html", b"<p>Pods</p>", "text/html"),
         ("application/pdf", b"{}", "text/plain; charset=utf-8"),
+        ("text/plain", b"\x89PNG\r\n\x1a\n", "image/png"),
+        ("text/plain", b"\xff\xd8\xff\xe0", "image/jpeg"),
+        ("text/plain", b"GIF89a", "image/gif"),
+        ("text/plain", b"RIFF\x04\0\0\0WEBP", "image/webp"),
+        (
+            "text/plain",
+            b"PK\x03\x04\xff word/document.xml",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
     ] {
         let (_, kept) = answer(api.upload(declared, content)).await;
+
+        assert_eq!(kept["mediaType"], expected);
 
         let file = api
             .read(&run_token, kept["sha256"].as_str().unwrap(), MY_RUN)
@@ -77,10 +100,16 @@ async fn refuses_a_file_the_research_agent_cannot_read(
 
     for (case, content, expected, code) in [
         (
-            "a picture",
-            b"\x89PNG\r\n\x1a\n".to_vec(),
+            "an archive that is no Word document",
+            b"PK\x03\x04\xff xl/workbook.xml".to_vec(),
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "unsupported_file",
+        ),
+        (
+            "a picture over the limit on pictures",
+            b"\x89PNG\r\n\x1a\n123456789".to_vec(),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "file_too_large",
         ),
         (
             "text with a zero byte",
@@ -168,6 +197,64 @@ async fn hands_a_file_only_to_an_open_run_of_the_user_who_uploaded_it(
 }
 
 #[sqlx::test(migrations = false)]
+async fn only_its_owner_opens_or_deletes_an_upload(_: PgPoolOptions, options: PgConnectOptions) {
+    let api = Api::start(options, |_| {}).await;
+    answer(api.upload("", NOTES)).await;
+    let content = format!("{NOTES_HASH}/content");
+
+    let mine = api.app(Method::GET, &content, ME).send().await.unwrap();
+
+    assert_eq!(mine.headers()[CONTENT_TYPE], "text/plain; charset=utf-8");
+    assert_eq!(mine.text().await.unwrap(), NOTES);
+
+    let (status, _) = answer(api.app(Method::GET, &content, SOMEONE_ELSE)).await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = answer(api.app(Method::DELETE, NOTES_HASH, SOMEONE_ELSE)).await;
+
+    assert_eq!(status, StatusCode::OK);
+
+    let still = api.app(Method::HEAD, &content, ME).send().await.unwrap();
+
+    assert_eq!(still.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deleted_upload_is_gone_but_a_source_with_the_same_bytes_stays(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let api = Api::start(options, |_| {}).await;
+    let harness = api.keycloak.client_token("zumi-harness");
+    answer(api.upload("", NOTES)).await;
+    answer(api.keep(&harness, NOTES_HASH, MY_RUN, ME).body(NOTES)).await;
+
+    assert_eq!(api.bucket.objects(), 2);
+
+    for _ in 0..2 {
+        let (status, deleted) = answer(api.app(Method::DELETE, NOTES_HASH, ME)).await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(deleted, json!({ "sha256": NOTES_HASH }));
+    }
+
+    assert_eq!(api.bucket.objects(), 1);
+
+    let gone = api
+        .app(Method::HEAD, &format!("{NOTES_HASH}/content"), ME)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+
+    let (status, _) = answer(api.app(Method::DELETE, "..%2Fuploads", ME)).await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = false)]
 async fn answers_uploads_unavailable_when_the_bucket_is_down(
     _: PgPoolOptions,
     options: PgConnectOptions,
@@ -182,6 +269,7 @@ async fn answers_uploads_unavailable_when_the_bucket_is_down(
     for request in [
         api.upload("", NOTES),
         api.read(&run_token, NOTES_HASH, MY_RUN),
+        api.app(Method::DELETE, NOTES_HASH, ME),
     ] {
         let (status, body) = answer(request).await;
 

@@ -839,7 +839,11 @@ pub fn config(keycloak: &FakeKeycloak, harness_url: &str, search: Search) -> Con
             link_ttl: Duration::from_mins(5),
             upload_timeout: Duration::from_secs(5),
         },
-        uploads: Uploads { max_bytes: 64 },
+        uploads: Uploads {
+            max_bytes: 64,
+            max_picture_bytes: 16,
+        },
+        preferences: preferences(),
     }
 }
 
