@@ -1,7 +1,10 @@
+mod connected;
 mod domain;
 mod error;
 mod handlers;
 mod repository;
 
-pub use domain::{RUN_ID, TOOL_CALL_ID};
+pub(crate) use connected::ConnectedTools;
+pub(crate) use domain::TOOL_SCOPES;
+pub use domain::{DISABLED_LOG_TARGETS, RUN_ID, TOOL_CALL_ID};
 pub(crate) use handlers::router;

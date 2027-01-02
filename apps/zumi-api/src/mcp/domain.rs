@@ -1,3 +1,4 @@
+use keycloak_auth::User;
 use rmcp::model::JsonObject;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -5,6 +6,7 @@ use uuid::Uuid;
 
 use crate::schedules::Change;
 
+pub const DISABLED_LOG_TARGETS: &[&str] = &["rmcp::transport::worker"];
 pub const TOOL_CALL_ID: &str = "idempotency-key";
 
 pub const RUN_ID: &str = "run-id";
@@ -16,6 +18,18 @@ pub(crate) const TOOL_SCOPES: [(&str, &str); 5] = [
     ("update_schedule", "schedule"),
     ("delete_schedule", "schedule"),
 ];
+
+pub(crate) const CONNECTED_SCOPE: &str = "connections";
+
+pub(crate) fn grants(user: &User, scope: &str) -> bool {
+    user.scopes.iter().any(|granted| granted == scope)
+}
+
+pub(crate) fn may_use(user: &User, tool: &str) -> bool {
+    TOOL_SCOPES
+        .iter()
+        .any(|(name, scope)| tool == *name && grants(user, scope))
+}
 
 #[derive(Deserialize, JsonSchema)]
 pub(crate) struct WebSearchArgs {

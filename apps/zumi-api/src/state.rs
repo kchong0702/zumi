@@ -11,9 +11,13 @@ use crate::{
     background::Background,
     clients::{harness::Harness, storage::Storage},
     config::Config,
+    connections::{Connections, Provider},
     marketplace::{Catalog, Marketplace},
+    mcp::{self, ConnectedTools},
+    preferences::Preferences,
     schedules::Schedules,
     search::{Reranker, Search},
+    vault::Vault,
     wiki::Wiki,
 };
 
@@ -27,6 +31,7 @@ pub(crate) struct AppState {
     pub(crate) preferences: Preferences,
     pub(crate) schedules: Schedules,
     pub(crate) marketplace: Marketplace,
+    pub(crate) connected: ConnectedTools,
     pub(crate) wiki: Wiki,
     pub(crate) storage: Arc<Storage>,
     pub(crate) stopping: CancellationToken,
@@ -36,6 +41,7 @@ impl AppState {
     pub(crate) fn new(
         config: Config,
         pool: PgPool,
+        providers: Vec<Arc<dyn Provider>>,
         background: &Background,
     ) -> anyhow::Result<Self> {
         let Config {
@@ -48,6 +54,7 @@ impl AppState {
             runs,
             schedules,
             marketplace,
+            connections: connected,
             gitea,
             sources,
             ..
@@ -72,11 +79,30 @@ impl AppState {
             Keycloak::new(auth, http.clone()).context("failed to build the Keycloak client")?,
         );
 
+        let vault = Vault::new(&sign_in.offline_token_encryption_key);
+
+        let catalog = Catalog::load(
+            &marketplace.catalog,
+            &providers
+                .iter()
+                .map(|provider| provider.id())
+                .collect::<Vec<_>>(),
+            &mcp::TOOL_SCOPES.map(|(tool, _)| tool),
+        )?;
+
+        let connections = Connections::new(
+            pool.clone(),
+            vault.clone(),
+            providers,
+            background.tasks.clone(),
+        );
+
         let auth = Arc::new(Auth::new(
             Arc::clone(&keycloak),
             pool.clone(),
             http.clone(),
             endpoint,
+            vault,
             sign_in,
             runs,
         ));
@@ -94,7 +120,7 @@ impl AppState {
             background.tasks.clone(),
         );
 
-        let marketplace = Marketplace::new(Catalog::load(&marketplace.catalog)?, pool.clone());
+        let marketplace = Marketplace::new(catalog, connections.clone(), pool.clone());
 
         let search = Arc::new(Search::new(
             client()
@@ -104,6 +130,8 @@ impl AppState {
             search,
             Reranker::new(http.clone(), rerank),
         ));
+
+        let connected = ConnectedTools::new(marketplace.clone(), connections, connected);
 
         let wiki = Wiki::new(Arc::clone(&auth), Arc::clone(&harness), http.clone(), gitea);
 
@@ -118,6 +146,7 @@ impl AppState {
             preferences,
             schedules,
             marketplace,
+            connected,
             wiki,
             storage,
             stopping: background.stopping.clone(),

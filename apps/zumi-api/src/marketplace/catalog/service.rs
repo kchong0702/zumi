@@ -5,7 +5,7 @@ use std::{
 };
 
 use super::{
-    domain::{Entry, Item, SkillFiles},
+    domain::{Content, Entry, Item, SkillFiles},
     error::{CatalogError, Problem},
 };
 
@@ -40,19 +40,40 @@ fn read(folder: &Path) -> io::Result<SkillFiles> {
 pub(crate) struct Catalog(Vec<Item>);
 
 impl Catalog {
-    pub(crate) fn load(path: &Path) -> Result<Self, CatalogError> {
+    pub(crate) fn load(
+        path: &Path,
+        providers: &[&str],
+        own_tools: &[&str],
+    ) -> Result<Self, CatalogError> {
         let entries: Vec<Entry> = yaml_serde::from_str(&fs::read_to_string(path)?)?;
         let skills = path.with_file_name("catalog").join("skills");
         let mut ids = HashSet::new();
+        let mut exposed = HashSet::new();
         let mut items = Vec::new();
         for entry in entries {
             let id = entry.id.clone();
 
             let item = if ids.insert(id.clone()) {
-                Item::new(entry, |id| read(&skills.join(id)))
+                Item::new(entry, |id| read(&skills.join(id)), providers)
             } else {
                 Err(Problem::Repeated)
             };
+
+            let item = item.and_then(|item| {
+                if let Content::Server(server) = &item.content {
+                    for tool in server.tools.iter().map(|tool| item.exposed(tool)) {
+                        if own_tools.contains(&tool.as_str()) {
+                            return Err(Problem::OwnTool(tool));
+                        }
+
+                        if !exposed.insert(tool.clone()) {
+                            return Err(Problem::Tool(tool));
+                        }
+                    }
+                }
+
+                Ok(item)
+            });
 
             items.push(item.map_err(|problem| CatalogError::Item { id, problem })?);
         }

@@ -4,11 +4,13 @@ use axum::{
         Path, State,
         rejection::{JsonRejection, PathRejection},
     },
-    routing::{get, put},
+    routing::{get, post, put},
 };
 use keycloak_auth::User;
+use reqwest::Url;
+use serde::Serialize;
 
-use crate::state::AppState;
+use crate::{connections::Consent, state::AppState};
 
 use super::{
     domain::{Approval, Listed},
@@ -45,8 +47,28 @@ async fn remove(
     Ok(Json(marketplace.remove(user.id, &id).await?))
 }
 
+#[derive(Serialize)]
+struct ConsentPage {
+    url: Url,
+}
+
+async fn consent_page(
+    State(marketplace): State<Marketplace>,
+    user: User,
+    id: Result<Path<String>, PathRejection>,
+    consent: Result<Json<Consent>, JsonRejection>,
+) -> Result<Json<ConsentPage>, Error> {
+    let Path(id) = id?;
+    let Json(consent) = consent?;
+
+    Ok(Json(ConsentPage {
+        url: marketplace.consent_page(user.id, &id, &consent).await?,
+    }))
+}
+
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/marketplace", get(items))
         .route("/api/marketplace/{id}", put(install).delete(remove))
+        .route("/api/marketplace/{id}/authorization", post(consent_page))
 }
