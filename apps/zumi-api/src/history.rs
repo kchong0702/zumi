@@ -1,4 +1,4 @@
 mod domain;
 mod handlers;
 
-pub(crate) use handlers::router;
+pub(crate) use handlers::{MessagesQuery, router};

@@ -1,12 +1,14 @@
 import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager
+from datetime import datetime
 from pathlib import Path as FilePath
 from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
 
 import anyio
+from agent_runtime import RunStatus
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid_utils.compat import uuid7
@@ -19,20 +21,24 @@ from src.core.config import (
     SandboxSettings,
     WikiSettings,
 )
-from src.core.exceptions import NotFound, ServiceUnavailable
-from src.features.experiments.domain import is_note
+from src.core.exceptions import Conflict, NotFound, ServiceUnavailable
+from src.core.runners.runner import Runner
+from src.features.experiments.domain import is_note, shown_experiments
 from src.features.experiments.repository import (
     create_experiment,
     get_latest_experiment,
     list_experiment_runs,
+    list_thread_experiments,
 )
 from src.features.experiments.schemas import (
     ExperimentRead,
     ExperimentRunRead,
     ExperimentView,
+    ShownExperiment,
 )
 from src.infrastructure.experiments import (
     EXPERIMENTS,
+    ExperimentBlockEdited,
     ExperimentSlots,
     ExperimentUnrunnable,
     checked_code,
@@ -42,19 +48,22 @@ from src.infrastructure.experiments import (
     found_note_block,
     note_block,
     read_code,
+    shown_run,
     with_note_block,
     write_code,
 )
 from src.infrastructure.wiki import (
     Access,
     Checkout,
-    Conflict,
+    EditsClashed,
     PagesFailedChecks,
     WikiFailed,
     last_author,
     open_checkout,
+    page_before,
     page_checks,
     save_checkout,
+    user_lines,
 )
 from src.shared.author.enums import Author
 
@@ -140,32 +149,51 @@ class ExperimentService:
         checkout: Checkout,
         access: Access,
         name: str,
-        blocks: Mapping[str, str],
+        blocks: Mapping[str, str | None],
         message: str,
     ) -> None:
         """Gives each note of the checkout its block of the experiment called name and
-        pushes that"""
-        for path, block in blocks.items():
-            page = checkout.path / path
-            page.write_text(
-                with_note_block(
-                    page.read_text(encoding="utf-8", newline=""), name, block
-                ),
-                encoding="utf-8",
-                newline="",
-            )
-
-        async def redo(conflict: Conflict) -> str:
-            return with_note_block(conflict.current, name, blocks[conflict.path])
-
-        await save_checkout(
-            checkout,
-            self._wiki,
-            access,
-            redo,
-            page_checks(self._maths),
-            message,
-        )
+        pushes that, giving the notes another edit changed on the same lines their block
+        again, then raises ExperimentBlockEdited for one the user wrote in, left as is"""
+        for _ in range(self._wiki.max_push_attempts):
+            edited = []
+            for path, block in blocks.items():
+                page = checkout.path / path
+                text = page.read_text(encoding="utf-8")
+                if found := found_note_block(text, name):
+                    first = text.count("\n", 0, found.start("block")) + 1
+                    last = first + found["block"].rstrip("\n").count("\n")
+                    if any(
+                        first <= number <= last
+                        for number, _ in await user_lines(
+                            self._wiki, checkout.path, path
+                        )
+                    ):
+                        edited.append(path)
+                        continue
+                page.write_text(
+                    with_note_block(
+                        page.read_text(encoding="utf-8", newline=""), name, block
+                    ),
+                    encoding="utf-8",
+                    newline="",
+                )
+            if len(edited) < len(blocks):
+                try:
+                    await save_checkout(
+                        checkout,
+                        self._wiki,
+                        access,
+                        page_checks(self._maths),
+                        message,
+                        asked_for=True,
+                    )
+                except EditsClashed:
+                    continue
+            if edited:
+                raise ExperimentBlockEdited(edited[0])
+            return
+        raise WikiFailed("Other edits to the wiki kept landing first")
 
     async def runs(self, user_id: UUID, name: str) -> list[ExperimentRunRead]:
         """Every run of the user's experiment called name, newest first; NotFound when
@@ -193,6 +221,37 @@ class ExperimentService:
         """Holds a slot for the user's run; raises ExperimentUnrunnable when the process
         or the user runs as many experiments as they may"""
         return self._slots.held(user_id, None)
+
+    async def thread_experiments(
+        self,
+        user_id: UUID,
+        thread_id: UUID,
+        before: datetime | None,
+        limit: int,
+        runner: Runner,
+    ) -> list[ShownExperiment]:
+        """The experiments the user's runs did, oldest first, of the page of the
+        thread's messages before and limit name, with those of a run that is still
+        going"""
+        found = await list_thread_experiments(
+            self._sessions, user_id, thread_id, before, limit
+        )
+        run_ids = [
+            shown.experiment.run_id for shown in found if shown.experiment.run_id
+        ]
+        running = (
+            {
+                run.run_id
+                for run in (
+                    await runner.runtime.runs.list(
+                        run_ids=run_ids, statuses=[RunStatus.running]
+                    )
+                ).runs
+            }
+            if run_ids
+            else set()
+        )
+        return shown_experiments(found, running)
 
     async def view(self, user_id: UUID, token: str, name: str) -> ExperimentView:
         """The user's experiment: its runs and whether they edited its code since the
@@ -296,15 +355,20 @@ class ExperimentService:
                     "finished",
                     experiment_card(run).model_dump(mode="json", by_alias=True),
                 )
-        except (WikiFailed, PagesFailedChecks, ExperimentUnrunnable) as error:
+        except (
+            WikiFailed,
+            PagesFailedChecks,
+            ExperimentUnrunnable,
+            ExperimentBlockEdited,
+        ) as error:
             yield "failed", {"message": str(error)}
 
     async def add_to_note(
         self, user_id: UUID, token: str, name: str, note: str, run_name: str
     ) -> ExperimentView:
         """Files the run of the user's experiment into the note, in place of its earlier
-        result there; NotFound when either is missing, ServiceUnavailable when their
-        wiki can't be reached"""
+        result there; NotFound when either is missing, Conflict when they changed the
+        result there, ServiceUnavailable when their wiki can't be reached"""
         runs = await self.runs(user_id, name)
         run = next((run for run in runs if f"run_{run.id}" == run_name), None)
         if run is None:
@@ -326,8 +390,50 @@ class ExperimentService:
                     f"Add experiment {name} to {note}",
                 )
                 edited = await self._edited(checkout, runs[0])
+        except ExperimentBlockEdited as error:
+            raise Conflict(str(error)) from error
         except (WikiFailed, PagesFailedChecks) as error:
             raise ServiceUnavailable(str(error)) from error
         return ExperimentView(
             runs=[experiment_card(run) for run in runs], edited=edited
+        )
+
+    async def undo_add_to_note(
+        self, user_id: UUID, token: str, name: str, run_name: str, note: str
+    ) -> ExperimentView:
+        """Puts back the result the note showed before the run was first added, or
+        takes the run's out, and does nothing when the note doesn't show the run; the
+        errors are add_to_note's"""
+        runs = await self.runs(user_id, name)
+        try:
+            async with self._users_wiki(user_id, token, uuid7()) as (
+                checkout,
+                access,
+            ):
+                page = checkout.path / note
+                block = (
+                    found_note_block(page.read_text(encoding="utf-8"), name)
+                    if page.is_file()
+                    else None
+                )
+                if block and shown_run(block["block"]) == run_name:
+                    before = await page_before(
+                        self._wiki, checkout, note, f"> {run_name} · "
+                    )
+                    earlier = before and found_note_block(before, name)
+                    await self._save_notes(
+                        checkout,
+                        access,
+                        name,
+                        {note: earlier["block"] if earlier else None},
+                        f"Undo adding experiment {name} to {note}",
+                    )
+                edited = await self._edited(checkout, runs[0])
+        except ExperimentBlockEdited as error:
+            raise Conflict(str(error)) from error
+        except (WikiFailed, PagesFailedChecks) as error:
+            raise ServiceUnavailable(str(error)) from error
+        return ExperimentView(
+            runs=[experiment_card(logged) for logged in runs],
+            edited=edited,
         )
