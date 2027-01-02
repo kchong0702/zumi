@@ -5,6 +5,7 @@ from uuid import UUID
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.agents.enums import Mode
 from src.clients.zumi_api import RunTokenAuth
 from src.features.threads.enums import ThreadKind
 
@@ -31,6 +32,10 @@ class Executable(BaseModel):
     """The agent the research agent's answers are sent as in the agent's runs, such as
     research-agent, whose answer a run's forwardedProps.save may name; none when the
     agent saves no answers"""
+
+    forced_tools: dict[Mode, str] = {}
+    """The tool the agent's first model call of a run must call, by the message's mode,
+    deep_research on a research thread; a mode not listed leaves the model free"""
 
     open_graph: Callable[
         [UUID, RunTokenAuth | None, UUID, Collection[str]],

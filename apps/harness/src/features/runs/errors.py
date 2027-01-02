@@ -1,6 +1,8 @@
 from uuid import UUID
 
-from src.core.exceptions import Conflict
+from pydantic_core import ErrorDetails
+
+from src.core.exceptions import Conflict, ServiceException
 
 
 class RunRefused(Conflict):
@@ -9,3 +11,15 @@ class RunRefused(Conflict):
         thread, none when no run holds it"""
         super().__init__(message)
         self.run_id = run_id
+
+
+class InvalidAnswer(Exception):
+    def __init__(self, errors: list[ErrorDetails]) -> None:
+        """Holds why an answer fits none of the answers an action takes"""
+        super().__init__("the answer fits none of the answers an action takes")
+        self.errors = errors
+
+
+class DailyLimitReached(ServiceException):
+    status_code = 402
+    """The user's runs spent their daily limit today, so no run starts"""

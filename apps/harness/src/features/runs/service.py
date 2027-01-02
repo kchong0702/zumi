@@ -1,6 +1,14 @@
+from datetime import UTC, datetime
+from typing import Annotated
 from uuid import UUID
 
-from ag_ui.core import RunAgentInput, UserMessage
+from ag_ui.core import (
+    InputContent,
+    ResumeEntry,
+    RunAgentInput,
+    TextInputContent,
+    UserMessage,
+)
 from agent_runtime import (
     MultitaskStrategy,
     RunNotQueued,
@@ -9,23 +17,67 @@ from agent_runtime import (
     ThreadNotFound,
     ThreadStatus,
 )
+from langchain.agents.middleware.human_in_the_loop import (
+    Action,
+    ApproveDecision,
+    EditDecision,
+)
+from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.agents.enums import Mode
+from src.agents.zumi.checks.approval_choices import always_allow
+from src.agents.zumi.checks.approval_policy import POLICY
+from src.agents.zumi.checks.approval_reply import says_yes
+from src.agents.zumi.scheduled_job import scheduled_job
 from src.app.agui.executable import Executable
 from src.app.agui.run_registry import RunRegistry
 from src.app.preferences import get_preferences
 from src.auth.schemas import User
+from src.core.config import SpendSettings
 from src.core.exceptions import Conflict, InvalidInput, NotFound
 from src.core.runners.runner import Runner
+from src.features.approvals.service import ApprovalService
+from src.features.runs.constants import RESEARCH, SCHEDULE
 from src.features.runs.enums import Delivery
-from src.features.runs.errors import RunRefused
+from src.features.runs.errors import (
+    DailyLimitReached,
+    InvalidAnswer,
+    ResearchOff,
+    RunRefused,
+)
 from src.features.runs.repository import delete_run_message, update_queued_message
-from src.features.runs.schemas import ForwardedProps, RunInputWrite, RunRead
+from src.features.runs.schemas import (
+    Allow,
+    AllowEdited,
+    Answers,
+    Deny,
+    ForwardedProps,
+    RunInputWrite,
+    RunRead,
+    user_text,
+)
+from src.features.runs.usage import daily_limit_answer
 from src.features.threads.enums import ThreadKind
 from src.features.threads.schemas import ThreadRead
 from src.features.threads.service import ThreadService
 from src.shared.background_work.enums import BackgroundWork
+from src.shared.time_stamp import time_stamp
+
+_APPROVAL_ANSWER: TypeAdapter[Allow | AllowEdited | Deny] = TypeAdapter(
+    Annotated[Allow | AllowEdited | Deny, Field(discriminator="type")]
+)
+"""How a user answers an action that waits for them"""
+
+
+def _stamped(
+    content: str | list[InputContent], at: datetime, timezone: str | None
+) -> str | list[InputContent]:
+    """content after when the user sent it, at, where they are"""
+    stamp = time_stamp(at, timezone)
+    if isinstance(content, str):
+        return f"{stamp} {content}"
+    return [TextInputContent(text=f"{stamp} "), *content]
 
 
 class RunService:
@@ -36,14 +88,19 @@ class RunService:
         registry: RunRegistry | None,
         agents: dict[ThreadKind, Executable],
         threads: ThreadService,
+        approvals: ApprovalService,
+        spend: SpendSettings,
     ) -> None:
         """Holds the sessions, the runner, the run registry, the agent of each thread
-        kind, the thread service and users' preferences"""
+        kind, the thread and approval services, users' preferences and the spend
+        settings"""
         self._sessions = sessions
         self._runner = runner
         self._registry = registry
         self._agents = agents
         self._threads = threads
+        self._approvals = approvals
+        self._spend = spend
 
     async def _answer_to_save(
         self,
@@ -82,6 +139,76 @@ class RunService:
             )
         return answer
 
+    async def _answers(
+        self,
+        user_id: UUID,
+        run_id: UUID,
+        run: RunAgentInput,
+        message: UserMessage | None,
+        props: ForwardedProps,
+        thread: ThreadRead,
+        served: Executable,
+    ) -> Answers:
+        """The user's answers: the run's resume, or a yes to the action they were shown
+        when the whole message is one, 409 while a run holds the thread; else none"""
+        if not served.asks_approval or await self._runner.get_run(user_id, run_id):
+            return Answers(resume=run.resume or [])
+        waiting = await self._approvals.waiting(thread.id)
+        if message is not None:
+            said_yes = (
+                props.approval is not None
+                and isinstance(message.content, str)
+                and says_yes(message.content)
+            )
+            shown = waiting.get(props.approval) if said_yes else None
+            if said_yes and shown is None:
+                try:
+                    active = (
+                        await self._runner.runtime.threads.get(thread.id)
+                    ).active_run_id
+                except ThreadNotFound:
+                    active = None
+                if active is not None:
+                    raise RunRefused("Another run is running on this thread", active)
+            if shown is None:
+                return Answers(resume=[])
+            return Answers(
+                resume=[
+                    ResumeEntry(
+                        interrupt_id=shown.id,
+                        status="resolved",
+                        payload=ApproveDecision(type="approve"),
+                    )
+                ]
+            )
+        resume: list[ResumeEntry] = []
+        always: set[str] = set()
+        for entry in run.resume or []:
+            shown = waiting.get(entry.interrupt_id)
+            if shown is None:
+                raise RunRefused("The action no longer waits for an answer", None)
+            try:
+                answer = _APPROVAL_ANSWER.validate_python(entry.payload)
+            except ValidationError as error:
+                raise InvalidAnswer(error.errors()) from error
+            if isinstance(answer, Allow) and answer.always:
+                if not POLICY.can_always_allow(shown.tool):
+                    raise InvalidInput(f"{shown.tool} asks every time")
+                always.add(shown.tool)
+            resume.append(
+                entry.model_copy(
+                    update={
+                        "payload": EditDecision(
+                            type="edit",
+                            edited_action=Action(name=shown.tool, args=answer.args),
+                        )
+                        if isinstance(answer, AllowEdited)
+                        else {"type": answer.type}
+                    }
+                )
+            )
+        return Answers(resume=resume, always_allowed=frozenset(always))
+
     async def get(self, user_id: UUID, run_id: UUID) -> RunRead:
         """One of the user's runs; 404 when they have none by that id"""
         found = await self._runner.get_run(user_id, run_id)
@@ -108,6 +235,9 @@ class RunService:
         if run_id is None or str(run_id) != run.run_id:
             raise InvalidInput("A run id must be a UUID, lowercase with hyphens")
         saving = await self._answer_to_save(message, props, thread, served)
+        answered = await self._answers(
+            user.id, run_id, run, message, props, thread, served
+        )
         found = await self._runner.get_run(user.id, run_id)
         if found is not None and found.thread_id == thread.id:
             return run_id
@@ -122,7 +252,7 @@ class RunService:
                 "other run takes it"
             )
         interrupted_by = None
-        if run.resume:
+        if answered.resume:
             try:
                 paused = await self._runner.runtime.threads.get(thread.id)
             except ThreadNotFound:
@@ -130,14 +260,38 @@ class RunService:
             if paused is None or paused.status != ThreadStatus.interrupted:
                 raise RunRefused("The action no longer waits for an answer", None)
             interrupted_by = paused.interrupted_by
+        preferences = await get_preferences(self._store(), user.id)
+        refusal = await daily_limit_answer(
+            self._sessions, user.id, preferences.limited(self._spend)
+        )
+        if refusal is not None:
+            raise DailyLimitReached(refusal)
+
         mode = props.mode if saving is None else Mode.research
+        if RESEARCH in preferences.capabilities_off and (
+            thread.kind in (ThreadKind.note, ThreadKind.research)
+            or (thread.kind == ThreadKind.general and mode != Mode.normal)
+        ):
+            raise ResearchOff
+        scheduled = props.source == SCHEDULE
         turn = RunAgentInput(
             thread_id=str(thread.id),
             run_id=run.run_id,
             messages=[]
-            if message is None
-            else [UserMessage(id=run.run_id, content=message.content)],
-            resume=run.resume or None,
+            if message is None or answered.resume
+            else [
+                UserMessage(
+                    id=run.run_id,
+                    content=_stamped(
+                        scheduled_job(user_text(message.content))
+                        if scheduled
+                        else message.content,
+                        datetime.now(UTC),
+                        props.timezone,
+                    ),
+                )
+            ],
+            resume=answered.resume or None,
             forwarded_props={
                 **props.model_dump(mode="json", exclude_none=True),
                 "mode": mode,
@@ -153,7 +307,6 @@ class RunService:
         registered = self._registry is not None and await self._registry.register_run(
             run_id, token
         )
-        scheduled = props.source == "schedule"
         try:
             await self._runner.start_run(
                 served.name,
@@ -165,9 +318,7 @@ class RunService:
                     registered=registered,
                 ),
                 multitask_strategy=MultitaskStrategy.steer
-                if not scheduled
-                and (await get_preferences(self._store(), user.id)).follow_up
-                == Delivery.steer
+                if not scheduled and preferences.follow_up == Delivery.steer
                 else MultitaskStrategy.enqueue,
                 yields=scheduled,
                 interrupted_by=interrupted_by,
@@ -181,6 +332,8 @@ class RunService:
                 else "The action no longer waits for an answer",
                 None,
             ) from error
+        for tool in answered.always_allowed:
+            await always_allow(self._store(), user.id, tool)
         return run_id
 
     async def cancel(self, run: RunRead) -> None:
@@ -206,7 +359,16 @@ class RunService:
                         "turn": queued.turn.model_copy(
                             update={
                                 "messages": [
-                                    UserMessage(id=str(run.id), content=message.content)
+                                    UserMessage(
+                                        id=str(run.id),
+                                        content=_stamped(
+                                            message.content,
+                                            run.created_at,
+                                            (queued.turn.forwarded_props or {}).get(
+                                                "timezone"
+                                            ),
+                                        ),
+                                    )
                                 ]
                             }
                         ),

@@ -2,7 +2,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import aclosing
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, override
 from uuid import UUID, uuid4
 
 import jsonpatch
@@ -11,25 +11,34 @@ from ag_ui.core import (
     BaseEvent,
     CustomEvent,
     EventType,
+    Interrupt,
     RunAgentInput,
     RunErrorEvent,
     RunFinishedEvent,
+    RunFinishedInterruptOutcome,
     StateDeltaEvent,
     StateSnapshotEvent,
     SubagentStartedEvent,
-    TextInputContent,
     TextMessageContentEvent,
     TextMessageEndEvent,
     TextMessageStartEvent,
     ToolCallArgsEvent,
     ToolCallStartEvent,
-    UserMessage,
 )
 from ag_ui_langgraph import CustomEventNames, LangGraphAgent
+from ag_ui_langgraph.agent import PreparedStream
+from ag_ui_langgraph.types import State
+from ag_ui_langgraph.utils import agui_messages_to_langchain
 from anthropic import AnthropicError
-from langchain_core.messages import AIMessage, MessageLikeRepresentation
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    MessageLikeRepresentation,
+    ToolMessage,
+)
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command, StateSnapshot, StateUpdate
 from openai import OpenAIError
 
 from src.app.agui.executable import Executable
@@ -38,14 +47,19 @@ from src.app.agui.usage import RunUsage
 from src.db.engine import BRIEF_DATABASE_ERRORS
 from src.features.quizzes.quizzes import WRITE_QUIZ
 from src.features.runs.enums import RunErrorCode
+from src.features.runs.schemas import RunInputWrite, UserSettings
+
+NOT_FINISHED = (
+    "This didn't finish: the user didn't say yes to it, or stopped it while it ran. "
+    "Follow their latest message."
+)
+"""What Zumi hears of an action it asked for once the chat goes on without it"""
 
 
-def user_text(message: UserMessage) -> str:
-    """The text of a user message, without its other content such as images"""
-    if isinstance(message.content, str):
-        return message.content
-    return "".join(
-        part.text for part in message.content if isinstance(part, TextInputContent)
+def steered_messages(input: bytes) -> list[BaseMessage]:
+    """The messages of a steer run, read from its stored input"""
+    return agui_messages_to_langchain(
+        RunInputWrite.model_validate_json(input).turn.messages
     )
 
 
@@ -91,12 +105,147 @@ async def _resumed(
     return turn.model_copy(update={"forwarded_props": {"nodeName": history[1].next[0]}})
 
 
+def _as_update(output: Any) -> Any:
+    """output, or when it holds Commands, as a node returns them, their updates of
+    this graph's state merged in order, with every message they add"""
+    outputs = output if isinstance(output, list) else [output]
+    if not any(isinstance(item, Command) for item in outputs):
+        return output
+    merged: dict[str, Any] = {"messages": []}
+    for item in outputs:
+        update = (
+            item.update
+            if isinstance(item, Command) and item.graph is None
+            else item
+            if isinstance(item, dict)
+            else {}
+        )
+        if not isinstance(update, dict):
+            continue
+        added = update.get("messages", [])
+        merged |= {
+            **update,
+            "messages": [
+                *merged["messages"],
+                *(added if isinstance(added, list) else [added]),
+            ],
+        }
+    return merged
+
+
+async def _with_updates(events: AsyncIterator[Any]) -> AsyncIterator[Any]:
+    """events, with each node's Commands at its end as the state update they make"""
+    async with aclosing(events) as stream:
+        async for event in stream:
+            output = event["data"].get("output")
+            update = _as_update(output)
+            yield (
+                event
+                if event["event"] != "on_chain_end" or update is output
+                else {**event, "data": {**event["data"], "output": update}}
+            )
+
+
+class _ResumingAgent(LangGraphAgent):
+    @override
+    async def prepare_stream(
+        self, input: RunAgentInput, agent_state: State, config: RunnableConfig
+    ) -> PreparedStream:
+        """The adapter's stream, with nodes' Commands read as state updates"""
+        prepared = await super().prepare_stream(input, agent_state, config)
+        if prepared["stream"] is None:
+            return prepared
+        return {**prepared, "stream": _with_updates(prepared["stream"])}
+
+    @override
+    def _build_command_from_agui_resume(
+        self, entries: list, *, open_interrupts: list[Interrupt] | None = None
+    ) -> Command:
+        """Each answer by the interrupt it is for, since several may wait at once"""
+        return Command(resume={entry.interrupt_id: entry.payload for entry in entries})
+
+
 class SharedState:
     def __init__(self) -> None:
         """The agent's shared state as last saved and as the run's latest state event
         holds it"""
         self.saved: dict[str, object] = {}
         self.sent: dict[str, object] | None = None
+
+
+def _stopped(state: StateSnapshot) -> StateSnapshot:
+    """The innermost state of state's subgraphs that stopped at an action"""
+    return next(
+        (
+            _stopped(task.state)
+            for task in state.tasks
+            if isinstance(task.state, StateSnapshot) and task.state.interrupts
+        ),
+        state,
+    )
+
+
+async def _turn_down(graph: CompiledStateGraph, config: RunnableConfig) -> None:
+    """Closes every unfinished call of a thread stopped at an action, keeping the
+    finished ones, in a checkpoint of no run, so LangGraph takes the turn's input"""
+    outer = await graph.aget_state(config, subgraphs=True)
+    if not outer.interrupts:
+        return
+    state = _stopped(outer)
+    messages = state.values["messages"]
+    asked = next(
+        message for message in reversed(messages) if isinstance(message, AIMessage)
+    )
+    finished = [
+        message
+        for task in state.tasks
+        if task.result
+        for message in task.result.get("messages", [])
+    ]
+    done = {
+        message.tool_call_id
+        for message in [*messages, *finished]
+        if isinstance(message, ToolMessage)
+    }
+    closed = [
+        ToolMessage(
+            NOT_FINISHED, name=call["name"], tool_call_id=call["id"], status="error"
+        )
+        for call in asked.tool_calls
+        if call["id"] not in done
+    ]
+    await graph.abulk_update_state(
+        {
+            **config,
+            "configurable": {
+                **config.get("configurable", {}),
+                "checkpoint_ns": state.config["configurable"]["checkpoint_ns"],
+            },
+            "metadata": {"run_id": ""},
+        },
+        [
+            [
+                StateUpdate(values, as_node="tools")
+                for values in (
+                    *(task.result for task in state.tasks if task.result),
+                    {"messages": closed},
+                )
+            ]
+        ],
+    )
+    for task in outer.tasks:
+        if isinstance(task.state, StateSnapshot) and task.state.interrupts:
+            await graph.abulk_update_state(
+                {**config, "metadata": {"run_id": ""}},
+                [
+                    [
+                        StateUpdate(
+                            {"messages": [*messages, *finished, *closed]},
+                            as_node=task.name,
+                        )
+                    ]
+                ],
+            )
 
 
 async def agent_events(
@@ -115,6 +264,7 @@ async def agent_events(
     """The turn's AG-UI events after RUN_STARTED with its shared state, ending in
     RUN_FINISHED or RUN_ERROR; with news, a wake runs on the news it finds"""
     finished = False
+    settings = UserSettings.model_validate(turn.forwarded_props or {})
     if resumed:
         yield CustomEvent(name="run_resumed", value=None)
     try:
@@ -124,6 +274,7 @@ async def agent_events(
             if registry is None
             else registry.run_tokens(UUID(turn.run_id), user_id, registered),
             user_id,
+            settings.capabilities_off,
         ) as graph:
             if news is not None:
                 notification = await news((await graph.aget_state(config)).values)
@@ -162,6 +313,8 @@ async def agent_events(
                 finished = True
                 yield RunFinishedEvent(thread_id=turn.thread_id, run_id=turn.run_id)
                 return
+            if not turn.resume and goes_on is turn:
+                await _turn_down(graph, config)
             if turn.resume and not resumed:
                 state = await graph.aget_state(config)
                 if {entry.interrupt_id for entry in turn.resume} - {
@@ -173,7 +326,7 @@ async def agent_events(
                         code=RunErrorCode.invalid_resume,
                     )
                     return
-            agent = LangGraphAgent(
+            agent = _ResumingAgent(
                 name=served.name,
                 graph=graph,
                 config={
@@ -182,11 +335,13 @@ async def agent_events(
                         **graph.config.get("configurable", {}),
                         **config["configurable"],
                         "force_tool": (turn.forwarded_props or {}).get("force_tool"),
+                        **settings.model_dump(),
                     },
                     "callbacks": [usage],
                     "metadata": {
                         **graph.config.get("metadata", {}),
                         "run_id": turn.run_id,
+                        "approval": (turn.forwarded_props or {}).get("approval"),
                     },
                 },
                 enable_legacy_on_interrupt_event=False,
@@ -244,6 +399,11 @@ async def agent_events(
                         )
                     ):
                         continue
+                    if isinstance(event, RunFinishedEvent) and isinstance(
+                        event.outcome, RunFinishedInterruptOutcome
+                    ):
+                        for interrupt in event.outcome.interrupts:
+                            interrupt.reason = "tool_call"
                     finished = finished or event.type in (
                         EventType.RUN_FINISHED,
                         EventType.RUN_ERROR,

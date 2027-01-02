@@ -18,6 +18,7 @@ flowchart LR
   app -- "GET /api/schedules, PATCH, DELETE /api/schedules/{id}, app token" --> schedules
   app -- "GET /api/marketplace, PUT, DELETE /api/marketplace/{id}, POST /api/marketplace/{id}/authorization, app token" --> marketplace
   app -- "GET /api/topics, GET /api/quizzes, POST /api/quizzes/{id}/answers, app token" --> learner
+  app -- "GET /api/approvals, GET and DELETE /api/approvals/always-allowed, app token" --> approvals
   subgraph api[Zumi API]
     auth[auth]
     history[history]
@@ -26,6 +27,7 @@ flowchart LR
     wiki[wiki] -- "caller and run check" --> auth
     wiki -- "a note's sources" --> history
     learner[learner] --> history
+    approvals[approvals] --> history
     mcp -- "schedule tools" --> schedules[schedules]
     mcp -- "the user's skills and connected items" --> marketplace[marketplace]
     mcp -- "a fresh access token" --> connections[connections]
@@ -78,6 +80,7 @@ The crate is one Cargo package, `zumi-api`, with a library and a thin binary.
 | `preferences`   | The user's preferences and always-allowed tools in `preferences`, their routes, and the settings each run gets                           |
 | `learner`       | The topic level, quiz and quiz answer routes, sent to the harness through `clients::harness`                                             |
 | `experiments`   | The experiment list, details, rerun, add to note and undo routes, sent to the harness through `clients::harness`                         |
+| `approvals`     | The approval list, sent to the harness through `clients::harness`, and the always-allowed routes, served from `preferences`              |
 | `mcp`           | The MCP server at `/api/mcp`: its run check, its tools, connected and memory tools and the rerun dedupe                                  |
 | `search`        | Web search: one file per provider, the reranker, the order they are asked in and the results' text                                       |
 | `wiki`          | Runs' tokens for their user's wiki, its notes, files and experiments' code for the app, and the calls to Gitea                           |
@@ -127,14 +130,14 @@ The harness is the only store of threads, messages and deep research. The Zumi A
 | `GET /api/threads/{thread_id}/messages` | `before` (an RFC 3339 time), `limit` | `GET /threads/{thread_id}/messages` |
 | `GET /api/deep-research`                | none                                 | `GET /deep-research`                |
 
-| `PUT /api/preferences` | `{"followUp"}` | `PUT /preferences` |
+| `PUT /api/preferences` | `{"followUp"}`, `{"approvals"}` or both | `PUT /preferences` |
 | `GET /health` | none; answers `{"status":"ok","version"}` | none |
 
 - **Threads.** A page of the user's threads, newest first: `[{"id","kind","subject","createdAt"}]`, where `kind` is one of the harness's thread kinds: `general` (the user's one chat with Zumi), `note` (their one chat about a wiki folder, its `subject`), `research` (one deep research job) or `background` (a hidden thread for work done without them, its `subject`, such as `source_refresh`). `subject` is null on the other kinds. The harness pages with `limit` (default 50, 1 to 100) and `offset`.
 - **Opening a thread.** `POST` with `{"kind":"general"}` or `{"kind":"note","subject":"Kubernetes"}` answers 200 with the thread, `{"id","kind","subject","createdAt"}`, made on first use. Asking again for `general` or the same subject answers the same thread. The `id` is the `threadId` the app sends the channel service with each message.
 - **Messages.** The latest messages of one thread, oldest first: `[{"id","runId","role","content","scheduled","createdAt"}]`, where `role` is `user` or `assistant`, `content` is the text, or for a user message with pictures or files the list of AG-UI content parts, passed on as the harness sends it, and `scheduled` is true on a user message a [scheduled job](#scheduled-jobs) sent. To page back, send the oldest message's `createdAt` as `before`.
 - **Deep research.** The user's deep research that waits for their OK on its plan or is going on, newest first: `[{"threadId","runId","status","question","elapsedS","steps":[{"question","status"}],"round","maxRounds","note","interruptId"}]`. `status` is `awaiting_approval`, `registering`, `pending` or `running`, and a step's `status` is `open`, `answered` or `not_found`. `steps`, `round`, `maxRounds` and `note` are null until the plan is written, and `round` is 0 until the research starts. `elapsedS` counts from the user's question. `interruptId` is set while the plan waits: the app sends it to the channel service with the user's decision. The harness reads the list from its tables on every call, so it is right after the app or a service restarts.
-- **Preferences.** The user's preferences, one set for every chat: `{"followUp"}`, where `followUp` is `queue` (the default, where a message sent while a run is busy waits for the run to end) or `steer` (where it joins the run before its next model call). `PUT` saves them and answers what it saved.
+- **Preferences.** The user's preferences, one set for every chat: `{"followUp","approvals"}`, where `followUp` is `queue` (the default, where a message sent while a run is busy waits for the run to end) or `steer` (where it joins the run before its next model call), and `approvals` is `ask` (where Zumi asks before every action), `auto` (the default, where a checker decides which actions it asks about) or `always_approve` (where it asks only about what it always asks about, such as deleting an event). `PUT` saves those it is given and answers them all.
 - **Query and body.** The service parses the query or body into types and sends only the fields the app sent. A query or body it can't parse, such as an unknown `kind` or `followUp`, is 422. The harness checks the ranges, such as `limit`, whether an agent runs on the `kind` and whether the `subject` is allowed, and its 422 is passed on as 422.
 
 Errors are JSON `{"code","message"}` with a fixed message, never the harness's text, except the 401s the `keycloak-auth` extractor sends before a handler runs. The app signs in again on any 401:
@@ -201,6 +204,21 @@ Errors are those of [chat history](#chat-history), with these besides:
 | 502    | `topics_not_loaded`    | The exchange or the harness failed on the topics  |
 | 502    | `quizzes_not_loaded`   | The exchange or the harness failed on the quizzes |
 | 502    | `answers_not_recorded` | The exchange or the harness failed on the answers |
+
+## Approvals
+
+The harness keeps each action Zumi asked the user about. The app answers one through the channel service. The service checks, exchanges and sends the approvals request on as for chat history, and keeps no copy. The tools the user always allows are in their [preferences](#preferences).
+
+| Route                                         | Query or body                 | Harness route            |
+| --------------------------------------------- | ----------------------------- | ------------------------ |
+| `GET /api/approvals`                          | `threadId`, `before`, `limit` | `GET /approvals`         |
+| `GET /api/approvals/always-allowed`           | none                          | none, from `preferences` |
+| `DELETE /api/approvals/always-allowed/{tool}` | none                          | none, from `preferences` |
+
+- **Approvals.** The actions that belong to one page of a chat's messages, oldest first. `before` and `limit` name the page as for the [messages](#chat-history), so each page of messages brings its own, and one that waits is on the newest: `[{"id","runId","threadId","tool","args","details","canAlwaysAllow","status"}]`. `status` is `waiting` while it needs the user, `allowed`, `denied`, `replaced` or `expired` once settled, and `auto` or `always` for one that ran without asking since the user had already allowed it.
+- **Always allowed.** The names of the tools that no longer ask, such as `gmail_send_message`, from the user's `always_allowed_tools`. `DELETE` makes one ask again and answers those left. A name with anything but letters, digits, `_` and `-` is 404 before Postgres is asked. Nothing adds a tool yet: the app's `always_allow` answer goes to the harness through the channel service, not through this service.
+
+Errors are those of [chat history](#chat-history), with 502 `approvals_not_loaded` when the approvals can't be loaded, and 503 `approvals_not_loaded` when the always-allowed tools can't be read and 503 `always_allowed_not_changed` when one can't be turned off, while Postgres can't be reached.
 
 ## Experiments
 

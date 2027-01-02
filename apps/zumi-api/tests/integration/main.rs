@@ -1,5 +1,6 @@
 mod common;
 
+mod approvals;
 mod auth;
 mod background;
 mod connections;

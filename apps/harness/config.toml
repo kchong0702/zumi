@@ -253,6 +253,7 @@ dataset = "research-cases"
 draft_max_tokens = 4000
 trace_wait_s = 60
 run_timeout_s = 1800
+daily_limit = 20
 trials = 3
 case_pass_percent = 66
 gate_max_regressed_percent = 0
@@ -277,6 +278,17 @@ max_questions = 10
 pass_share = 0.8
 mark_model = "glm-5.3"
 mark_max_tokens = 2000
+
+[approvals]
+expires_after = "PT24H"
+check_model = "glm-5.3"
+check_max_tokens = 2000
+
+[approvals.guardrail]
+max_entries = 40
+max_text_chars = 8000
+max_reply_chars = 1500
+cut = "[cut here]"
 
 [models."glm-5.3"]
 family = "glm"

@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::domain::{AgentRunId, EventId, Mode, PlanDecision};
+use crate::domain::{AgentRunId, ApprovalDecision, Content, EventId, Mode, PlanDecision};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,6 +69,7 @@ pub(crate) enum ClientMessage {
         mode: Mode,
         open_note: Option<String>,
         timezone: Option<String>,
+        interrupt_id: Option<String>,
         content: Content,
     },
     DecidePlan {
@@ -76,6 +77,12 @@ pub(crate) enum ClientMessage {
         thread_id: Uuid,
         interrupt_id: String,
         decision: PlanDecision,
+    },
+    DecideApproval {
+        id: AgentRunId,
+        thread_id: Uuid,
+        interrupt_id: String,
+        decision: ApprovalDecision,
     },
     Resume {
         run_id: AgentRunId,
@@ -109,6 +116,9 @@ impl ClientMessage {
                     .to_owned(),
                 "decide_plan" => "decide_plan needs a UUID id and threadId, an \
                     interruptId and a decision: start, edit with a change, or discard."
+                    .to_owned(),
+                "decide_approval" => "decide_approval needs a UUID id and threadId, an \
+                    interruptId and a decision: allow, always_allow, edit with args, or deny."
                     .to_owned(),
                 "resume" => "resume needs a runId and a lastEventId of 0 or more.".to_owned(),
                 "edit" => "edit needs a runId and content: text parts that aren't empty and \

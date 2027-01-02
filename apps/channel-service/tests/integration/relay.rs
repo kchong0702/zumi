@@ -46,6 +46,17 @@ fn kind_without_id(message: &Value) -> String {
     message["event"]["type"].as_str().unwrap().to_owned()
 }
 
+fn with_settings(props: Value) -> Value {
+    let mut props = props;
+
+    props
+        .as_object_mut()
+        .unwrap()
+        .extend(settings().as_object().unwrap().clone());
+
+    props
+}
+
 fn run_error(message: &Value) -> (String, String) {
     assert_eq!(message["type"], "event", "got {message}, want an event");
     assert!(
@@ -133,13 +144,34 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": { "mode": "normal", "open_note": null, "timezone": null },
+            "forwardedProps": with_settings(json!({ "mode": "normal", "open_note": null, "timezone": null, "approval": null })),
         }))
     );
     assert_eq!(
         posts[0].authorization,
         format!("Bearer {}", harness_token(user))
     );
+
+    let settings_reads = env
+        .zumi_api
+        .requests("GET", &format!("/api/users/{user}/settings"));
+
+    assert_eq!(settings_reads.len(), 1);
+    assert_eq!(
+        settings_reads[0].authorization,
+        format!("Bearer {CLIENT_TOKEN}")
+    );
+
+    let client_grant = BTreeMap::from(
+        [
+            ("grant_type", "client_credentials"),
+            ("client_id", "zumi-channel"),
+            ("client_secret", CLIENT_SECRET),
+        ]
+        .map(|(key, value)| (key.to_owned(), value.to_owned())),
+    );
+
+    assert_eq!(env.keycloak.client_grants(), vec![client_grant]);
 
     let exchange = BTreeMap::from(
         [
@@ -170,11 +202,12 @@ async fn sends_each_message_to_its_thread_with_its_mode_open_note_and_timezone(
     let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
     let mut client = env.connect(Uuid::new_v4()).await;
 
-    for (mode, open_note, timezone) in [
-        ("normal", None, Some("Europe/Paris")),
-        ("research", None, None),
-        ("deep_research", None, None),
-        ("normal", Some("Kubernetes/Pods.md"), None),
+    for (mode, open_note, timezone, interrupt_id) in [
+        ("normal", None, Some("Europe/Paris"), None),
+        ("normal", None, None, Some("approval-1")),
+        ("research", None, None, None),
+        ("deep_research", None, None, None),
+        ("normal", Some("Kubernetes/Pods.md"), None, None),
     ] {
         let (run_id, thread_id) = (Uuid::new_v4(), Uuid::new_v4());
 
@@ -186,6 +219,7 @@ async fn sends_each_message_to_its_thread_with_its_mode_open_note_and_timezone(
                 "mode": mode,
                 "openNote": open_note,
                 "timezone": timezone,
+                "interruptId": interrupt_id,
                 "content": [{ "type": "text", "text": "Hi" }],
             }))
             .await;
@@ -200,7 +234,12 @@ async fn sends_each_message_to_its_thread_with_its_mode_open_note_and_timezone(
             (
                 &json!(run_id),
                 &json!(thread_id),
-                &json!({ "mode": mode, "open_note": open_note, "timezone": timezone })
+                &with_settings(json!({
+                    "mode": mode,
+                    "open_note": open_note,
+                    "timezone": timezone,
+                    "approval": interrupt_id,
+                }))
             ),
             "{mode} mode"
         );
@@ -292,6 +331,266 @@ async fn sends_its_trace_with_a_message_and_a_cancel(_: PgPoolOptions, options: 
 
     assert!(message[0].traceparent.is_some());
     assert!(cancel[0].traceparent.is_some());
+}
+
+#[sqlx::test(migrations = false)]
+#[sqlx::test(migrations = false)]
+async fn answers_a_waiting_action_with_the_users_decision_and_relays_what_follows(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let user = Uuid::new_v4();
+    let mut client = env.connect(user).await;
+
+    for (decision, payload) in [
+        (json!({ "type": "allow" }), json!({ "type": "approve" })),
+        (
+            json!({ "type": "always_allow", "tool": "gmail_send_message" }),
+            json!({ "type": "approve", "always": true }),
+        ),
+        (
+            json!({ "type": "edit", "args": { "to": "ali@example.com" } }),
+            json!({ "type": "edit", "args": { "to": "ali@example.com" } }),
+        ),
+        (json!({ "type": "deny" }), json!({ "type": "reject" })),
+    ] {
+        let run_id = Uuid::new_v4();
+
+        client
+            .send(json!({
+                "type": "decide_approval",
+                "id": run_id,
+                "threadId": THREAD,
+                "interruptId": "approval-1",
+                "decision": decision,
+            }))
+            .await;
+
+        client.expect_events(run_id, 101..=102).await;
+
+        let posts = env.harness.requests("POST", "/runs");
+        let body = posts.last().unwrap().body.as_ref().unwrap();
+
+        assert_eq!(
+            (&body["messages"], &body["resume"], &body["forwardedProps"]),
+            (
+                &json!([]),
+                &json!([
+                    { "interruptId": "approval-1", "status": "resolved", "payload": payload }
+                ]),
+                &settings(),
+            )
+        );
+    }
+
+    let always_allowed = format!("/api/users/{user}/always-allowed/gmail_send_message");
+
+    env.wait_for("the tool to be always allowed", async || {
+        !env.zumi_api.requests("PUT", &always_allowed).is_empty()
+    })
+    .await;
+
+    let adds = env.zumi_api.requests("PUT", &always_allowed);
+
+    assert_eq!(adds.len(), 1);
+    assert_eq!(adds[0].authorization, format!("Bearer {CLIENT_TOKEN}"));
+}
+
+#[sqlx::test(migrations = false)]
+async fn answers_always_allow_even_when_the_tool_cannot_be_added(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    *env.zumi_api.always_allow_status.lock().unwrap() = Some(StatusCode::SERVICE_UNAVAILABLE);
+
+    let (user, run_id) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut client = env.connect(user).await;
+
+    client
+        .send(json!({
+            "type": "decide_approval",
+            "id": run_id,
+            "threadId": THREAD,
+            "interruptId": "approval-1",
+            "decision": { "type": "always_allow", "tool": "gmail_send_message" },
+        }))
+        .await;
+
+    client.expect_events(run_id, 101..=102).await;
+
+    let always_allowed = format!("/api/users/{user}/always-allowed/gmail_send_message");
+
+    env.wait_for("the tool to be sent to the Zumi API", async || {
+        !env.zumi_api.requests("PUT", &always_allowed).is_empty()
+    })
+    .await;
+
+    env.wait_for("the run's end to be recorded", async || {
+        env.run(run_id).await.status == "finished"
+    })
+    .await;
+
+    assert!(
+        client
+            .next_within(Duration::from_millis(200))
+            .await
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn always_allows_nothing_when_the_harness_refuses_the_answer(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let harness = FakeHarness::start(Script {
+        post_status: Some(StatusCode::CONFLICT),
+        ..Script::default()
+    })
+    .await;
+
+    let env = Env::start(options, harness, |_| {}).await;
+    let (user, run_id) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut client = env.connect(user).await;
+
+    client
+        .send(json!({
+            "type": "decide_approval",
+            "id": run_id,
+            "threadId": THREAD,
+            "interruptId": "approval-1",
+            "decision": { "type": "always_allow", "tool": "gmail_send_message" },
+        }))
+        .await;
+
+    let error = client.expect("error").await;
+
+    assert_eq!(
+        (&error["code"], &error["runId"]),
+        (&json!("run_in_progress"), &json!(run_id))
+    );
+    assert!(
+        env.zumi_api
+            .requests(
+                "PUT",
+                &format!("/api/users/{user}/always-allowed/gmail_send_message")
+            )
+            .is_empty()
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn starts_no_run_when_the_zumi_api_refuses_the_users_settings(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+    *env.zumi_api.settings_status.lock().unwrap() = Some(StatusCode::NOT_FOUND);
+    let run_id = Uuid::new_v4();
+
+    client.send(user_message(run_id, "Hi")).await;
+
+    let error = client.expect("error").await;
+
+    assert_eq!(
+        (&error["code"], &error["runId"]),
+        (&json!("harness_error"), &json!(run_id))
+    );
+    assert!(env.harness.requests("POST", "/runs").is_empty());
+
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs")
+        .fetch_one(&env.db)
+        .await
+        .unwrap();
+
+    assert_eq!(recorded, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn tries_again_when_the_users_settings_cannot_be_read_for_now(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    let failures: [fn(&Env); 2] = [
+        |env: &Env| {
+            env.keycloak
+                .refuses_client_grants
+                .store(true, Ordering::SeqCst);
+        },
+        |env: &Env| {
+            *env.zumi_api.settings_status.lock().unwrap() = Some(StatusCode::SERVICE_UNAVAILABLE);
+        },
+    ];
+
+    for fail in failures {
+        fail(&env);
+        let run_id = Uuid::new_v4();
+
+        client.send(user_message(run_id, "Hi")).await;
+
+        assert_eq!(client.expect("status").await["state"], "reconnecting");
+
+        *env.zumi_api.settings_status.lock().unwrap() = None;
+        env.keycloak
+            .refuses_client_grants
+            .store(false, Ordering::SeqCst);
+
+        let mut message = client.expect("status").await;
+
+        while message["state"] == "reconnecting" {
+            message = client.expect("status").await;
+        }
+
+        assert_eq!(message["state"], "reconnected");
+        client.expect_events(run_id, 101..=102).await;
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn shows_the_harness_reason_for_a_run_it_refused_to_start(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    for (status, detail, code, message) in [
+        (
+            StatusCode::PAYMENT_REQUIRED,
+            json!("You've reached your daily limit of $5.00."),
+            "daily_limit_reached",
+            "You've reached your daily limit of $5.00.",
+        ),
+        (
+            StatusCode::CONFLICT,
+            json!({ "code": "research_off", "message": "Research is switched off." }),
+            "research_off",
+            "Research is switched off.",
+        ),
+    ] {
+        let harness = FakeHarness::start(Script {
+            post_status: Some(status),
+            post_detail: Some(detail),
+            ..Script::default()
+        })
+        .await;
+
+        let env = Env::start(options.clone(), harness, |_| {}).await;
+        let run_id = Uuid::new_v4();
+        let mut client = env.connect(Uuid::new_v4()).await;
+
+        client.send(user_message(run_id, "Hi")).await;
+
+        let error = client.expect("error").await;
+
+        assert_eq!(
+            (&error["code"], &error["runId"], &error["message"]),
+            (&json!(code), &json!(run_id), &json!(message))
+        );
+    }
 }
 
 #[sqlx::test(migrations = false)]
