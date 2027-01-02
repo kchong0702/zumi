@@ -146,6 +146,7 @@ class RunService:
                 ),
                 "deep_research": thread.kind == ThreadKind.research,
                 "subject": thread.subject if thread.kind == ThreadKind.note else None,
+                "open_note": props.open_note,
                 "answer_to_save": saving,
             },
         )
