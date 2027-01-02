@@ -7,7 +7,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::common::{
-    Env, WAIT,
+    Env, THREAD, WAIT,
     fakes::{
         CLIENT_SECRET, CLIENT_TOKEN, Chunk, FakeHarness, Script, event, event_without_id,
         harness_token, settings,
@@ -123,7 +123,7 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
     assert_eq!(
         posts[0].body,
         Some(json!({
-            "threadId": user,
+            "threadId": THREAD,
             "runId": run_id,
             "messages": [{
                 "id": run_id,
@@ -133,7 +133,7 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
             "state": {},
             "tools": [],
             "context": [],
-            "forwardedProps": {},
+            "forwardedProps": { "mode": "normal" },
         }))
     );
     assert_eq!(
@@ -160,6 +160,157 @@ async fn relays_a_run_and_records_its_end_before_sending_it(
     );
 
     assert_eq!(env.keycloak.exchanges(), vec![exchange]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn sends_each_message_to_its_thread_in_its_mode(_: PgPoolOptions, options: PgConnectOptions) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    for mode in ["normal", "research", "deep_research"] {
+        let (run_id, thread_id) = (Uuid::new_v4(), Uuid::new_v4());
+
+        client
+            .send(json!({
+                "type": "message",
+                "id": run_id,
+                "threadId": thread_id,
+                "mode": mode,
+                "content": [{ "type": "text", "text": "Hi" }],
+            }))
+            .await;
+
+        client.expect_events(run_id, 101..=102).await;
+
+        let posts = env.harness.requests("POST", "/runs");
+        let body = posts.last().unwrap().body.as_ref().unwrap();
+
+        assert_eq!(
+            (&body["runId"], &body["threadId"], &body["forwardedProps"]),
+            (&json!(run_id), &json!(thread_id), &json!({ "mode": mode })),
+            "{mode} mode"
+        );
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn sends_a_message_with_its_picture_and_file_as_content_parts(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+    let run_id = Uuid::new_v4();
+
+    let content = json!([
+        { "type": "text", "text": "What's in this picture?" },
+        {
+            "type": "image",
+            "source": {
+                "type": "file",
+                "value": "a".repeat(64),
+                "provider": "zumi",
+                "mimeType": "image/png",
+            },
+            "metadata": { "filename": "cat.png" },
+        },
+        {
+            "type": "document",
+            "source": {
+                "type": "file",
+                "value": "b".repeat(64),
+                "provider": "zumi",
+                "mimeType": "application/pdf",
+            },
+            "metadata": { "filename": "paper.pdf" },
+        },
+    ]);
+
+    client
+        .send(json!({
+            "type": "message",
+            "id": run_id,
+            "threadId": THREAD,
+            "content": content,
+        }))
+        .await;
+
+    client.expect_events(run_id, 101..=102).await;
+
+    let posts = env.harness.requests("POST", "/runs");
+
+    assert_eq!(
+        posts[0].body.as_ref().unwrap()["messages"],
+        json!([{ "id": run_id, "role": "user", "content": content }])
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn sends_its_trace_with_a_message_and_a_cancel(_: PgPoolOptions, options: PgConnectOptions) {
+    global::set_text_map_propagator(TraceContextPropagator::new());
+    let tracer = SdkTracerProvider::builder().build().tracer("test");
+
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::registry().with(tracing_opentelemetry::layer().with_tracer(tracer)),
+    )
+    .unwrap();
+
+    let env = Env::start(options, FakeHarness::start(Script::default()).await, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+    let run_id = Uuid::new_v4();
+
+    client.send(user_message(run_id, "Hi")).await;
+    client.expect_events(run_id, 101..=102).await;
+
+    client
+        .send(json!({ "type": "cancel", "runId": run_id }))
+        .await;
+
+    env.wait_for("the cancel", async || {
+        !env.harness
+            .requests("POST", &cancel_path(run_id))
+            .is_empty()
+    })
+    .await;
+
+    let message = env.harness.requests("POST", "/runs");
+    let cancel = env.harness.requests("POST", &cancel_path(run_id));
+
+    assert!(message[0].traceparent.is_some());
+    assert!(cancel[0].traceparent.is_some());
+}
+
+#[sqlx::test(migrations = false)]
+async fn refuses_a_message_to_another_users_thread(_: PgPoolOptions, options: PgConnectOptions) {
+    let others_thread = Uuid::new_v4();
+
+    let harness = FakeHarness::start(Script {
+        others_thread: Some(others_thread),
+        ..Script::default()
+    })
+    .await;
+
+    let env = Env::start(options, harness, |_| {}).await;
+    let mut client = env.connect(Uuid::new_v4()).await;
+
+    let run_id = Uuid::new_v4();
+    let mut message = user_message(run_id, "Hi");
+    message["threadId"] = json!(others_thread);
+    client.send(message).await;
+
+    let error = client.expect("error").await;
+
+    assert_eq!(
+        (&error["code"], &error["runId"]),
+        (&json!("not_found"), &json!(run_id))
+    );
+
+    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_runs")
+        .fetch_one(&env.db)
+        .await
+        .unwrap();
+
+    assert_eq!(recorded, 0);
 }
 
 #[sqlx::test(migrations = false)]

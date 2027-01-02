@@ -34,9 +34,15 @@ use tokio_tungstenite::{
 use uuid::Uuid;
 
 pub const WAIT: Duration = Duration::from_secs(5);
+pub const THREAD: Uuid = Uuid::from_u128(10);
 
 pub fn user_message(id: Uuid, text: &str) -> Value {
-    json!({ "type": "message", "id": id, "text": text })
+    json!({
+        "type": "message",
+        "id": id,
+        "threadId": THREAD,
+        "content": [{ "type": "text", "text": text }],
+    })
 }
 
 pub fn config(keycloak: &FakeKeycloak, harness: &FakeHarness, zumi_api: &FakeZumiApi) -> Config {

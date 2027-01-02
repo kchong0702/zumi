@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::{
     clients::harness::{Error, Harness},
-    domain::{Thread, ThreadKind},
+    domain::{NewThread, Thread, ThreadKind},
     state::AppState,
 };
 
@@ -47,6 +47,18 @@ async fn threads(
     Ok(Json(harness.get(&user, "threads", &query).await?))
 }
 
+async fn open_thread(
+    State(harness): State<Arc<Harness>>,
+    user: User,
+    thread: Result<Json<NewThread>, JsonRejection>,
+) -> Result<Json<Thread>, Error> {
+    let Json(thread) = thread?;
+
+    let request = harness.request(Method::POST, "threads").json(&thread);
+
+    Ok(Json(harness.send(&user, request).await?))
+}
+
 async fn messages(
     State(harness): State<Arc<Harness>>,
     user: User,
@@ -66,6 +78,6 @@ async fn messages(
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/threads", get(threads))
+        .route("/api/threads", get(threads).post(open_thread))
         .route("/api/threads/{thread_id}/messages", get(messages))
 }

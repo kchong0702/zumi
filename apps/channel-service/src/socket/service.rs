@@ -21,7 +21,9 @@ use uuid::Uuid;
 use crate::{
     agent_runs::AgentRunRepository,
     config,
-    domain::{AgentRun, AgentRunId, AgentRunSource, AgentRunStatus, EventId, RunAction},
+    domain::{
+        AgentRun, AgentRunId, AgentRunSource, AgentRunStatus, EventId, RunAction, UserMessage,
+    },
     relay::{Begin, Relays},
     users::{Membership, Users},
 };
@@ -177,8 +179,8 @@ impl Peer {
         }
     }
 
-    async fn message(&self, id: AgentRunId, text: String) {
-        if text.trim().is_empty() {
+    async fn message(&self, id: AgentRunId, message: UserMessage) {
+        if message.text.trim().is_empty() {
             let reason = "A message's text must not be empty.".to_owned();
             return self.fail(Some(id), ErrorCode::BadRequest, reason).await;
         }
@@ -196,7 +198,7 @@ impl Peer {
                     last_event_id: EventId::default(),
                 };
 
-                relays.start(run, Begin::Post(text));
+                relays.start(run, Begin::Post(message));
             }
             Ok(Some(run)) if run.user_id != self.user_id => {
                 self.refuse(id, ErrorCode::NotFound).await;
@@ -287,7 +289,20 @@ impl Peer {
                         }
                     }
                 }
-                Ok(ClientMessage::Message { id, text }) => self.message(id, text).await,
+                Ok(ClientMessage::Message {
+                    id,
+                    thread_id,
+                    mode,
+                    content,
+                }) => {
+                    let message = UserMessage {
+                        thread_id,
+                        mode,
+                        text,
+                    };
+
+                    self.message(id, message).await;
+                }
                 Ok(ClientMessage::Resume {
                     run_id,
                     last_event_id,
