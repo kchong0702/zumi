@@ -1,0 +1,171 @@
+use axum::{
+    extract::ws::Utf8Bytes,
+    http::{
+        HeaderMap,
+        header::{HOST, ORIGIN},
+    },
+};
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+use time::OffsetDateTime;
+use tokio::time::Instant;
+
+use crate::domain::{AgentRunId, EventId};
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ErrorCode {
+    BadRequest,
+    Unauthorized,
+    NotFound,
+    RunInProgress,
+    RunEnded,
+    HarnessError,
+    Internal,
+}
+
+impl ErrorCode {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::BadRequest => "The harness refused the request as invalid.",
+            Self::Unauthorized => "The app's token was refused. Sign in again.",
+            Self::NotFound => "There is no such run.",
+            Self::RunInProgress => "Another run is still going.",
+            Self::RunEnded => "This run has ended. Send a new message with a new id.",
+            Self::HarnessError => "The assistant could not take the request. Try again.",
+            Self::Internal => "Something went wrong in the channel service. Try again.",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Tagged {
+    #[serde(rename = "type", default)]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum ClientMessage {
+    Auth {
+        #[serde(default)]
+        token: String,
+    },
+    Message {
+        id: AgentRunId,
+        content: Content,
+    },
+    Resume {
+        run_id: AgentRunId,
+        #[serde(default)]
+        last_event_id: EventId,
+    },
+    Cancel {
+        run_id: AgentRunId,
+    },
+}
+
+impl ClientMessage {
+    pub(crate) fn parse(data: &[u8]) -> Result<Self, String> {
+        serde_json::from_slice(data).map_err(|_| match serde_json::from_slice::<Tagged>(data) {
+            Err(_) => "A message must be a JSON object.".to_owned(),
+            Ok(tagged) => match tagged.kind.as_str() {
+                "auth" => "auth needs a token.".to_owned(),
+                "message" => "A message's id must be a UUID.".to_owned(),
+                "resume" => "resume needs a runId and a lastEventId of 0 or more.".to_owned(),
+                "cancel" => "cancel needs a runId.".to_owned(),
+                other => format!("Unknown message type {other:?}."),
+            },
+        })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(
+    tag = "state",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum StreamState {
+    Reconnecting {
+        attempt: u32,
+        #[serde(with = "time::serde::rfc3339")]
+        retry_at: OffsetDateTime,
+    },
+    Reconnected,
+}
+
+#[derive(Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum ServerMessage {
+    Ready,
+    Event {
+        run_id: AgentRunId,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        event_id: Option<EventId>,
+        event: Box<RawValue>,
+    },
+    Status {
+        run_id: AgentRunId,
+        #[serde(flatten)]
+        state: StreamState,
+    },
+    Error {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        run_id: Option<AgentRunId>,
+        code: ErrorCode,
+        message: String,
+    },
+}
+
+impl ServerMessage {
+    pub(crate) fn error(run_id: Option<AgentRunId>, code: ErrorCode) -> Self {
+        Self::Error {
+            run_id,
+            code,
+            message: code.message().to_owned(),
+        }
+    }
+
+    pub(crate) fn text(&self) -> Option<Utf8Bytes> {
+        serde_json::to_string(self)
+            .inspect_err(|error| tracing::error!(%error, "could not encode a message"))
+            .ok()
+            .map(Utf8Bytes::from)
+    }
+}
+
+pub(crate) fn deadline(expires_at: OffsetDateTime) -> Instant {
+    Instant::now()
+        + (expires_at - OffsetDateTime::now_utc())
+            .try_into()
+            .unwrap_or_default()
+}
+
+pub(crate) fn origin_allowed(headers: &HeaderMap, allowed: &[String]) -> bool {
+    let Some(origin) = headers.get(ORIGIN) else {
+        return true;
+    };
+
+    let Ok(origin) = origin.to_str() else {
+        return false;
+    };
+
+    let host = headers.get(HOST).and_then(|host| host.to_str().ok());
+
+    allowed
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(origin))
+        || origin
+            .split_once("://")
+            .zip(host)
+            .is_some_and(|((_, origin), host)| origin.eq_ignore_ascii_case(host))
+}

@@ -20,7 +20,7 @@ These rules apply to all code in the Zumi API. For how the service is put togeth
 - `src/lib.rs` holds only `mod` and `pub use` lines, in the services and in the crates in `lib/`. Never put a type, function, constant or `impl` in it. A crate's main type has its own file, such as `telemetry.rs` for `Telemetry` and `keycloak.rs` for `Keycloak`.
 - `src/main.rs` only starts things: it reads `.env`, loads the config, starts telemetry, runs the service and flushes telemetry. It is `#[tokio::main] async fn main() -> anyhow::Result<ExitCode>`, and no other function is `#[tokio::main]`. Add `clap` with the first command, not before.
 - `src/router.rs` only lists routes and their layers.
-- `src/server.rs` listens, serves and stops.
+- `src/server.rs` builds the state and the router, listens, serves and stops.
 - A module with children is `name.rs` beside a `name/` folder. Never use `mod.rs`.
 - Name a file after what it holds, such as `trace.rs` for traces.
 

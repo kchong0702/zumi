@@ -72,8 +72,8 @@ jobs:
           --health-retries 15
 
     env:
-      ZUMI_CHANNEL_DATABASE__URL: postgresql://zumi:zumi@localhost:5432/zumi
-      ZUMI_CHANNEL_AUTH__CLIENT_SECRET: ci-unused
+      CHANNEL_SERVICE_DATABASE__URL: postgresql://zumi:zumi@localhost:5432/zumi
+      CHANNEL_SERVICE_AUTH__CLIENT_SECRET: ci-unused
 
     defaults:
       run:
@@ -96,6 +96,9 @@ jobs:
         run: |
           cargo sqlx migrate revert --target-version 0 --database-url "postgresql://zumi:zumi@localhost:5432/zumi?options=-csearch_path%3Dchannel"
           cargo run -p channel-service migrate
+
+      - name: Check the saved queries match (cargo sqlx prepare)
+        run: cargo sqlx prepare --check --database-url "postgresql://zumi:zumi@localhost:5432/zumi?options=-csearch_path%3Dchannel"
 
   agent-runtime:
     runs-on: ubuntu-latest
